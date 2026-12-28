@@ -54,6 +54,35 @@ What the results mean:
 
 TX reads the results of Vitest, Jest, Mocha, Playwright, pytest, Cargo, `node --test` and `go test -v`. Copies leave out files that Git ignores, links, files above 50 MB and files that look private, such as `.env`. Installed packages are linked, not copied. The copies are not a sandbox: tests run with your rights, as they do in a terminal. A challenge uses the subscription of the challenger. TX does not start one that it cannot confirm to be a subscription.
 
+## Site preview, pictures and dictation
+
+**Site preview** (command palette, or a localhost link in a terminal) opens your development server beside the code. Only addresses on this computer with a port work. The page stays on that address, cannot open windows or download files, forgets its logins when closed, and has no access to TX.
+
+- **Pick** an element or take a **Screenshot**. Write what the AI should do, choose the AI, and TX puts your words, the address, the element and a picture in its prompt. You press Enter. Field values are not included as text, but a picture shows whatever is on the page.
+- Paste or drop a PNG, JPEG, GIF or WebP picture of up to 10 MB on an AI terminal. TX stores a copy for seven days and puts its path in the prompt.
+- **Dictate** opens Windows voice typing (Win+H). Microsoft's service turns speech into text.
+
+The page is hidden while a menu or dialog of TX covers it. It uses memory only while it is open.
+
+## Team
+
+**Team** in the status bar shows what waits for you: questions, terminals that seem to need an answer, reached limits and results of scheduled tasks. Below that is the board of this project, shared by you and every AI in it, also across windows and restarts.
+
+- Write the goal and tasks, or let the AIs add their own. They are told to read the board before larger work, name the files they will edit, and update it when they are blocked or done. Whether they do is up to them.
+- An AI can change only its own tasks and take ones nobody has. When its terminal closes the task stays its own, because the work may be half done. You decide who gets it. A reopened conversation keeps its tasks.
+- TX warns when two AIs claim the same file. It does not stop them. What an AI says is marked as such; a yellow file has changes that are not committed, and TX cannot tell who made them.
+- An answer to a question goes into the prompt of the AI that asked. You press Enter. TX cannot see what you sent, so the answer stays under **Answered questions**.
+
+When an account reaches its limit, **Continue in another AI** opens **Switch AI** with a free account chosen, if there is one. Nothing starts until you confirm. The tasks move along.
+
+## Ask several AIs, and scheduled tasks
+
+Both start a fresh, separate run of an account's CLI that can read the project and change nothing. That is a limit of the CLI, not a request. A run uses the account's limit, and one whose billing cannot be verified as a subscription is refused.
+
+- **Ask several AIs** sends one question to up to four accounts. They do not see each other's answers. Put one answer or all of them in an AI's prompt, or copy them.
+- **Scheduled tasks** run once on a date or on chosen weekdays, by the clock of this PC, and only while the project is open in TX. A time that passed more than 15 minutes ago is shown as missed and does not start by itself. One runs at a time, for at most 10 minutes. After three failures in a row or a reached limit the task pauses and says why.
+- Closing the project or TX stops what is running. Nothing is repeated by itself.
+
 ## Separate copies
 
 **Terminal → Separate copies** gives an AI its own branch and folder, so two AIs do not edit the same files. A copy starts from your last commit; work you have not committed is not in it. An account that is already open can also work in a copy.
