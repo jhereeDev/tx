@@ -552,7 +552,7 @@ impl Client {
 
     /// Bounded long-running orchestration request, on a dedicated client only.
     pub fn call_timeout(&self, method: &str, args: Value, seconds: u64) -> Result<Value, String> {
-        if !(method.starts_with("agent_") || matches!(method, "copies" | "project_create")) || !(1..=86520).contains(&seconds) {
+        if !(method.starts_with("agent_") || matches!(method, "copies" | "copy_entry" | "project_create")) || !(1..=86520).contains(&seconds) {
             return Err("Invalid orchestration timeout.".into());
         }
         if thread::current().id() == self.reader {
@@ -1308,6 +1308,8 @@ pub mod helper {
         apart: Vec<String>,
         #[serde(default)]
         copy: Option<String>,
+        #[serde(default)]
+        at: Option<String>,
     }
     #[derive(Deserialize)]
     struct InputArgs {
@@ -1555,6 +1557,14 @@ pub mod helper {
                     let a: RenameArgs = args(given)?;
                     self.change(given, |ws| services::rename(ws, &a.from, &a.to))
                 }
+                "entry_exists" => {
+                    let a: PathArgs = args(given)?;
+                    services::entry(&self.open_workspace(given)?, &a.path).map(|_| Value::Null)
+                }
+                "copy_entry" => {
+                    let a: RenameArgs = args(given)?;
+                    self.change(given, |ws| services::copy(ws, &a.from, &a.to))
+                }
                 "trash_entry" => {
                     let a: PathArgs = args(given)?;
                     self.change(given, |ws| services::trash(ws, &a.path))
@@ -1646,7 +1656,11 @@ pub mod helper {
         ) -> Result<Value, String> {
             let id = a.id;
             let copy = match &a.copy {
-                None => None,
+                None => match a.at.as_deref() {
+                    Some(_) if a.account.is_some() || crate::agent_cli::is_cli(&a.profile) => return Err(crate::terminal::SHELL_ONLY.into()),
+                    Some(at) => Some(services::folder(&self.open_workspace(&Value::Null)?, at)?),
+                    None => None,
+                },
                 Some(name) => { let base = crate::terminal_bridge::linux_base()?; Some(crate::copies::folder(base.parent().ok_or("Data folder unavailable.")?, &self.open_workspace(&Value::Null)?, name)?) }
             };
             let terminal = Arc::new(Terminal {
@@ -1684,7 +1698,7 @@ pub mod helper {
                 let distro = std::env::var("WSL_DISTRO_NAME")
                     .map_err(|_| "WSL distribution identity unavailable.")?;
                 if account.runtime != format!("wsl:{distro}")
-                    || !matches!(account.provider.as_str(), "codex" | "claude")
+                    || !crate::agent_cli::is_cli(&account.provider)
                     || !matches!(account.auth_mode.as_str(), "cli-current" | "cli-isolated")
                     || account.endpoint.is_some()
                     || account.env_key.is_some()
@@ -1733,12 +1747,7 @@ pub mod helper {
                         return Err("CLI profile must be outside the project.".into());
                     }
                     env.insert(
-                        if profile == "codex" {
-                            "CODEX_HOME"
-                        } else {
-                            "CLAUDE_CONFIG_DIR"
-                        }
-                        .into(),
+                        crate::agent_cli::home_variable(&profile).into(),
                         config.to_string_lossy().into_owned(),
                     );
                 } else if account.config_dir.is_some() {
@@ -1746,11 +1755,7 @@ pub mod helper {
                 }
                 crate::agent_cli::separate_logins(&profile, &a.apart)?;
                 if a.login {
-                    launch_args = if profile == "claude" {
-                        vec!["auth".into(), "login".into()]
-                    } else {
-                        vec!["login".into()]
-                    };
+                    launch_args = crate::agent_cli::login_args(&profile);
                 }
                 let resolved = crate::agent_process::resolve_builtin(&profile, &root)?;
                 env.insert(
@@ -1769,7 +1774,7 @@ pub mod helper {
             // SAFETY: no arguments or memory involved. The parent of the worker is the supervisor.
             crate::terminal_bridge::mark(a.id, unsafe { libc::getppid() } as u32, &format!("{VARIABLE}={}", terminal.mark));
             let mut tools_warning=None;
-            if !a.login && matches!(profile.as_str(),"claude"|"codex") {
+            if !a.login && crate::agent_cli::is_cli(&profile) {
                 let workspace=self.open_workspace(&Value::Null)?;
                 let distro=std::env::var("WSL_DISTRO_NAME").unwrap_or_default();
                 let peers=a.peers.into_iter().filter(|p|p.runtime==format!("wsl:{distro}")).take(8).collect();
@@ -2369,6 +2374,10 @@ mod tests {
             let read = f.client.read_image(json!({ "path": "i.png" })).unwrap();
             assert!(read.mime == "image/png" && read.bytes == image);
 
+            let copy = json!({ "workspaceRoot": root, "from": "b.txt", "to": "" });
+            // As the app calls it: a large copy may take long.
+            assert_eq!(f.client.call_timeout("copy_entry", copy, 900).unwrap(), "b copy.txt");
+            assert!(f.root.join("b copy.txt").is_file());
             let trash = json!({ "workspaceRoot": root, "path": "b.txt" });
             assert!(call("trash_entry", trash).unwrap().is_string());
             assert!(call("nothing", Value::Null).is_err());

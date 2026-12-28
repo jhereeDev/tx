@@ -1,3 +1,4 @@
+import {contextMenuKey} from './context-menu';
 import {uiIcon} from './ui-icons';
 import { fileIcon } from './icons';
 export type ExplorerEntry = { name: string; path: string; directory: boolean };
@@ -6,9 +7,12 @@ type Listing = { entries: ExplorerEntry[]; truncated: boolean };
 /** Lazy tree: reads only visible expanded folders; a generation prevents late results crossing roots. */
 export function createExplorer(host: HTMLElement, options: {
   list(path: string): Promise<Listing>; open(entry: ExplorerEntry): void;
-  menu(entry: ExplorerEntry, target: HTMLElement): void; select(path: string): void;
+  menu(entry: ExplorerEntry|undefined, target: HTMLElement, event?:MouseEvent|KeyboardEvent): void; /** A shortcut on an entry. Answers whether it was one. */ key?(entry:ExplorerEntry,event:KeyboardEvent):boolean; select(path: string): void;
 }) {
   host.setAttribute('role','tree');host.setAttribute('aria-label','Workspace files');
+  host.tabIndex=0;
+  host.addEventListener('contextmenu',event=>{if((event.target as HTMLElement).closest('[data-path]'))return;event.preventDefault();event.stopPropagation();options.menu(undefined,host,event);});
+  host.addEventListener('keydown',event=>{if(event.target!==host||!contextMenuKey(event))return;event.preventDefault();event.stopPropagation();options.menu(undefined,host,event);});
   let roving='';
   const expanded = new Set<string>(); const cache=new Map<string,Listing>(); let generation = 0; let selected = ''; let base = '';
   const pathOf = (el: Element | null) => (el?.closest<HTMLElement>('[data-path]'))?.dataset.path;
@@ -64,10 +68,11 @@ export function createExplorer(host: HTMLElement, options: {
           if (['ArrowDown','ArrowUp','Home','End'].includes(e.key)) { e.preventDefault(); rows[e.key==='Home'?0:e.key==='End'?rows.length-1:Math.max(0,Math.min(rows.length-1,i+(e.key==='ArrowDown'?1:-1)))]?.focus(); }
           if (e.key === 'ArrowRight' && entry.directory) { e.preventDefault(); if (!expanded.has(entry.path)) { select(); expanded.add(entry.path); void render(); } else if(rows[i+1]&&Number(rows[i+1].getAttribute('aria-level'))>depth+1)rows[i+1].focus(); }
           if (e.key === 'ArrowLeft') { e.preventDefault(); if (entry.directory && expanded.has(entry.path)) { expanded.delete(entry.path); void render(); } else { const parentPath=entry.path.replace(/\/?[^/]+$/,''); rows.find(b=>pathOf(b)===parentPath)?.focus(); } }
-          if ((e.key === 'F10' && e.shiftKey)||e.key==='ContextMenu') { e.preventDefault(); select(); options.menu(entry, more); }
+          if (contextMenuKey(e)) { e.preventDefault();e.stopPropagation();select();options.menu(entry,button,e); }
+          else if(options.key?.(entry,e)){e.preventDefault();e.stopPropagation();select();}
         };
         more.onclick = () => { select(); options.menu(entry, more); };
-        row.oncontextmenu = e => { e.preventDefault(); select(); options.menu(entry, more); };
+        row.oncontextmenu = e => { e.preventDefault();e.stopPropagation();select();options.menu(entry,button,e); };
         row.append(button, more); parent.appendChild(row);
         if (entry.directory && expanded.has(entry.path)) { const group = document.createElement('div'); group.className='tree-group';group.setAttribute('role','group');group.id=button.id+'-group';button.setAttribute('aria-owns',group.id);parent.appendChild(group); await folder(group, entry.path, depth+1); }
       }
@@ -82,7 +87,8 @@ export function createExplorer(host: HTMLElement, options: {
     while(!target&&wanted.includes('/')){wanted=wanted.slice(0,wanted.lastIndexOf('/'));target=items.find(item=>pathOf(item)===wanted);}
     target??=items[0];if(target){target.tabIndex=0;roving=pathOf(target)??'';if(restoreFocus)target.focus();}
     else{host.tabIndex=0;if(restoreFocus)host.focus();}
-    if(items.length)host.removeAttribute('tabindex');
+    // The empty tree area remains keyboard reachable even when rows exist.
+    host.tabIndex=0;
     if(total>=3000){const note=document.createElement('p');note.className='tree-note';note.textContent='Explorer limited to 3,000 visible entries.';host.append(note);}
   }
   return { setChanges(changes:{path:string;status:string}[]) { marks=new Map(changes.map(c=>[c.path,c.status.includes('D')?'deleted':c.status==='??'||c.status.startsWith('A')?'added':'modified']));folders=undefined;paintMarks(); }, setActive(path:string) { selected=path;paintSelection(); }, refresh(path=base) {cache.clear();return render(path);}, paths:()=>[...cache.values()].flatMap(v=>v.entries.map(e=>e.path)), reset() { generation++; cache.clear();expanded.clear(); selected='';roving=''; base='';host.replaceChildren();host.removeAttribute('aria-busy'); },

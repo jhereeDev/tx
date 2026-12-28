@@ -2,6 +2,17 @@
 
 TX (formerly AX) is an experimental preview, not a production assurance claim.
 
+## TX 1.6.0
+
+Grok as a third AI, one plain permission choice, right-click menus and a movable terminal panel.
+
+- 280 browser tests with mocked IPC. Linux Rust: 282 core, seven ignored. Windows Rust: 242 core and seven desktop, four ignored. One Windows test with a two-second limit failed once while the installer was being built at the same time; it passed in the full run after that and in eight repeats.
+- Real Grok 2.0.25 in the native Windows app, beside a fake Codex: its folder question showed as Needs you, it used the TX tools, read a message at the end of its answer and replied through TX, and came back in the same conversation after a restart.
+- Grok's permission rule for the TX command, checked with the real CLI outside the app: the command alone ran, also with an apostrophe and a list in its arguments. With `;`, `&&`, a line break, a pipe, a redirect or `$(…)` added, Grok asked instead of running it.
+- Menus in the native Windows app with real files, on a Windows and on a WSL project: copy, paste, cut, a free name beside the original, a shell opened in a folder, Reveal in File Explorer, the clipboard, and the panel on the right and at full width.
+- Limits: that Grok has read a message is not confirmed by Grok; TX marks it when it has handed it over. Grok cannot be woken.
+- Not tested: the 1.6.0 installer, Grok in WSL, Grok working without asking inside TX, a separate Grok sign-in, and a real Grok limit.
+
 ## TX 1.5.0
 
 Contains the work planned as 1.3, 1.4 and 1.5.

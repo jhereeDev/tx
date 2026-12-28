@@ -320,7 +320,7 @@ async fn remote_change<T: serde::de::DeserializeOwned + Send + 'static>(
         }
         args["workspaceRoot"] = json!(r.root);
         // A commit or merge can wait for the project's own hooks. Giving up early would leave it running unseen.
-        let value = if method == "copies" { r.client.call_timeout(method, args, 900)? } else { r.client.call(method, args)? };
+        let value = if matches!(method, "copies" | "copy_entry") { r.client.call_timeout(method, args, 900)? } else { r.client.call(method, args)? };
         serde_json::from_value(value).map_err(|e| e.to_string())
     })
     .await
@@ -394,6 +394,40 @@ async fn rename_entry(
         services::rename(ws, &from, &to)
     })
     .await
+}
+#[tauri::command]
+async fn copy_entry(workspace_root: Option<String>, from: String, to: String, app: tauri::AppHandle) -> Result<String, String> {
+    if remote(&app.state::<AppState>()).is_some() {
+        return remote_change(app, workspace_root, "copy_entry", json!({"from":from,"to":to})).await;
+    }
+    change(app, workspace_root, move |ws| services::copy(ws, &from, &to)).await
+}
+/// Show an entry in the file manager. Nothing is opened or run: the file is only selected.
+#[tauri::command]
+async fn reveal_entry(workspace_root: String, path: String, app: tauri::AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let place = if let Some(r) = remote(&state) {
+            if r.public != workspace_root {return Err("Workspace changed.".into());}
+            // Answers only for something that exists inside the project.
+            r.client.call("entry_exists", json!({"path":path}))?;
+            let (distro, root) = wsl::parse_public_root(&r.public).ok_or("Workspace changed.")?;
+            let inside = if path.is_empty() {root} else {format!("{}/{path}", root.trim_end_matches('/'))};
+            format!(r"\\wsl.localhost\{distro}{}", inside.replace('/', "\\"))
+        } else {
+            let ws = workspace(&state)?;
+            if ws.root().to_string_lossy() != workspace_root {return Err("Workspace changed.".into());}
+            dunce::simplified(&services::entry(&ws, &path)?.0).to_string_lossy().into_owned()
+        };
+        #[cfg(windows)] {
+            use std::os::windows::process::CommandExt;
+            if place.contains('"') {return Err("This path cannot be shown in File Explorer.".into());}
+            let windows = std::env::var_os("SystemRoot").ok_or("Windows folder unavailable.")?;
+            // Explorer reads its command line itself, and answers with 1 also when it worked.
+            std::process::Command::new(std::path::Path::new(&windows).join("explorer.exe")).raw_arg(format!("/select,\"{place}\"")).spawn().map(drop).map_err(|e| e.to_string())
+        }
+        #[cfg(not(windows))] {let _ = place; Err("File Explorer is only available on Windows.".into())}
+    }).await.map_err(|e| e.to_string())?
 }
 #[tauri::command]
 async fn trash_entry(
@@ -545,6 +579,30 @@ async fn hide_window(label: String, app: tauri::AppHandle, window: tauri::Webvie
         });
         Ok(())
     }
+}
+/// Paste in the terminal menu reads the clipboard, which WebView2 otherwise asks about each time. Only TX's own page
+/// gets this: the site preview is another web view, and a frame inside the page has another address.
+#[cfg(windows)]
+fn allow_paste(page: &tauri::Webview) {
+    use webview2_com::{take_pwstr, PermissionRequestedEventHandler, Microsoft::Web::WebView2::Win32::{COREWEBVIEW2_PERMISSION_KIND, COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ, COREWEBVIEW2_PERMISSION_STATE_ALLOW}};
+    let _ = page.with_webview(|view| {
+        // SAFETY: Tauri runs this on the thread that owns the web view; the handler lives as long as the view.
+        let _ = unsafe { view.controller().CoreWebView2() }.and_then(|core| unsafe {
+            let mut token = 0;
+            core.add_PermissionRequested(&PermissionRequestedEventHandler::create(Box::new(|_, args| {
+                let Some(args) = args else { return Ok(()) };
+                let (mut kind, mut uri) = (COREWEBVIEW2_PERMISSION_KIND::default(), windows_core::PWSTR::null());
+                args.PermissionKind(&mut kind)?;
+                args.Uri(&mut uri)?;
+                if kind == COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ && own_page(&take_pwstr(uri)) { args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW)?; }
+                Ok(())
+            })), &mut token)
+        });
+    });
+}
+#[cfg(any(windows, test))]
+fn own_page(uri: &str) -> bool {
+    ["http://tauri.localhost", "https://tauri.localhost"].iter().any(|own| uri.strip_prefix(own).is_some_and(|rest| rest.is_empty() || rest.starts_with('/')))
 }
 /// While nobody can see the window, WebView2 may give its memory back. The page keeps running, so messages between
 /// AIs, their status and notifications go on. A WebView2 that is too old for this just stays as it is.
@@ -838,6 +896,7 @@ async fn start_terminal(
     args: Option<Vec<String>>,
     resume: Option<u64>,
     copy: Option<String>,
+    at: Option<String>,
     rows: u16,
     cols: u16,
     output: Channel<tauri::ipc::Response>,
@@ -855,16 +914,17 @@ async fn start_terminal(
           let (account,folders)=agent_commands::terminal_account(&app,&account_id,&runtime)?;apart=folders;
           lease=Some(agent_commands::AccountLease::reserve(&app,id,&account_id,copy.is_some()&&!login.unwrap_or(false))?);profile=account.provider.clone();Some(account)
         }else{None};
+        if at.is_some()&&(account.is_some()||copy.is_some()||lean_ide::agent_cli::is_cli(&profile)){return Err(lean_ide::terminal::SHELL_ONLY.into());}
         let runtime=remote(&state).and_then(|r|wsl::parse_public_root(&r.public)).map(|(d,_)|format!("wsl:{d}")).unwrap_or_else(||"native".into());
-        let peers=if matches!(profile.as_str(),"claude"|"codex")&&!login.unwrap_or(false){
+        let peers=if lean_ide::agent_cli::is_cli(&profile)&&!login.unwrap_or(false){
             agent_commands::core(&app).and_then(|core|core.registry.list()).map(|list|list.accounts).unwrap_or_else(|e|{tools_warning=Some(format!("Peer accounts unavailable: {e}"));vec![]}).into_iter().map(|v|v.account).filter(|a|a.runtime==runtime&&matches!(a.provider.as_str(),"claude"|"codex")&&account.as_ref().is_none_or(|primary|primary.id!=a.id)).take(8).collect::<Vec<_>>()
         }else{vec![]};
         let mut peer_references=agent_commands::PeerReferences::reserve(&app,id,&peers)?;
-        let resume=resume.filter(|_|!login.unwrap_or(false)&&matches!(profile.as_str(),"claude"|"codex"));
+        let resume=resume.filter(|_|!login.unwrap_or(false)&&lean_ide::agent_cli::is_cli(&profile));
         if let Some(r)=remote(&state){
           {let mut slots=r.events.lock().unwrap();if slots.disconnected{return Err("WSL disconnected. Reopen the folder.".into());}if slots.terminals.contains_key(&id){return Err("Terminal id already exists.".into());}slots.terminals.insert(id,(output,lifecycle));slots.starting.insert(id);}
           drop(switching);
-          let result=r.client.call("start_terminal",json!({"id":id,"profile":profile,"args":args,"rows":rows,"cols":cols,"account":account,"login":login.unwrap_or(false),"peers":peers,"resume":resume,"apart":apart,"copy":copy}));
+          let result=r.client.call("start_terminal",json!({"id":id,"profile":profile,"args":args,"rows":rows,"cols":cols,"account":account,"login":login.unwrap_or(false),"peers":peers,"resume":resume,"apart":apart,"copy":copy,"at":at}));
           let cancelled={let mut slots=r.events.lock().unwrap();slots.starting.remove(&id);slots.cancelled.remove(&id)};
           if cancelled && result.is_ok(){
             let stopped=r.client.call("stop_terminal",json!({"id":id,"drain":false}));
@@ -908,7 +968,7 @@ async fn start_terminal(
             rows,
             cols,
             environment.as_ref(),
-            || { let cwd=workspace(&state)?.root().to_path_buf(); drop(switching); Ok(folder.unwrap_or(cwd)) },
+            || { let ws=workspace(&state)?; let cwd=match &at{Some(at)=>services::folder(&ws,at)?,None=>ws.root().to_path_buf()}; drop(switching); Ok(folder.unwrap_or(cwd)) },
             move |event| match event {
                 Output::Data(bytes) => output.send(tauri::ipc::Response::new(bytes)).is_ok(),
                 Output::Closed { exit_code } => {
@@ -1335,7 +1395,7 @@ fn main() {
             app.manage(slot);
             // Tauri would shrink the page with a minimized window, and every terminal in it to a few columns.
             #[cfg(windows)]
-            if let Some(view) = app.get_webview("main") { view.set_auto_resize(false)?; }
+            if let Some(view) = app.get_webview("main") { view.set_auto_resize(false)?; allow_paste(&view); }
             Ok(())
         })
         .manage(Startup(Mutex::new(requested_folder(std::env::args()))))
@@ -1386,6 +1446,8 @@ fn main() {
             create_entry,
             rename_entry,
             trash_entry,
+            copy_entry,
+            reveal_entry,
             search_workspace,
             read_image,
             watch_workspace,
@@ -1443,6 +1505,11 @@ fn main() {
 
 #[cfg(test)]
 mod routing_tests {
+    #[test]
+    fn only_the_own_page_may_read_the_clipboard() {
+        assert!(super::own_page("http://tauri.localhost/") && super::own_page("https://tauri.localhost"));
+        for other in ["http://tauri.localhost.evil.test/", "http://localhost:5173/", "null", ""] { assert!(!super::own_page(other), "{other}"); }
+    }
     use super::*;
     #[test]
     fn disconnect_reports_root_once_releases_sessions_and_language() {

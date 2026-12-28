@@ -1,3 +1,4 @@
+import {isAiCommand} from './launch';
 import {invoke} from '@tauri-apps/api/core';
 import {createDialog} from './ui';
 import type {Item} from './terminals';
@@ -15,7 +16,7 @@ export function createTalk(toggle:HTMLButtonElement,log:HTMLButtonElement,hooks:
  function sync(change?:boolean){
   const own=generation,run=async()=>{
    if(own!==generation||!hooks.project()||change===undefined&&!on)return;
-   const open=hooks.sessions().filter(t=>t.running&&t.launched&&!t.profile.login&&['claude','codex'].includes(t.profile.command));
+   const open=hooks.sessions().filter(t=>t.running&&t.launched&&!t.profile.login&&isAiCommand(t.profile.command));
    const entered=open.filter(t=>t.entered);entered.forEach(t=>{t.entered=false;});
    try{
     const view=await invoke<View>('terminal_talk',{given:{on:change,members:open.map(t=>({id:t.id,name:t.profile.label,status:t.status,entered:entered.includes(t)}))}});

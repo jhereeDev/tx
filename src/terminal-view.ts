@@ -21,7 +21,7 @@ async function accelerate(terminal: Terminal) {
   } catch { terminal.element?.setAttribute('data-renderer', 'dom'); }
 }
 
-export function createTerminal(parent: HTMLElement, notice: (message: string) => void, buildNumber: number | null, confirmPaste: (message: string) => Promise<boolean> = async () => false, scrollback = 3000, picture?: (file: File) => void) {
+export function createTerminal(parent: HTMLElement, notice: (message: string) => void, buildNumber: number | null, confirmPaste: (message: string) => Promise<boolean> = async () => false, scrollback = 3000, picture?: (file: File) => void, canPaste:()=>boolean=()=>parent.isConnected) {
   const terminal = new Terminal({
     cursorBlink: true, cursorInactiveStyle: 'outline', scrollback, allowProposedApi: false,
     fontFamily: '"MesloLGL Nerd Font Mono", "CaskaydiaCove Nerd Font Mono", "Cascadia Mono", Consolas, "Liberation Mono", monospace', fontSize: 13.5, lineHeight: 1.15,
@@ -46,18 +46,26 @@ export function createTerminal(parent: HTMLElement, notice: (message: string) =>
   });
   let outputRevision=0;
   terminal.onWriteParsed(()=>outputRevision++);
-  parent.addEventListener('paste', async event => {
-    event.preventDefault(); event.stopImmediatePropagation();
-    const text = plainText(event.clipboardData?.getData('text/plain') ?? '');
-    if (!text) { const file=[...event.clipboardData?.files??[]].find(f=>f.type.startsWith('image/')); if(file)picture?.(file); return; }
-    if (text.length > 256 * 1024) { notice('Paste exceeds the 256 KiB input limit.'); return; }
+  // Keyboard and context-menu paste share the same validation and confirmation path.
+  async function pasteText(raw:string){
+    if(!parent.isConnected||!canPaste())return false;
+    const text=plainText(raw);if(!text)return false;
+    if(text.length>256*1024){notice('Paste exceeds the 256 KiB input limit.');return false;}
     await new Promise<void>(resolve=>terminal.write('',resolve));
+    if(!parent.isConnected||!canPaste())return false;
     const revision=outputRevision;
-    if (/[\r\n]/.test(text) && !terminal.modes.bracketedPasteMode) {
-      if(!(await confirmPaste('This terminal has not enabled bracketed paste. Multiple lines may run as commands. Paste them?')))return;
-      if(!parent.isConnected||revision!==outputRevision){notice('The terminal changed while confirming. Paste again after checking the prompt.');return;}
+    if(/[\r\n]/.test(text)&&!terminal.modes.bracketedPasteMode){
+      if(!(await confirmPaste('This terminal has not enabled bracketed paste. Multiple lines may run as commands. Paste them?')))return false;
+      if(!parent.isConnected||!canPaste()||revision!==outputRevision){notice('The terminal changed while confirming. Paste again after checking the prompt.');return false;}
     }
-    terminal.paste(text);
-  }, true);
-  return { terminal, fit };
+    if(!parent.isConnected||!canPaste())return false;
+    terminal.paste(text);return true;
+  }
+  parent.addEventListener('paste',event=>{
+    event.preventDefault();event.stopImmediatePropagation();
+    const text=event.clipboardData?.getData('text/plain')??'';
+    if(!plainText(text)){const file=[...event.clipboardData?.files??[]].find(f=>f.type.startsWith('image/'));if(file&&canPaste())picture?.(file);return;}
+    void pasteText(text).catch(error=>notice(String(error)));
+  },true);
+  return { terminal, fit, pasteText };
 }

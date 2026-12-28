@@ -122,7 +122,7 @@ pub async fn agent_run_control(id:String,action:String,account_id:Option<String>
 pub fn terminal_account(app:&tauri::AppHandle,id:&str,runtime:&str)->Result<(Account,Vec<String>),String>{
  let core=core(app)?;if core.engine.summaries().iter().any(|r|matches!(r.state,RunState::Preparing|RunState::Running|RunState::Pausing|RunState::Cancelling|RunState::Applying|RunState::Recovering|RunState::Deleting)&&r.workflow.steps.iter().any(|s|s.account_id==id||s.fallback_account_ids.iter().any(|a|a==id))){return Err("This account is in an active workflow. Pause or stop it before opening a terminal.".into());}
  let all=core.registry.list()?.accounts;let account=all.iter().find(|a|a.account.id==id).ok_or("Account not found.")?.account.clone();
- if !["codex","claude"].contains(&account.provider.as_str())||account.runtime!=runtime{return Err("Choose a CLI account for this workspace's runtime.".into());}
+ if !lean_ide::agent_cli::is_cli(&account.provider)||account.runtime!=runtime{return Err("Choose a CLI account for this workspace's runtime.".into());}
  // Compared as real folders at launch: a link could lead one account to the other's login.
  let same=|a:&Account,mode:&str|a.provider==account.provider&&a.runtime.eq_ignore_ascii_case(&account.runtime)&&a.auth_mode==mode;
  let apart=if account.auth_mode=="cli-current"{all.iter().filter(|a|same(&a.account,"cli-isolated")).filter_map(|a|a.account.config_dir.clone()).collect()}
@@ -140,8 +140,8 @@ pub fn native_terminal(account:&Account,apart:&[String],workspace:&std::path::Pa
   #[cfg(unix)] {use std::os::unix::fs::PermissionsExt;std::fs::set_permissions(&path,std::fs::Permissions::from_mode(0o700)).map_err(|e|e.to_string())?;}
  }
  lean_ide::agent_cli::separate_logins(&account.provider,apart)?;
- let mut request=lean_ide::agent_cli::build_request(account,workspace,"",true,60)?;
- let args=if login{if account.provider=="claude"{vec!["auth".into(),"login".into()]}else{vec!["login".into()]}}else{account.terminal_args()};
+ let mut request=lean_ide::agent_cli::terminal_request(account,workspace)?;
+ let args=if login{lean_ide::agent_cli::login_args(&account.provider)}else{account.terminal_args()};
  let workspace=std::fs::canonicalize(workspace).map_err(|e|e.to_string())?;
  if let Some(path)=request.env.iter().find(|(k,_)|k.eq_ignore_ascii_case("PATH")).map(|(_,v)|v.clone()){
   request.env.retain(|k,_|!k.eq_ignore_ascii_case("PATH"));request.env.insert("PATH".into(),lean_ide::agent_runtime::trusted_path(&path,&workspace,&workspace)?);

@@ -14,6 +14,7 @@ pub const MAX_EXCHANGE: u32 = 6;
 const MAX_TEXT: usize = 8000;
 const MAX_LOG: usize = 200;
 const EXPIRES: u64 = 30 * 60;
+const HANDOVER: u64 = 20;
 /// The sender of notices. No terminal has this number.
 const TX: u64 = 0;
 pub const TOOLS: [&str; 3] = ["list_ais", "message_ai", "read_messages"];
@@ -26,7 +27,8 @@ struct Member { id: u64, provider: String, status: String, #[serde(default)] exc
 #[derive(Clone, Serialize, Deserialize)]
 struct Message { id: u64, exchange: u64, number: u32, from: u64, from_name: String, to: u64, to_name: String, text: String, at: u64, state: State, #[serde(default)] note: String,
     /** The receiver's `input` when a notice was written, or when another AI's message was delivered. */ #[serde(default)] input: u64,
-    /** Tells the receiver to continue what the limit cut off. */ #[serde(default)] go_on: bool }
+    /** Tells the receiver to continue what the limit cut off. */ #[serde(default)] go_on: bool,
+    /** When handing it over began. */ #[serde(default)] taken: u64 }
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum State { Waiting, Sending, Delivered, Cancelled, Failed }
@@ -38,7 +40,7 @@ impl Room {
     fn close(&mut self, message: impl Fn(&Message) -> bool, state: State, note: &str) {
         for m in self.messages.iter_mut().filter(|m| matches!(m.state, State::Waiting | State::Sending) && message(m)) {
             // The pump stops a command whose message is no longer being sent, but Codex may have been quicker.
-            m.note = if m.state == State::Sending { format!("{note} Codex was already taking it, so it may still arrive.") } else { note.into() };
+            m.note = if m.state == State::Sending { format!("{note} It was already being handed over, so it may still arrive.") } else { note.into() };
             m.state = state;
         }
     }
@@ -78,13 +80,16 @@ impl Room {
         self.counts.insert(exchange, number);
         while self.counts.len() > 500 { self.counts.pop_first(); }
         if let Some(m) = self.members.iter_mut().find(|m| m.id == from) { m.exchange = Some(exchange); }
-        self.messages.push(Message { id: self.next, exchange, number, from, from_name: self.name(from), to: target, to_name: self.name(target), text, at: now(), state: State::Waiting, note: String::new(), input: 0, go_on: false });
+        self.messages.push(Message { id: self.next, exchange, number, from, from_name: self.name(from), to: target, to_name: self.name(target), text, at: now(), state: State::Waiting, note: String::new(), input: 0, go_on: false, taken: 0 });
         while self.messages.len() > MAX_LOG {
             let Some(at) = self.messages.iter().position(|m| m.state != State::Waiting && m.state != State::Sending) else { break };
             self.messages.remove(at);
         }
         if let Some(until) = limited(self, target) {
             return Ok(format!("{} has reached its usage limit. TX delivers this message (message {number} of {MAX_EXCHANGE} in this exchange) after the reset, in about {} minutes, if it is still open then. Go on without it or tell the user.", self.name(target), until.saturating_sub(now()).div_ceil(60)));
+        }
+        if self.members.iter().any(|m| m.id == target && m.provider == "grok" && m.status != "working") {
+            return Ok(format!("Left for {} (message {number} of {MAX_EXCHANGE} in this exchange). Grok cannot be woken: it reads this at the end of its next answer, so the user has to ask it something first. Tell the user, and do not wait.", self.name(target)));
         }
         Ok(format!("Sent to {} (message {number} of {MAX_EXCHANGE} in this exchange). A reply arrives by itself as a new message, so finish your turn instead of waiting or checking repeatedly.", self.name(target)))
     }
@@ -102,6 +107,8 @@ impl Room {
             if m.from == TX && m.input != member.input { m.drop_notice(); continue; }
             m.input = member.input;
             m.state = state;
+            m.taken = now();
+            m.note.clear();
             ids.push(m.id);
             member.exchange = member.exchange.max(Some(m.exchange));
             if m.from == TX { notice = true; parts.push(format!("Notice from TX itself:\n{}", m.text)); continue; }
@@ -158,7 +165,7 @@ impl Room {
         self.next += 1;
         let number = self.counts.get(&exchange).copied().unwrap_or(0) + 1;
         self.counts.insert(exchange, number);
-        self.messages.push(Message { id: self.next, exchange, number, from: TX, from_name: "TX".into(), to, to_name: self.name(to), text, at: now(), state: State::Waiting, note: String::new(), input, go_on });
+        self.messages.push(Message { id: self.next, exchange, number, from: TX, from_name: "TX".into(), to, to_name: self.name(to), text, at: now(), state: State::Waiting, note: String::new(), input, go_on, taken: 0 });
     }
 }
 
@@ -257,6 +264,11 @@ fn update(room: &mut Room, workspace: &Path, on: Option<bool>, seen: Vec<(Seen, 
         room.members = members;
         let open: Vec<u64> = room.members.iter().map(|m| m.id).collect();
         room.close(|m| !open.contains(&m.to), State::Failed, "That terminal was closed.");
+        for member in room.members.iter().filter(|m| m.provider == "grok") {
+            // Grok ends a hook after 15 seconds. One that was stopped halfway has given nothing.
+            for m in room.messages.iter_mut().filter(|m| m.to == member.id && m.state == State::Sending && m.taken + HANDOVER < now()) { m.state = State::Waiting; }
+            for m in room.messages.iter_mut().filter(|m| m.to == member.id && m.state == State::Waiting) { m.note = "Grok reads this at the end of its next answer. Ask it something to pass it on.".into(); }
+        }
         let oldest = now().saturating_sub(EXPIRES);
         let held: Vec<u64> = room.members.iter().filter(|m| m.limited.is_some()).map(|m| m.id).collect();
         room.close(|m| m.at < oldest && !held.contains(&m.to), State::Failed, "Not delivered within 30 minutes.");
@@ -342,6 +354,18 @@ pub fn call(config: &Config, name: &str, args: &Value) -> Result<String, String>
         _ => { room.member(me)?; Ok(room.take(me, State::Delivered).map_or("No new messages.".into(), |(_, text)| text)) }
     })?.ok_or(OFF)?
 }
+/// What waits for a terminal whose CLI asks at the end of each answer. Grok has no way to be woken.
+/// A message that could not be handed over keeps waiting. That Grok read it can only be seen in its next answer.
+pub fn hand_over(config: &Config, give: impl FnOnce(&str) -> Result<(), String>) -> Result<(), String> {
+    let Some(path) = config.room.as_ref() else { return Ok(()) };
+    let Some(Some((ids, text))) = with(path, |room| room.take(config.session, State::Sending))? else { return Ok(()) };
+    let result = give(&text);
+    with(path, |room| for m in room.messages.iter_mut().filter(|m| ids.contains(&m.id) && m.state == State::Sending) {
+        m.state = if result.is_ok() { State::Delivered } else { State::Waiting };
+        m.note = if result.is_ok() { "Handed to Grok at the end of its answer.".into() } else { String::new() };
+    })?;
+    result
+}
 /// Claude keeps this running in the background and wakes when it ends with code 2; its error output is the message.
 /// Only the newest one per terminal waits, because Claude starts another at every prompt.
 pub fn wait(config: &Config, directory: &Path) -> Option<String> {
@@ -378,6 +402,26 @@ mod tests {
     fn send(path: &Path, id: u64, to: &str) -> Result<String, String> { call(&config(path, id), "message_ai", &json!({"to": to, "message": "hi"})) }
     fn take(path: &Path, id: u64) -> Option<String> { with(path, |r| r.take(id, State::Delivered)).unwrap().unwrap().map(|t| t.1) }
 
+    #[test]
+    fn a_message_that_could_not_be_handed_over_keeps_waiting() {
+        let (base, path, owner) = fixture("hand");
+        on(&path, vec![seen(1, "A", "ready", false), seen(2, "B", "working", false)]);
+        send(&path, 1, "B").unwrap();
+        let state = || with(&path, |r| r.messages[0].state).unwrap().unwrap();
+        assert!(hand_over(&config(&path, 2), |_| Err("closed".into())).is_err());
+        assert_eq!(state(), State::Waiting);
+        // Not called delivered before it has left.
+        hand_over(&config(&path, 2), |text| { assert!(text.contains("hi") && state() == State::Sending); Ok(()) }).unwrap();
+        assert_eq!(state(), State::Delivered);
+        hand_over(&config(&path, 2), |_| panic!("given twice")).unwrap();
+        // A hook that was killed halfway: the message comes back, but not while another one may still be giving it.
+        let grok = || { let mut all = vec![seen(1, "A", "ready", false), seen(2, "B", "working", false)]; all[1].1 = "grok".into(); all };
+        let taken = |at: u64| with(&path, |r| { r.messages[0].state = State::Sending; r.messages[0].taken = at; }).unwrap();
+        taken(now()); on(&path, grok()); assert_eq!(state(), State::Sending);
+        taken(now() - HANDOVER - 1); on(&path, grok()); assert_eq!(state(), State::Waiting);
+        drop(owner);
+        fs::remove_dir_all(base).unwrap();
+    }
     #[test]
     fn messages_reach_only_the_named_terminal_and_only_while_on() {
         let (base, path, owner) = fixture("on");

@@ -146,7 +146,7 @@ pub fn resumed(base: &Path, from: u64, id: u64) -> Result<(), String> {
     with(base, &config.workspace, |board| { board.hand(from, &owner(&config)); Ok(()) }).map_err(|e| format!("The team board still shows the earlier terminal: {e}"))
 }
 fn owner(config: &Config) -> Owner {
-    let name = config.name.clone().unwrap_or_else(|| if config.provider == "codex" { "Codex".into() } else { "Claude".into() });
+    let name = config.name.clone().unwrap_or_else(|| match config.provider.as_str() { "codex" => "Codex", "grok" => "Grok", _ => "Claude" }.into());
     Owner { session: config.session, name: name.chars().filter(|c| !c.is_control()).take(80).collect(), provider: config.provider.clone(), copy: config.folder.clone() }
 }
 

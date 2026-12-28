@@ -15,7 +15,9 @@ const WINDOW: usize = 64 * 1024;
 /// Terminals that may be starting or running at once.
 pub const MAX_SESSIONS: usize = 8;
 /// The only launchable profiles. Anything else is refused, whatever the settings say.
-pub const PROFILES: [&str; 4] = ["powershell", "cmd", "claude", "codex"];
+/// An AI always works in the project itself or in a copy, because its conversation belongs to that folder.
+pub const SHELL_ONLY: &str = "Only a shell can start in another folder.";
+pub const PROFILES: [&str; 5] = ["powershell", "cmd", "claude", "codex", "grok"];
 const MAX_ARGS: usize = 32;
 const MAX_ARGS_BYTES: usize = 4096;
 pub enum Output {
@@ -151,7 +153,7 @@ impl Session {
         }
         let resolved=environment.and_then(|e|e.get("AX_RESOLVED_CLI")).map(PathBuf::from);
         if let Some(path)=&resolved {
-            if !matches!(profile,"claude"|"codex")||!path.is_absolute(){return Err("Invalid named-account executable.".into());}
+            if !crate::agent_cli::is_cli(profile)||!path.is_absolute(){return Err("Invalid named-account executable.".into());}
             let canonical=std::fs::canonicalize(path).map_err(|_|"Account executable is unavailable.")?;
             let root=std::fs::canonicalize(cwd).map_err(|_|"Workspace is unavailable.")?;
             if canonical.starts_with(root){return Err("Account executable cannot come from the project.".into());}
@@ -722,6 +724,7 @@ pub(crate) fn launch_line(profile: &str, args: &[String]) -> Result<Option<Strin
         "powershell" => "powershell.exe -NoLogo -NoProfile",
         "claude" => "claude",
         "codex" => "codex",
+        "grok" => "grok",
         "lazygit" => "lazygit",
         "cmd" if args.is_empty() => return Ok(None),
         // cmd's own /C and /K arguments are commands by definition; the host still sees plain text.
@@ -758,7 +761,7 @@ fn profile_command(profile: &str, args: &[String]) -> Result<CommandBuilder, Str
                 cmd.arg("-i");
                 cmd
             }
-            "claude" | "codex" | "lazygit" => CommandBuilder::new(profile),
+            "claude" | "codex" | "grok" | "lazygit" => CommandBuilder::new(profile),
             _ => return Err("Windows profiles require the Windows build.".into()),
         };
         cmd.args(args);
