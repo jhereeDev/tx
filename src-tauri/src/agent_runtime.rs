@@ -1222,6 +1222,7 @@ mod tests {
                     env_key: Some("AX_TEST_UNSET_KEY".into()),
                     config_dir: None,
                     runtime: "native".into(),
+                    permissions: "normal".into(),
                 },
                 0,
             )

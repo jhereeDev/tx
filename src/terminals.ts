@@ -1,4 +1,5 @@
 import {uiIcon} from './ui-icons';
+import {bypasses} from './launch';
 import {plainText} from './paste';
 import {acceptsMessage,classify,statusLabel,type AgentStatus} from './agent-status';
 import {invoke,Channel} from '@tauri-apps/api/core';
@@ -7,8 +8,8 @@ import type {Terminal} from '@xterm/xterm';import type {FitAddon} from '@xterm/a
  * launching: start_terminal was called and has not answered, so the backend may or may not know this id.
  * launched: it answered with success. closing: remove the tab once nothing is left running.
  */
-export type Item={id:number;profile:Profile;host:HTMLElement;term?:Terminal;fit?:FitAddon;starting:boolean;running:boolean;cancelled:boolean;launching?:boolean;launched?:boolean;closing?:boolean;removed?:boolean;workspace:string;stopWarning?:string;cleanupConfirmed?:boolean;cleanupIncomplete?:boolean;stopping?:Promise<boolean>;pending:number;input:Promise<void>;resize:Promise<void>;closed?:string;error?:boolean;status:AgentStatus;title:string;progress?:boolean};
-type Hooks={workspace?:()=>string;checkpoint?:(item:Item,text:string)=>void;gridOpened?:()=>void;notice:(message:unknown,error?:boolean)=>void;changed:()=>void;activity:()=>void;confirm:(message:string)=>Promise<boolean>;openFile:(path:string,line?:number)=>void;status?:(item:Item,previous:AgentStatus)=>void};
+export type Item={id:number;profile:Profile;host:HTMLElement;term?:Terminal;fit?:FitAddon;starting:boolean;running:boolean;cancelled:boolean;launching?:boolean;launched?:boolean;closing?:boolean;removed?:boolean;workspace:string;stopWarning?:string;cleanupConfirmed?:boolean;cleanupIncomplete?:boolean;stopping?:Promise<boolean>;pending:number;input:Promise<void>;resize:Promise<void>;closed?:string;error?:boolean;status:AgentStatus;title:string;progress?:boolean;used?:boolean;resumed?:number;exitCode?:number;conversation?:string};
+type Hooks={workspace?:()=>string;checkpoint?:(item:Item,text:string)=>void;gridOpened?:()=>void;notice:(message:unknown,error?:boolean)=>void;changed:()=>void;activity:()=>void;confirm:(message:string)=>Promise<boolean>;openFile:(path:string,line?:number)=>void;status?:(item:Item,previous:AgentStatus)=>void;exited?:(item:Item)=>void;reopen?:(item:Item)=>void;conversation?:(item:Item)=>void};
 const MAX_INPUT=256*1024;
 /** Drop everything a terminal could act on; an embedded ESC [ 201 ~ would end the paste early. Tabs and line breaks stay. */
 /** Why context cannot be inserted now, or undefined. Without bracketed paste a shell would run each line. */
@@ -53,6 +54,7 @@ export function createTerminals(host:HTMLElement,tabs:HTMLElement,hooks:Hooks,se
  for(const item of items){item.host.hidden=visible==='none'&&item.id!==active;item.host.classList.toggle('active',item.id===active);
  const focus=item.host.querySelector<HTMLButtonElement>('.pane-focus')!;
  focus.hidden=split==='none'||items.length<2;
+ item.host.querySelector<HTMLElement>('.pane-reopen')!.hidden=!isAgent(item)||!!item.profile.login||item.running||item.starting||item.cleanupConfirmed===false;
  focus.textContent=zoom?'Restore':'Expand';
  focus.title=(zoom?'Restore layout':'Expand '+item.profile.label);
  const tab=document.createElement('button');tab.className='terminal-tab'+(item.id===active?' selected':'');tab.textContent=`${item.profile.label} ${item.starting?'◌':item.running?'●':'○'}`;tab.title=item.profile.command+' '+item.profile.args.join(' ');tab.dataset.terminal=String(item.id);tab.onclick=()=>{active=item.id;render();item.term?.focus();};const close=document.createElement('button');close.append(uiIcon('close'));close.setAttribute('aria-label',`Close terminal ${item.profile.label}`);close.onclick=()=>void remove(item);const wrapper=document.createElement('span');wrapper.append(tab,close);tabs.append(wrapper);}if(visible==='columns'||visible==='rows')for(let i=0;i<items.length-1;i++){
@@ -86,7 +88,7 @@ export function createTerminals(host:HTMLElement,tabs:HTMLElement,hooks:Hooks,se
   if(item.removed)return;
   item.removed=true;item.term?.dispose();item.host.remove();
   const index=items.indexOf(item);if(index>=0)items.splice(index,1);
-  if(active===item.id)active=items.at(-1)?.id;
+  if(active===item.id){active=items.at(-1)?.id;zoom=false;}
   if(items.length<2)zoom=false;
   if(!items.length)split='none';
   render();
@@ -97,18 +99,22 @@ export function createTerminals(host:HTMLElement,tabs:HTMLElement,hooks:Hooks,se
   if(!item.running&&!item.starting)discard(item);
   else if(!item.launching)item.closing=false; // Stopping failed: keep the tab so it can be retried.
  }
- function input(item:Item,data:string){if(!item.running&&!item.starting)return;if(item.pending+data.length>MAX_INPUT){hooks.notice('Input queue full; paste a smaller block.',true);return;}item.pending+=data.length;item.input=item.input.then(async()=>{if(item.cancelled)return;for(const chunk of data.match(/.{1,4096}/gsu)??[]){if(item.cancelled)return;await invoke('terminal_write',{id:item.id,data:chunk});}}).catch(e=>hooks.notice(e,true)).finally(()=>{item.pending-=data.length;});}
- async function spawn(profile:Profile){if(items.length>=settings().terminal.maxSessions){hooks.notice('Close a terminal tab before adding another.',true);return;}
-  const panel=document.createElement('section');panel.className='terminal-pane';const label=document.createElement('div');label.className='terminal-pane-title';const labelText=document.createElement('span');labelText.className='pane-label';labelText.textContent=profile.label;const chip=document.createElement('span');chip.className='pane-status';label.append(labelText,chip);const body=document.createElement('div');body.className='terminal-instance';panel.append(label,body);host.append(panel);
-  const item:Item={status:'starting',title:'',id:++serial,profile:structuredClone(profile),host:panel,starting:true,running:true,cancelled:false,workspace:hooks.workspace?.()??'',pending:0,input:Promise.resolve(),resize:Promise.resolve()};const focus=document.createElement('button');focus.className='pane-focus';focus.type='button';
+ function input(item:Item,data:string){if(!item.running&&!item.starting)return;if(!item.used&&data.includes('\r')){item.used=true;hooks.changed();}if(item.pending+data.length>MAX_INPUT){hooks.notice('Input queue full; paste a smaller block.',true);return;}item.pending+=data.length;item.input=item.input.then(async()=>{if(item.cancelled)return;for(const chunk of data.match(/.{1,4096}/gsu)??[]){if(item.cancelled)return;await invoke('terminal_write',{id:item.id,data:chunk});}}).catch(e=>hooks.notice(e,true)).finally(()=>{item.pending-=data.length;});}
+ async function spawn(profile:Profile,resume?:number){if(items.length>=settings().terminal.maxSessions){hooks.notice('Close a terminal tab before adding another.',true);return;}
+  const panel=document.createElement('section');panel.className='terminal-pane';const label=document.createElement('div');label.className='terminal-pane-title';const labelText=document.createElement('span');labelText.className='pane-label';labelText.textContent=profile.label;const chip=document.createElement('span');chip.className='pane-status';label.append(labelText,chip);if(bypasses(profile)){const mode=document.createElement('span');mode.className='pane-bypass';mode.textContent='Bypass';mode.title='This AI edits files and runs commands without asking.';label.append(mode);}const body=document.createElement('div');body.className='terminal-instance';panel.append(label,body);host.append(panel);
+  const item:Item={status:'starting',title:'',id:++serial,profile:structuredClone(profile),host:panel,starting:true,running:true,cancelled:false,workspace:hooks.workspace?.()??'',used:resume!==undefined,resumed:resume,pending:0,input:Promise.resolve(),resize:Promise.resolve()};const focus=document.createElement('button');focus.className='pane-focus';focus.type='button';
   const expand=()=>{if(items.length<2||split==='none')return;active=item.id;zoom=!zoom;render();item.term?.focus();};
   focus.onclick=expand;label.ondblclick=e=>{if(e.target!==focus)expand();};label.append(focus);
+  const reopen=document.createElement('button');reopen.className='pane-reopen';reopen.type='button';reopen.hidden=true;reopen.textContent='Reopen';reopen.title='Start this AI again in the same conversation';reopen.onclick=()=>hooks.reopen?.(item);focus.before(reopen);
   items.push(item);active=item.id;zoom=false;
-  if(items.length===4){split='grid';hooks.gridOpened?.();}
+  if(items.length===4&&profile.command!=='lazygit'){split='grid';hooks.gridOpened?.();}
   panel.addEventListener('focusin',()=>{if(active!==item.id){active=item.id;render();}});render();
-  let timeout:ReturnType<typeof setTimeout>|undefined;let toolsWarning:string|null=null;
+  let timeout:ReturnType<typeof setTimeout>|undefined;let toolsWarning:string|null=null,exitedEarly=false;
   try{const {createTerminal}=await import('./terminal-view');build??=invoke<number|null>('windows_build_number').catch(e=>{build=undefined;throw e;});const number=await build;if(item.removed)return;const made=createTerminal(body,m=>hooks.notice(m,true),number,hooks.confirm,settings().terminal.scrollback);item.term=made.terminal;item.fit=made.fit;item.term.onData(data=>input(item,data));
-   item.term.onTitleChange(title=>{item.title=title.slice(0,200);});
+   item.term.onTitleChange(title=>{item.title=title.slice(0,200);
+    // TX asks Codex to show its conversation id, so the same conversation can be reopened. Claude reports it through its own hook.
+    const id=item.profile.command==='codex'&&!item.profile.login?/\b[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{1,12}/.exec(title)?.[0]:undefined;
+    if(id&&id!==item.conversation){item.conversation=id;hooks.conversation?.(item);}});
    item.term.parser.registerOscHandler(9,data=>{const m=/^4;(\d)/.exec(data);if(m)item.progress=m[1]!=='0';return true;});
    let captureTimer:ReturnType<typeof setTimeout>|undefined;
    item.term.onWriteParsed(()=>{if(!hooks.checkpoint||captureTimer||!['claude','codex'].includes(item.profile.command)||item.profile.login)return;
@@ -125,13 +131,15 @@ export function createTerminals(host:HTMLElement,tabs:HTMLElement,hooks:Hooks,se
     const chunk=new Uint8Array(bytes),length=chunk.byteLength;
     if(!length)return;
     hooks.activity();item.term!.write(chunk,()=>acknowledge(length));};
-   const lifecycle=new Channel<{kind:string;exit_code?:number;message?:string}>();lifecycle.onmessage=e=>{item.closed=e.kind==='closed'?`Session exited with code ${e.exit_code}.`:`Terminal error: ${e.message}`;item.error=e.kind!=='closed';if(!item.starting)void stopItem(item,e.kind==='closed');};
+   const lifecycle=new Channel<{kind:string;exit_code?:number;message?:string}>();lifecycle.onmessage=e=>{item.closed=e.kind==='closed'?`Session exited with code ${e.exit_code}.`:`Terminal error: ${e.message}`;item.error=e.kind!=='closed';item.exitCode=e.exit_code;if(!item.starting)void stopItem(item,e.kind==='closed').then(clean=>{if(clean&&!item.removed&&!item.closing)hooks.exited?.(item);});};
    timeout=setTimeout(()=>void stopItem(item),15000);
    item.launching=true;
-   try{toolsWarning=await invoke<string|null>('start_terminal',{id:item.id,profile:profile.command,args:profile.args,accountId:profile.accountId,login:profile.login,rows:item.term.rows,cols:item.term.cols,output,lifecycle});item.launched=true;}finally{item.launching=false;}
+   try{toolsWarning=await invoke<string|null>('start_terminal',{id:item.id,profile:profile.command,args:profile.args,accountId:profile.accountId,login:profile.login,resume:resume??null,rows:item.term.rows,cols:item.term.cols,output,lifecycle});item.launched=true;}finally{item.launching=false;}
    item.starting=false;item.running=true;
-   if(item.cancelled){if(!(await stopItem(item))&&item.running&&!item.stopWarning)await stopItem(item);}else if(item.closed)await stopItem(item,!item.error);else{fitOne(item);item.term.focus();hooks.notice(toolsWarning??`Started ${profile.label}`,!!toolsWarning);}
+   if(item.cancelled){if(!(await stopItem(item))&&item.running&&!item.stopWarning)await stopItem(item);}else if(item.closed){if(await stopItem(item,!item.error)&&!item.removed&&!item.closing)exitedEarly=true;}else{fitOne(item);item.term.focus();hooks.notice(toolsWarning??`Started ${profile.label}`,!!toolsWarning);}
   }catch(e){item.running=false;item.starting=false;if(item.cancelled){item.cleanupConfirmed=false;item.stopWarning=String(e);hooks.checkpoint?.(item,snapshot(item));}hooks.notice(e,true);}finally{clearTimeout(timeout);if(item.closing){if(item.running)item.closing=false;else discard(item);}render();}
+  // It ended before its start was confirmed, such as a sign-in that was already complete.
+  if(exitedEarly&&!item.removed)hooks.exited?.(item);
   return item;
  }
  function snapshot(item:Item):string{
@@ -152,16 +160,16 @@ export function createTerminals(host:HTMLElement,tabs:HTMLElement,hooks:Hooks,se
   active=item.id;render();item.term!.paste(clean);item.term!.focus();
  }
  function arrange(mode:'none'|'columns'|'rows'|'grid'){zoom=false;split=mode;if(mode==='grid')hooks.gridOpened?.();items.forEach(t=>t.host.style.flex='1 1 0px');render();}
- return {spawn,insert,arrange,
+ return {spawn,insert,arrange,split:()=>split,discard:(id:number)=>{const item=items.find(t=>t.id===id);if(item&&!item.running&&!item.starting&&item.cleanupConfirmed!==false)discard(item);},
  focus:(id:number)=>{const item=items.find(t=>t.id===id);if(!item)return;active=id;render();item.term?.focus();},
  zoom:()=>{if(items.length<2)return false;if(split==='none'){arrange(items.length>2?'grid':'columns');current()?.term?.focus();return false;}zoom=!zoom;render();current()?.term?.focus();return zoom;},
  snapshot:(id:number)=>{const item=items.find(t=>t.id===id);return item?snapshot(item):'';},sessions:()=>[...items],
  stopForSwitch:async(id:number)=>{const item=items.find(t=>t.id===id);if(!item)throw Error('Source terminal is no longer available.');if(!(await stopItem(item)))throw Error('Source cleanup is not confirmed. No successor was started. '+(item.stopWarning??'Wait for startup cancellation.'));},
- replaceStopped:async(id:number,profile:Profile)=>{
+ replaceStopped:async(id:number,profile:Profile,resume?:number)=>{
   const item=items.find(t=>t.id===id);if(!item||item.running||item.starting||item.cleanupConfirmed===false)throw Error('Source must be confirmed stopped before switching.');
   const at=items.indexOf(item);items.splice(at,1);item.host.hidden=true;
-  const next=await spawn(profile);
-  if(!next||!next.running||next.cancelled){if(next&&!next.running&&!next.starting&&next.cleanupConfirmed!==false)discard(next);items.splice(at,0,item);active=next&&(next.running||next.starting||next.cleanupConfirmed===false)?next.id:item.id;render();throw Error('The next CLI did not start. The source pane and saved handoff were retained.');}
+  const next=await spawn(profile,resume);
+  if(!next||!next.running||next.cancelled){if(next&&!next.running&&!next.starting&&next.cleanupConfirmed!==false)discard(next);items.splice(at,0,item);active=next&&(next.running||next.starting||next.cleanupConfirmed===false)?next.id:item.id;render();throw Error('The next CLI did not start. The previous pane and its saved context were kept.');}
   item.removed=true;item.term?.dispose();item.host.remove();return next;
  },
  insertPrepared:async(id:number,text:string)=>{

@@ -115,7 +115,7 @@ fn forward(events: &Mutex<RemoteEvents>, distro: &str, event: wsl::Event, app: &
             }
         }
         wsl::Event::Disconnected { message } => {
-            app.state::<agent_commands::AgentState>().terminals.lock().unwrap().clear();app.state::<agent_commands::AgentState>().peer_refs.lock().unwrap().clear();agent_commands::refresh_uses(&app.clone());
+            agent_commands::forget_all(&app.clone());
             let payload = slots.disconnect(message);
             drop(slots);
             if let Some(payload) = payload {
@@ -644,6 +644,7 @@ async fn start_terminal(
     login: Option<bool>,
     profile: String,
     args: Option<Vec<String>>,
+    resume: Option<u64>,
     rows: u16,
     cols: u16,
     output: Channel<tauri::ipc::Response>,
@@ -655,10 +656,10 @@ async fn start_terminal(
         let switching=state.switch.lock().unwrap();
         if state.cleaning.load(Ordering::Acquire){return Err("Workspace is closing. Try again shortly.".into());}
         let mut tools_warning:Option<String>=None;
-        let mut lease:Option<agent_commands::AccountLease>=None;let mut environment=None;let mut args=args.unwrap_or_default();let mut profile=profile;
+        let mut lease:Option<agent_commands::AccountLease>=None;let mut environment=None;let mut apart=vec![];let mut args=args.unwrap_or_default();let mut profile=profile;
         let account=if let Some(account_id)=account_id {
           let runtime=remote(&state).and_then(|r|wsl::parse_public_root(&r.public)).map(|(d,_)|format!("wsl:{d}")).unwrap_or_else(||"native".into());
-          let account=agent_commands::terminal_account(&app,&account_id,&runtime)?;
+          let (account,folders)=agent_commands::terminal_account(&app,&account_id,&runtime)?;apart=folders;
           lease=Some(agent_commands::AccountLease::reserve(&app,id,&account_id)?);profile=account.provider.clone();Some(account)
         }else{None};
         let runtime=remote(&state).and_then(|r|wsl::parse_public_root(&r.public)).map(|(d,_)|format!("wsl:{d}")).unwrap_or_else(||"native".into());
@@ -666,10 +667,11 @@ async fn start_terminal(
             agent_commands::core(&app).and_then(|core|core.registry.list()).map(|list|list.accounts).unwrap_or_else(|e|{tools_warning=Some(format!("Peer accounts unavailable: {e}"));vec![]}).into_iter().map(|v|v.account).filter(|a|a.runtime==runtime&&matches!(a.provider.as_str(),"claude"|"codex")&&account.as_ref().is_none_or(|primary|primary.id!=a.id)).take(8).collect::<Vec<_>>()
         }else{vec![]};
         let mut peer_references=agent_commands::PeerReferences::reserve(&app,id,&peers)?;
+        let resume=resume.filter(|_|!login.unwrap_or(false)&&matches!(profile.as_str(),"claude"|"codex"));
         if let Some(r)=remote(&state){
           {let mut slots=r.events.lock().unwrap();if slots.disconnected{return Err("WSL disconnected. Reopen the folder.".into());}if slots.terminals.contains_key(&id){return Err("Terminal id already exists.".into());}slots.terminals.insert(id,(output,lifecycle));slots.starting.insert(id);}
           drop(switching);
-          let result=r.client.call("start_terminal",json!({"id":id,"profile":profile,"args":args,"rows":rows,"cols":cols,"account":account,"login":login.unwrap_or(false),"peers":peers}));
+          let result=r.client.call("start_terminal",json!({"id":id,"profile":profile,"args":args,"rows":rows,"cols":cols,"account":account,"login":login.unwrap_or(false),"peers":peers,"resume":resume,"apart":apart}));
           let cancelled={let mut slots=r.events.lock().unwrap();slots.starting.remove(&id);slots.cancelled.remove(&id)};
           if cancelled && result.is_ok(){
             let stopped=r.client.call("stop_terminal",json!({"id":id,"drain":false}));
@@ -693,10 +695,16 @@ async fn start_terminal(
           if result.is_ok()&&!cancelled{peer_references.retain();if let Some(lease)=lease.as_mut(){lease.retain();}}
           return result.map(|value|value.as_str().map(str::to_owned).or(tools_warning));
         }
-        if let Some(account)=account {match agent_commands::native_terminal(&account,workspace(&state)?.root(),login.unwrap_or(false)){Ok((given,env))=>{args=given;environment=Some(env);},Err(e)=>{app.state::<agent_commands::AgentState>().terminals.lock().unwrap().remove(&id);agent_commands::forget_peers(&app.clone(),id);return Err(e);}}}
+        let account_ref=account.clone();
+        if let Some(account)=account {match agent_commands::native_terminal(&account,&apart,workspace(&state)?.root(),login.unwrap_or(false)){Ok((given,env))=>{args=given;environment=Some(env);},Err(e)=>{app.state::<agent_commands::AgentState>().terminals.lock().unwrap().remove(&id);agent_commands::forget_peers(&app.clone(),id);return Err(e);}}}
         if !login.unwrap_or(false){
-            let attached=data_dir(&app).and_then(|directory|lean_ide::terminal_bridge::attach(&directory.join("terminal-sessions"),id,workspace(&state)?.root(),&profile,peers,&mut args));
-            if let Err(error)=attached{tools_warning=Some(format!("TX checkpoint tools unavailable: {error}"));}
+            let attached=data_dir(&app).and_then(|directory|lean_ide::terminal_bridge::attach(&directory.join("terminal-sessions"),id,workspace(&state)?.root(),&profile,account_ref.as_ref(),peers,resume,&mut args));
+            match attached{
+                Ok(note)=>tools_warning=note.or(tools_warning),
+                // Starting anyway would open an unrelated new conversation.
+                Err(error) if resume.is_some()=>{app.state::<agent_commands::AgentState>().terminals.lock().unwrap().remove(&id);return Err(format!("The conversation could not be reopened: {error}"));}
+                Err(error)=>tools_warning=Some(format!("TX checkpoint tools unavailable: {error}")),
+            }
         }
         let result=state.sessions.start_with_environment(
             id,
@@ -714,7 +722,7 @@ async fn start_terminal(
                 Output::Error(message) => lifecycle.send(Lifecycle::Error { message }).is_ok(),
             },
         );
-        if result.is_err(){app.state::<agent_commands::AgentState>().terminals.lock().unwrap().remove(&id);agent_commands::forget_peers(&app.clone(),id);}
+        if result.is_err(){lean_ide::terminal_bridge::release(id);app.state::<agent_commands::AgentState>().terminals.lock().unwrap().remove(&id);agent_commands::forget_peers(&app.clone(),id);}
         if result.is_ok(){peer_references.retain();if let Some(lease)=lease.as_mut(){lease.retain();}}
         result.map(|_|tools_warning)
     })
@@ -809,7 +817,7 @@ async fn stop_terminal(id: u64, drain: bool, app: tauri::AppHandle) -> Result<St
                 state: "cancelling",
                 warning: None,
             },
-            Stopped::Done { warning } => { app.state::<agent_commands::AgentState>().terminals.lock().unwrap().remove(&id);agent_commands::forget_peers(&app.clone(),id);StopReply {
+            Stopped::Done { warning } => { lean_ide::terminal_bridge::release(id); app.state::<agent_commands::AgentState>().terminals.lock().unwrap().remove(&id);agent_commands::forget_peers(&app.clone(),id);StopReply {
                 cleanup_confirmed:true,
                 state: "stopped",
                 warning,
@@ -969,10 +977,11 @@ async fn write_terminal_checkpoints(text:String,touched:Vec<u64>,removed:Vec<u64
     tauri::async_runtime::spawn_blocking(move||windows::write_checkpoints(&data_dir(&app)?.join("terminal-checkpoints"),&text,&touched,&removed)).await.map_err(|e|e.to_string())?
 }
 #[tauri::command]
-async fn terminal_tools_state(id:u64,app:tauri::AppHandle,window:tauri::WebviewWindow)->Result<Value,String>{
+async fn terminal_tools_state(id:u64,hint:Option<String>,app:tauri::AppHandle,window:tauri::WebviewWindow)->Result<Value,String>{
     if window.label()!="main"{return Err("Main window only.".into());}
-    tauri::async_runtime::spawn_blocking(move||{let state=app.state::<AppState>();if let Some(r)=remote(&state){return r.client.call("terminal_tools_state",json!({"id":id}));}
-    lean_ide::terminal_bridge::state(&data_dir(&app)?.join("terminal-sessions"),id,workspace(&state)?.root())}).await.map_err(|e|e.to_string())?
+    tauri::async_runtime::spawn_blocking(move||{let state=app.state::<AppState>();
+    if let Some(r)=remote(&state){return r.client.call("terminal_tools_state",json!({"id":id,"hint":hint}));}
+    lean_ide::terminal_bridge::state(&data_dir(&app)?.join("terminal-sessions"),id,workspace(&state)?.root(),hint.as_deref())}).await.map_err(|e|e.to_string())?
 }
 #[tauri::command]
 async fn terminal_peer_authorize(id:u64,account_id:String,allow:bool,app:tauri::AppHandle,window:tauri::WebviewWindow)->Result<(),String>{
@@ -1014,7 +1023,7 @@ async fn archive_user_file(
 /// Detach at once, so terminals of a reloaded page are unaffected, then stop on a worker.
 fn cleanup(app: &tauri::AppHandle) {
     agent_commands::stop_all(app);
-    app.state::<agent_commands::AgentState>().terminals.lock().unwrap().clear();app.state::<agent_commands::AgentState>().peer_refs.lock().unwrap().clear();agent_commands::refresh_uses(&app.clone());
+    agent_commands::forget_all(&app.clone());
     let state = app.state::<AppState>();
     if state.cleaning.swap(true, Ordering::AcqRel) {
         return;
@@ -1028,7 +1037,9 @@ fn cleanup(app: &tauri::AppHandle) {
         if let Some(remote) = remote {
             let _ = remote.client.stop();
         }
-        detached.stop();
+        // Another window can continue a conversation only once its terminal is confirmed stopped.
+        // WSL terminals are owned by their helper.
+        detached.stop().into_iter().for_each(lean_ide::terminal_bridge::release);
         let state = app.state::<AppState>();
         let _switch = state.switch.lock().unwrap();
         // An operation already inside the switch lock may have installed a resource after detachment.
@@ -1036,7 +1047,7 @@ fn cleanup(app: &tauri::AppHandle) {
         if let Some(remote) = late_remote {
             let _ = remote.client.stop();
         }
-        state.sessions.detach_all().stop();
+        state.sessions.detach_all().stop().into_iter().for_each(lean_ide::terminal_bridge::release);
         let watch = state.watch.lock().unwrap().take();
         let language = state.language.lock().unwrap().take();
         drop(watch);

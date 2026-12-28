@@ -105,3 +105,13 @@ dialog[open]{animation:rise .14s ease-out}@keyframes rise{from{opacity:0;transfo
 /* Removed lines line up with the code around them. */
 #source .cm-deletedChunk{padding-left:0}
 #source .cm-deletedChunk .cm-deletedLine{padding-left:6px}
+
+.account-form{display:flex;flex-direction:column;gap:14px}.account-form .ax-field{margin:0}
+.account-choices{display:grid;grid-template-columns:1fr 1fr;gap:10px}.account-choices[hidden],.account-bypass[hidden],.account-form [hidden]{display:none!important}
+.account-choices label{display:grid;grid-template-columns:auto 1fr;gap:2px 9px;align-items:center;margin:0;padding:11px 12px;border:1px solid var(--border);border-radius:4px;cursor:pointer}
+.account-choices label:hover{border-color:var(--muted)}.account-choices label:has(:checked){border-color:var(--accent);background:color-mix(in srgb,var(--accent) 9%,transparent)}.account-choices label:has(:focus-visible){outline:2px solid var(--accent);outline-offset:1px}.account-choices label:has(:disabled){opacity:.5;cursor:default}
+.account-choices input{margin:0}.account-choices strong{font-weight:600}.account-choices small{grid-column:2;color:var(--muted)}
+.account-bypass{display:flex;flex-direction:row;align-items:center;gap:9px;margin:0}.account-bypass input{margin:0}.account-advanced summary{cursor:pointer;color:var(--muted)}.account-advanced[open]{display:flex;flex-direction:column;gap:10px}.account-form .agents-login-help{margin:0}
+.agents-account-name{display:flex;flex-direction:column;gap:2px}.agents-account-name small{color:var(--muted)}
+.pane-bypass{color:var(--yellow)}.pane-reopen{margin-left:auto;border:0;font:inherit;color:var(--accent);cursor:pointer}.pane-reopen[hidden]{display:none}.pane-reopen:not([hidden])+.pane-focus{margin-left:0}
+.agents-view:not([hidden]){display:flex;flex-direction:column}.agents-view>*{flex-shrink:0}.agents-view>.agents-accounts{order:-1;margin:0 0 26px}

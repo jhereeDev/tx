@@ -1297,6 +1297,10 @@ pub mod helper {
         login: bool,
         #[serde(default)]
         peers: Vec<crate::agent_accounts::Account>,
+        #[serde(default)]
+        resume: Option<u64>,
+        #[serde(default)]
+        apart: Vec<String>,
     }
     #[derive(Deserialize)]
     struct InputArgs {
@@ -1451,7 +1455,7 @@ pub mod helper {
                 }
                 "terminal_tools_state" => {
                     let id=given["id"].as_u64().ok_or("Missing terminal ID.")?;
-                    crate::terminal_bridge::state(&crate::terminal_bridge::linux_base()?,id,self.open_workspace(&Value::Null)?.root())
+                    crate::terminal_bridge::state(&crate::terminal_bridge::linux_base()?,id,self.open_workspace(&Value::Null)?.root(),given["hint"].as_str())
                 },
                 "terminal_peer_authorize" => {
                     let id=given["id"].as_u64().ok_or("Missing terminal ID.")?;
@@ -1626,6 +1630,7 @@ pub mod helper {
             let mut explicit_env = None;
             let mut launch_args = a.args.unwrap_or_default();
             let mut profile = a.profile;
+            let account_ref = a.account.clone();
             if let Some(account) = a.account {
                 let root = self.open_workspace(&Value::Null)?.root().to_path_buf();
                 let distro = std::env::var("WSL_DISTRO_NAME")
@@ -1639,7 +1644,7 @@ pub mod helper {
                     return Err("Terminal account does not match this WSL CLI runtime.".into());
                 }
                 profile = account.provider.clone();
-                if !a.login { launch_args=if account.model.is_empty(){vec![]}else{vec!["--model".into(),account.model.clone()]}; }
+                if !a.login { launch_args=account.terminal_args(); }
                 use_login_path();
                 let mut env = crate::agent_cli::runtime_environment();
                 env.insert(VARIABLE.into(), terminal.mark.clone());
@@ -1691,6 +1696,7 @@ pub mod helper {
                 } else if account.config_dir.is_some() {
                     return Err("Current login cannot override its config directory.".into());
                 }
+                crate::agent_cli::separate_logins(&profile, &a.apart)?;
                 if a.login {
                     launch_args = if profile == "claude" {
                         vec!["auth".into(), "login".into()]
@@ -1712,12 +1718,19 @@ pub mod helper {
             } else if a.login {
                 return Err("Select an account before login.".into());
             }
+            // SAFETY: no arguments or memory involved. The parent of the worker is the supervisor.
+            crate::terminal_bridge::mark(a.id, unsafe { libc::getppid() } as u32, &format!("{VARIABLE}={}", terminal.mark));
             let mut tools_warning=None;
             if !a.login && matches!(profile.as_str(),"claude"|"codex") {
                 let workspace=self.open_workspace(&Value::Null)?;
                 let distro=std::env::var("WSL_DISTRO_NAME").unwrap_or_default();
                 let peers=a.peers.into_iter().filter(|p|p.runtime==format!("wsl:{distro}")).take(8).collect();
-                if let Err(error)=crate::terminal_bridge::linux_base().and_then(|base|crate::terminal_bridge::attach(&base,a.id,workspace.root(),&profile,peers,&mut launch_args)){tools_warning=Some(format!("TX checkpoint tools unavailable: {error}"));}
+                match crate::terminal_bridge::linux_base().and_then(|base|crate::terminal_bridge::attach(&base,a.id,workspace.root(),&profile,account_ref.as_ref(),peers,a.resume,&mut launch_args)) {
+                    Ok(note)=>tools_warning=note,
+                    // Starting anyway would open an unrelated new conversation.
+                    Err(error) if a.resume.is_some()=>return Err(format!("The conversation could not be reopened: {error}")),
+                    Err(error)=>tools_warning=Some(format!("TX checkpoint tools unavailable: {error}")),
+                }
             }
 
             let result = self.sessions.start_with_environment(
@@ -1742,7 +1755,9 @@ pub mod helper {
             );
             drop(environment);
             if let Err(e) = result {
-                kill_marked(&terminal.mark);
+                if kill_marked(&terminal.mark) {
+                    crate::terminal_bridge::release(id);
+                }
                 self.forget(id, &terminal);
                 return Err(e);
             }
@@ -1780,6 +1795,9 @@ pub mod helper {
                     "Some processes of this terminal could not be ended, for example under sudo."
                         .into(),
                 );
+            }
+            if complete && state == "stopped" {
+                crate::terminal_bridge::release(a.id);
             }
             reply(json!({ "state": state, "warning": warning, "cleanupConfirmed":complete && state=="stopped" }))
         }

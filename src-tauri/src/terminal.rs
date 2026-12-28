@@ -562,8 +562,8 @@ impl Sessions {
     /// Forget and cancel every session without waiting, so terminals started afterwards are not
     /// affected. Call `Detached::stop` on a worker thread to finish the cleanup.
     pub fn detach_all(&self) -> Detached {
-        let slots: Vec<_> = lock(&self.slots).drain().map(|(_, slot)| slot).collect();
-        for slot in &slots {
+        let slots: Vec<_> = lock(&self.slots).drain().collect();
+        for (_, slot) in &slots {
             slot.cancel();
         }
         Detached(slots)
@@ -602,27 +602,32 @@ impl Drop for Reservation<'_> {
     }
 }
 
-pub struct Detached(Vec<Arc<Slot>>);
+pub struct Detached(Vec<(u64, Arc<Slot>)>);
 impl Detached {
     /// Stop everything in parallel, so the total wait is that of the slowest session. A session
-    /// that is still starting is stopped by its own start call.
-    pub fn stop(self) {
+    /// that is still starting is stopped by its own start call. Returns the ids confirmed stopped.
+    pub fn stop(self) -> Vec<u64> {
         let workers: Vec<_> = self
             .0
             .into_iter()
-            .map(|slot| {
+            .map(|(id, slot)| {
                 thread::spawn(move || {
                     let mut state = lock(&slot.state);
-                    if matches!(*state, SlotState::Running(_)) {
-                        // Dropping a session stops it.
-                        *state = SlotState::Stopped;
+                    match std::mem::replace(&mut *state, SlotState::Stopped) {
+                        SlotState::Running(mut session) => session.stop().is_ok().then_some(id),
+                        SlotState::Stopped => Some(id),
+                        starting => {
+                            *state = starting;
+                            None
+                        }
                     }
                 })
             })
             .collect();
-        for worker in workers {
-            let _ = worker.join();
-        }
+        workers
+            .into_iter()
+            .filter_map(|worker| worker.join().ok().flatten())
+            .collect()
     }
 }
 
@@ -717,6 +722,7 @@ pub(crate) fn launch_line(profile: &str, args: &[String]) -> Result<Option<Strin
         "powershell" => "powershell.exe -NoLogo -NoProfile",
         "claude" => "claude",
         "codex" => "codex",
+        "lazygit" => "lazygit",
         "cmd" if args.is_empty() => return Ok(None),
         // cmd's own /C and /K arguments are commands by definition; the host still sees plain text.
         "cmd" => "cmd.exe /D /Q",
@@ -728,7 +734,7 @@ pub(crate) fn launch_line(profile: &str, args: &[String]) -> Result<Option<Strin
 fn profile_command(profile: &str, args: &[String]) -> Result<CommandBuilder, String> {
     #[cfg(windows)]
     {
-        if !PROFILES.contains(&profile) {
+        if !PROFILES.contains(&profile) && profile != "lazygit" {
             return Err("Unsupported profile; WSL supervision is not implemented yet.".into());
         }
         let system_root = std::env::var_os("SystemRoot").ok_or("SystemRoot is not configured")?;
@@ -752,7 +758,7 @@ fn profile_command(profile: &str, args: &[String]) -> Result<CommandBuilder, Str
                 cmd.arg("-i");
                 cmd
             }
-            "claude" | "codex" => CommandBuilder::new(profile),
+            "claude" | "codex" | "lazygit" => CommandBuilder::new(profile),
             _ => return Err("Windows profiles require the Windows build.".into()),
         };
         cmd.args(args);

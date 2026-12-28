@@ -86,7 +86,7 @@ impl AccountUses {
     pub fn hold(&mut self, id: &str) -> Result<(), String> {
         if !self.held.contains_key(id) {
             let file = self.file(id)?;
-            FileExt::try_lock_shared(&file)
+            lock_soon(|| FileExt::try_lock_shared(&file))
                 .map_err(|_| "This account is being changed in another TX window. Try again.")?;
             self.held.insert(id.into(), file);
         }
@@ -99,7 +99,7 @@ impl AccountUses {
     pub fn change(&mut self, id: &str) -> Result<File, String> {
         self.held.remove(id);
         let file = self.file(id)?;
-        FileExt::try_lock_exclusive(&file).map_err(|_| {
+        lock_soon(|| FileExt::try_lock_exclusive(&file)).map_err(|_| {
             "Another TX window is using this account. Close its AI terminals and workflows first."
         })?;
         Ok(file)
@@ -136,6 +136,17 @@ pub fn abandoned_drafts(base: &Path, own: usize) -> usize {
                 .is_ok_and(|lock| lock.try_lock_exclusive().is_ok())
         })
         .count()
+}
+
+/// A process being started can hold a copy of a lock this window just released, for a few milliseconds.
+pub fn lock_soon(attempt: impl Fn() -> std::io::Result<()>) -> std::io::Result<()> {
+    for _ in 0..20 {
+        if attempt().is_ok() {
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    attempt()
 }
 
 fn open_lock(path: &Path) -> Result<File, String> {
@@ -236,6 +247,17 @@ mod tests {
     fn record(id: u64, updated: u64, screen: &str) -> Value {
         json!({"id":id,"workspace":"w","updated":updated,"screen":screen})
     }
+    /// Another test starting a process can hold a copy of a released lock for a moment.
+    fn released(base: &Path, index: usize) {
+        for _ in 0..80 {
+            let lock = open_lock(&base.join("windows").join(format!("{index}.lock"))).unwrap();
+            if lock.try_lock_exclusive().is_ok() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        panic!("window {index} is still locked");
+    }
     #[test]
     fn windows_get_separate_storage_and_reuse_a_released_slot() {
         let base = fixture("slots");
@@ -259,12 +281,14 @@ mod tests {
         crate::settings::write_recovery(third.directory(), &draft(true)).unwrap();
         assert_eq!(abandoned_drafts(&base, first.index()), 0, "still open");
         drop(third);
+        released(&base, 2);
         assert_eq!(abandoned_drafts(&base, first.index()), 1);
         assert_eq!(Slot::acquire_clean(&base).unwrap().index(), 3);
         let recovered = Slot::recover(&base).unwrap();
         assert_eq!(recovered.index(), 2);
         crate::settings::write_recovery(recovered.directory(), &draft(false)).unwrap();
         drop(recovered);
+        released(&base, 2);
         assert_eq!(abandoned_drafts(&base, first.index()), 0);
         assert_eq!(Slot::recover(&base).unwrap().index(), 2, "any free slot otherwise");
         fs::remove_dir_all(base).unwrap();

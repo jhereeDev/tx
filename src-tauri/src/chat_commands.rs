@@ -71,7 +71,7 @@ pub async fn chat_turn(
             .as_ref()
             .map(|(d, _)| format!("wsl:{d}"))
             .unwrap_or_else(|| "native".into());
-        let account = terminal_account(&app, &account_id, &runtime)?;
+        let (account,_) = terminal_account(&app, &account_id, &runtime)?;
         if core.registry.list()?.revision != revision {
             return Err("Accounts changed. Review the accounts and retry.".into());
         }

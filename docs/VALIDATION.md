@@ -2,6 +2,16 @@
 
 TX (formerly AX) is an experimental preview, not a production assurance claim.
 
+## TX 0.8.0
+
+- 217 browser tests with mocked IPC. Linux Rust: 234 core and one integration passed in three consecutive parallel runs, six ignored. Windows Rust: 199 core and four desktop, four ignored.
+- Native Windows app, disposable identity, fake CLIs: adding and signing in to a Claude and a Codex account, bypass flags, separate profiles, both conversations continued after a restart, and a second window refused the same conversations. The 0.7 native checks passed again.
+- Native Windows app with a WSL project and real signed-in Claude Code 2.1.358 and Codex 0.179.0: one short prompt each, then a restart; both continued the same conversation. Lazygit opened on F4 and closed with q.
+- Lock handling after a WSL helper crash is tested by simulation, not by killing a helper under a running CLI. If a job started by an AI runs as another user, TX may be unable to stop it.
+- Codex conversation tracking relies on its terminal title and session file names. An update to either can make TX fall back to the CLI's own list.
+- Not tested: two real accounts of one provider side by side, real CLIs on native Windows, Lazygit on Windows, and installing over 0.7.1.
+- TX 0.7.1 cannot read an account list that contains an account in bypass mode.
+
 ## TX 0.7.1 rename and packaging
 
 - The TX installer was built from `fec0a37`; later release commits update documentation and repository metadata only.

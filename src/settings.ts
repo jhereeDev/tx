@@ -1,6 +1,6 @@
 import {createSettingsForm} from './settings-form';
 import { invoke } from '@tauri-apps/api/core';
-export type Profile={id:string;label:string;command:string;args:string[];accountId?:string;login?:boolean};
+export type Profile={id:string;label:string;command:string;args:string[];accountId?:string;login?:boolean;permissions?:string};
 export type Settings={version:number;editor?:{vimMode:boolean};terminal:{scrollback:number;maxSessions:number;profiles:Profile[]};language:{enabled:boolean;command:string;args:string[]}};
 export const defaults:Settings={version:1,editor:{vimMode:false},terminal:{scrollback:3000,maxSessions:8,profiles:[{id:'powershell',label:'PowerShell',command:'powershell',args:[]},{id:'cmd',label:'Command Prompt',command:'cmd',args:[]},{id:'claude',label:'Claude Code',command:'claude',args:[]},{id:'codex',label:'Codex',command:'codex',args:[]}]},language:{enabled:false,command:'tsc',args:['--lsp','--stdio']}};
 export function createSettings(onChange:(settings:Settings)=>void,notice:(message:unknown,error?:boolean)=>void){

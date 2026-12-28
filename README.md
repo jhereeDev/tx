@@ -16,18 +16,21 @@ Edit files, work in Windows or WSL, and prepare a handoff when switching AI acco
 - One window per project. Open several at once, switch the current one, or close it.
 - **Launch AIs** (F10) opens every AI account you choose in one grid. Each pane shows whether that AI is working, ready or needs your answer.
 - Send selected code to an AI (Ctrl+L), then review its changes side by side and accept or revert each file.
+- Reopen a project with the same terminals and the same AI conversations.
+- Add several Claude and Codex accounts in a few clicks. New ones start in bypass mode unless you untick it, so use them on projects you trust.
+- Lazygit on F4.
 - Command palette (Ctrl+Shift+P), recent projects (F9) and GPU-drawn terminals with split, grid and full-height views.
 - Separate CLI account profiles and session-local tools for authored handoffs and read-only peer reviews.
 - **Switch AI** previews saved context, stops the selected source and opens the next account. You confirm insertion and press Enter yourself.
 - Optional managed chat and isolated multi-step workflows with ordered backup accounts and approval before Apply.
 
-Nothing starts an AI agent automatically when the app opens; Launch AIs runs only when you press it. Terminal switching is manual. Automatic quota fallback belongs to managed chat/workflows, not ordinary interactive terminals.
+Opening a project starts the terminals it had last time; you can turn that off. TX never submits a prompt by itself. Terminal switching is manual. Automatic quota fallback belongs to managed chat/workflows, not ordinary interactive terminals.
 
 ## Quick start
 
 1. Install the Windows preview from Releases. Read [the install notes](docs/INSTALL.md).
 2. Open a small Windows or WSL project. Install your chosen CLI in that same runtime.
-3. Add accounts in **Agents**, choose separate `cli-isolated` profiles and sign in through each CLI.
+3. Press Ctrl+Shift+P and choose **Add an AI account**. Pick Claude or Codex, name it and sign in. Repeat for each account.
 4. Open a terminal. Ask the agent to save a TX handoff after a useful milestone.
 5. Use **Switch AI** when you want to continue with another account. Check the preview and finish any CLI trust/login prompts before inserting it.
 

@@ -4,11 +4,27 @@ Use **Maximize terminals** to hide the upper editor/workflow area while retainin
 
 ## Launch, status and sending code
 
-**Launch AIs** (F10) starts each chosen account that is not already open and arranges the panes. Without accounts it starts one Claude and one Codex terminal. Use the command palette to choose which accounts it opens.
+**Launch AIs** (F10) starts each chosen account that is not already open and arranges the panes. Without accounts it starts one Claude and one Codex terminal. Use the command palette to choose which accounts it opens; a new account joins that list.
 
-Each pane shows **Working**, **Ready** or **Needs you**. TX reads this from the terminal title, progress signals and the prompts on screen, so a CLI update can make it wrong; the terminal itself is always the truth. F8 moves to the next AI that needs you.
+Each pane shows **Working**, **Ready**, **Needs you**, or **Unknown** when TX does not recognise the screen. TX reads this from the terminal title, progress signals and the prompts on screen, so a CLI update can make it wrong; the terminal itself is always the truth. F8 moves to the next AI that needs you.
 
 Ctrl+L pastes the selected code, with its file and line numbers, into an AI terminal. TX does not press Enter. It inserts only when it can see the CLI's message box and no question; otherwise it copies the code to your clipboard. Look at the pane before you press Enter, because a CLI can open a prompt at any moment.
+
+## Adding accounts
+
+Choose **Add an AI account** in the command palette (Ctrl+Shift+P), the terminal profile menu, the launch list or Agents. Pick Claude or Codex, name it, and choose **New sign-in** for another account or **Use my existing login** for the one already on the computer. TX fills in the rest; model, folder, runtime and API providers are under **Advanced**. When a sign-in finishes, TX opens that account.
+
+New accounts start in **bypass mode**: Claude runs with `--dangerously-skip-permissions` and Codex with `--yolo`, so they edit files and run commands without asking. Such panes are marked **Bypass**. Untick the box, or edit the account later, to be asked. Accounts saved before 0.8 keep asking. Terminals in bypass mode are not offered peer review. Managed chat, workflows and peer reviews never use bypass mode.
+
+## Reopening where you left off
+
+Opening a project starts the terminals it had, with the same arrangement, and each AI continues the same conversation. Nothing is sent to an AI. An answer that was still being written when TX closed is lost. **Reopen** on a stopped AI pane does the same for one terminal. Turn it off with **Reopen terminals with a project** in the command palette.
+
+Claude reports its conversation through a hook that TX passes for that launch only. Codex shows a shortened id in its terminal title, which TX also sets for that launch only, and TX matches it to a Codex session file of the same project. If that is not possible, Codex shows its own list. A conversation belongs to its project and login, and one that is open in another TX terminal or window is not opened twice. TX can only warn, not prevent, when you switch to an open conversation inside a CLI, and it does not know about CLIs running outside TX.
+
+## Lazygit
+
+F4 opens Lazygit over the other terminals; quitting it returns to them. It must be installed on Windows, or in the distribution for a WSL project.
 
 ## Projects and windows
 

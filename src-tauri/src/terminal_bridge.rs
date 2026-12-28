@@ -2,14 +2,145 @@
 use crate::{agent_accounts::Account, agent_runtime::{self, ChatAnswer, ChatTurn}, settings};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::{fs, io::{BufRead, Read, Write}, path::{Path, PathBuf}, sync::{Arc, atomic::{AtomicBool, AtomicUsize, Ordering}}};
+use std::{fs, io::{BufRead, Read, Seek, Write}, path::{Path, PathBuf}, sync::{Arc, atomic::{AtomicBool, AtomicUsize, Ordering}}};
 
 const LIMIT: usize = 32000;
 const INSTRUCTIONS: &str = "You are in a TX terminal. Keep working in this real CLI. Use the TX save_handoff tool after meaningful milestones and before context compaction when available. Record only user-facing facts: goal, constraints, completed changes, tests actually run, unresolved issues, and next steps. Never include credentials or private reasoning. Checkpoints are best effort; do not claim an update until the tool succeeds. When the user explicitly asks you to collaborate, ask the selected peer through TX ask_peer_review. You remain the sole writer; peers review read-only. Do not start peer discussions without that request, and do not create recursive reviews. A handoff to a new primary is prepared for the user to submit, never automatically submitted.";
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct Config { pub workspace: PathBuf, pub session: u64, pub peers: Vec<Account> }
+pub struct Config { pub workspace: PathBuf, pub session: u64, pub peers: Vec<Account>, #[serde(default)] pub provider: String, #[serde(default)] pub account: Option<String>, #[serde(default)] pub home: Option<PathBuf>, #[serde(default)] pub login: Option<String> }
+/// Which CLI conversation a terminal holds. The CLI reports it; TX never searches the CLI's own storage.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+struct Conversation { id: String, #[serde(default)] transcript: Option<PathBuf> }
+pub fn conversation_ok(id:&str)->bool{id.len()==36&&id.bytes().enumerate().all(|(i,b)|if matches!(i,8|13|18|23){b==b'-'}else{b.is_ascii_hexdigit()})}
+fn read_conversation(directory:&Path)->Option<Conversation>{
+    let text=settings::read_recovery(&directory.join("conversation")).ok()?.text;
+    serde_json::from_str::<Conversation>(&text).ok().filter(|c|conversation_ok(&c.id))
+}
+fn write_conversation(directory:&Path,value:&Conversation)->Result<(),String>{
+    if !conversation_ok(&value.id){return Err("Invalid conversation id.".into());}
+    if read_conversation(directory).as_ref()==Some(value){return Ok(());}
+    settings::write_recovery(&directory.join("conversation"),&serde_json::to_string(value).map_err(error)?)
+}
+/// Codex shows its conversation id in the terminal title, cut short. Its session file name has the rest.
+/// Any program can set a title, so the file must also say that it belongs to this project.
+fn complete_id(home:&Path,hint:&str,workspace:&Path)->Option<String>{
+    let hint=hint.to_ascii_lowercase();
+    if hint.len()<24||hint.len()>36||!hint.bytes().enumerate().all(|(i,b)|if matches!(i,8|13|18|23){b==b'-'}else{b.is_ascii_hexdigit()}){return None;}
+    // A version 7 id starts with its creation time; files are kept per local day.
+    let day=(u64::from_str_radix(&format!("{}{}",&hint[..8],&hint[9..13]),16).ok()?/86_400_000) as i64;
+    let mut found=None;
+    for day in day-1..=day+1 {
+        let (y,m,d)=civil(day);
+        let Ok(entries)=fs::read_dir(home.join("sessions").join(format!("{y:04}")).join(format!("{m:02}")).join(format!("{d:02}")))else{continue};
+        for entry in entries.flatten().take(20_000) {
+            let name=entry.file_name();let Some(stem)=name.to_str().and_then(|n|n.strip_suffix(".jsonl"))else{continue};
+            let Some(id)=stem.len().checked_sub(36).and_then(|at|stem.get(at..))else{continue};
+            if conversation_ok(id)&&id.starts_with(&hint)&&belongs(&entry.path(),id,workspace) {
+                if found.as_deref().is_some_and(|other|other!=id){return None;}
+                found=Some(id.to_owned());
+            }
+        }
+    }
+    found
+}
+/// The first line of a session file names the conversation and its folder. Nothing after it is read.
+fn belongs(file:&Path,id:&str,workspace:&Path)->bool{
+    let Ok(file)=fs::File::open(file)else{return false};let mut line=vec![];
+    if std::io::BufReader::new(file).take(1024*1024).read_until(b'\n',&mut line).is_err(){return false;}
+    let Ok(meta)=serde_json::from_slice::<Value>(&line)else{return false};
+    meta["payload"]["id"]==id&&meta["payload"]["cwd"].as_str().is_some_and(|cwd|fs::canonicalize(cwd).is_ok_and(|cwd|cwd==workspace))
+}
+/// Days since 1970-01-01 as a calendar date.
+fn civil(days:i64)->(i64,u32,u32){
+    let z=days+719_468;let era=z.div_euclid(146_097);let doe=z.rem_euclid(146_097);
+    let yoe=(doe-doe/1460+doe/36_524-doe/146_096)/365;let doy=doe-(365*yoe+yoe/4-yoe/100);let mp=(5*doy+2)/153;
+    let month=if mp<10{mp+3}else{mp-9};
+    (yoe+era*400+i64::from(month<=2),month as u32,(doy-(153*mp+2)/5+1) as u32)
+}
+fn codex_home(account:Option<&Account>)->Option<PathBuf>{
+    account.and_then(|a|a.config_dir.clone()).map(PathBuf::from).or_else(||{
+        // Only a terminal without an account passes CODEX_HOME on.
+        std::env::var_os("CODEX_HOME").filter(|_|account.is_none()).map(PathBuf::from).or_else(||crate::agent_cli::default_config("codex"))
+    })
+}
+/// Which login a conversation was held with. An account edited to use another login must not reopen it.
+fn login_of(account:&Account)->String{format!("{}|{}",account.auth_mode,account.config_dir.as_deref().unwrap_or(""))}
+
+/// Terminals and conversations this process supervises. Two CLIs must never write to one conversation.
+/// The locks live in the process that runs the CLI and last until it has stopped. The terminal lock is taken before
+/// the CLI starts and also covers conversations TX cannot name yet. If the WSL worker dies, its locks go before its
+/// programs do. So the file also names the supervisor and the programs' mark, is cleared on a confirmed stop, and otherwise
+/// stays refused while either is still there.
+static OWNED:std::sync::Mutex<Vec<(u64,String,fs::File)>>=std::sync::Mutex::new(Vec::new());
+static MARKS:std::sync::Mutex<Vec<(u64,String)>>=std::sync::Mutex::new(Vec::new());
+/// Name what outlives a crashed owner of this terminal: the supervisor that then ends its programs, and the mark
+/// (NAME=value) in the environment of those programs. Call before attach.
+#[cfg(target_os="linux")]
+pub fn mark(id:u64,supervisor:u32,entry:&str){
+    let entry=format!("{supervisor} {}\n{entry}",started(supervisor).unwrap_or_default());
+    if let Ok(mut marks)=MARKS.lock(){marks.retain(|(owner,_)|*owner!=id);marks.push((id,entry));}
+}
+/// Start time of a process, so a reused number is not mistaken for it.
+#[cfg(target_os="linux")]
+fn started(pid:u32)->Option<String>{
+    let stat=fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let mut fields=stat.rsplit_once(')')?.1.split_whitespace();
+    if fields.next()=="Z".into(){return None;}
+    fields.nth(18).map(str::to_owned)
+}
+/// The lock is free but its owner never confirmed that the programs stopped.
+#[cfg(target_os="linux")]
+fn survivor(left:&str)->bool{
+    let Some((supervisor,entry))=left.split_once('\n')else{return false};
+    let supervising=supervisor.split_once(' ').is_some_and(|(pid,start)|!start.is_empty()&&pid.parse().ok().and_then(started).as_deref()==Some(start));
+    supervising||fs::read_dir("/proc").is_ok_and(|all|all.flatten().any(|p|p.file_name().to_string_lossy().bytes().all(|b|b.is_ascii_digit())
+        &&fs::read(p.path().join("environ")).is_ok_and(|env|env.split(|b|*b==0).any(|e|e==entry.as_bytes()))))
+}
+/// Elsewhere the system ends the programs together with TX.
+#[cfg(not(target_os="linux"))]
+fn survivor(_:&str)->bool{false}
+fn own(base:&Path,id:u64,name:&str,wait:bool)->Result<(),String>{
+    let mut owned=OWNED.lock().map_err(|_|"Terminal ownership failed.")?;
+    let name=base.join("locks").join(name).to_string_lossy().into_owned();
+    if owned.iter().any(|(owner,held,_)|*owner==id&&*held==name){return Ok(());}
+    fs::create_dir_all(base.join("locks")).map_err(error)?;
+    let file=fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(&name).map_err(error)?;
+    let attempt=||{
+        fs2::FileExt::try_lock_exclusive(&file)?;
+        let mut left=String::new();(&file).seek(std::io::SeekFrom::Start(0))?;(&file).take(200).read_to_string(&mut left)?;
+        if survivor(&left){fs2::FileExt::unlock(&file)?;return Err(std::io::ErrorKind::WouldBlock.into());}
+        Ok(())
+    };
+    if wait{crate::windows::lock_soon(attempt)}else{attempt()}.map_err(|_|"This conversation is still open in another terminal or TX window.")?;
+    let entry=MARKS.lock().ok().and_then(|marks|marks.iter().find(|(owner,_)|*owner==id).map(|(_,e)|e.clone())).unwrap_or_default();
+    file.set_len(0).map_err(error)?;(&file).seek(std::io::SeekFrom::Start(0)).map_err(error)?;(&file).write_all(entry.as_bytes()).map_err(error)?;
+    owned.push((id,name,file));Ok(())
+}
+/// Call only once the CLI and its child processes are confirmed stopped, or never started.
+pub fn release(id:u64){if let Ok(mut owned)=OWNED.lock(){owned.retain(|(owner,_,file)|{if *owner==id{let _=file.set_len(0);}*owner!=id});}}
+/// True when the conversation this terminal moved to is also open somewhere else.
+fn conflicts(base:&Path,id:u64,conversation:&str)->bool{
+    if !OWNED.lock().is_ok_and(|owned|owned.iter().any(|(owner,_,_)|*owner==id)){return false;}
+    own(base,id,conversation,false).is_err()
+}
+/// The title is newer than a stored id: /new and /resume inside Codex change it.
+fn current_conversation(directory:&Path,config:&Config)->Option<Conversation>{
+    if config.provider=="codex" {
+        let hint=settings::read_recovery(&directory.join("hint")).ok().and_then(|r|serde_json::from_str::<String>(&r.text).ok()).unwrap_or_default();
+        if !hint.is_empty() {
+            let known=read_conversation(directory).filter(|c|c.id.starts_with(&hint));if known.is_some(){return known;}
+            let id=complete_id(config.home.as_ref()?,&hint,&config.workspace)?;let value=Conversation{id,transcript:None};let _=write_conversation(directory,&value);return Some(value);
+        }
+    }
+    read_conversation(directory)
+}
+fn new_uuid()->Result<String,String>{
+    let mut b=[0u8;16];getrandom::fill(&mut b).map_err(error)?;b[6]=b[6]&0x0f|0x40;b[8]=b[8]&0x3f|0x80;
+    let h:String=b.iter().map(|b|format!("{b:02x}")).collect();
+    Ok(format!("{}-{}-{}-{}-{}",&h[..8],&h[8..12],&h[12..16],&h[16..20],&h[20..]))
+}
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Handoff { pub session: u64, pub workspace: PathBuf, pub updated: u64, pub summary: String }
@@ -26,16 +157,21 @@ pub fn read_handoff(base: &Path, id: u64, workspace: &Path) -> Result<Option<Han
     }
     Ok(Some(value))
 }
-pub fn state(base:&Path,id:u64,workspace:&Path)->Result<Value,String>{
+pub fn state(base:&Path,id:u64,workspace:&Path,hint:Option<&str>)->Result<Value,String>{
     let directory=session_dir(base,id);let path=directory.join("session.json");
     if !path.exists(){return Ok(Value::Null);}
     let config:Config=serde_json::from_slice(&fs::read(path).map_err(error)?).map_err(|_|"Invalid TX session configuration.")?;
     if config.workspace!=fs::canonicalize(workspace).map_err(error)?||config.session!=id{return Err("TX session belongs to another workspace.".into());}
+    if let Some(hint)=hint.filter(|h|h.len()<=36&&h.bytes().all(|b|b.is_ascii_hexdigit()||b==b'-')) {
+        let store=directory.join("hint");let hint=json!(hint.to_ascii_lowercase()).to_string();
+        if settings::read_recovery(&store)?.text!=hint {settings::write_recovery(&store,&hint)?;}
+    }
     let approved:Vec<String>=serde_json::from_str(&settings::read_recovery(&directory.join("billing"))?.text).unwrap_or_default();
-    Ok(json!({"handoff":read_handoff(base,id,workspace)?,"peers":config.peers.iter().map(|a|json!({"id":a.id,"name":a.name,"provider":a.provider})).collect::<Vec<_>>(),"approvedPeers":approved}))
+    let conversation=current_conversation(&directory,&config).map(|c|c.id);
+    Ok(json!({"conflict":conversation.as_deref().is_some_and(|c|conflicts(base,id,c)),"handoff":read_handoff(base,id,workspace)?,"peers":config.peers.iter().map(|a|json!({"id":a.id,"name":a.name,"provider":a.provider})).collect::<Vec<_>>(),"approvedPeers":approved,"conversation":conversation}))
 }
 pub fn authorize(base:&Path,id:u64,workspace:&Path,account:&str,allow:bool)->Result<(),String>{
-    let view=state(base,id,workspace)?;
+    let view=state(base,id,workspace,None)?;
     if !view["peers"].as_array().is_some_and(|peers|peers.iter().any(|p|p["id"]==account)){return Err("Peer is not part of this terminal session.".into());}
     let mut approved:Vec<String>=serde_json::from_value(view["approvedPeers"].clone()).map_err(error)?;
     approved.retain(|a|a!=account);if allow{approved.push(account.into());}
@@ -44,13 +180,32 @@ pub fn authorize(base:&Path,id:u64,workspace:&Path,account:&str,allow:bool)->Res
 pub fn linux_base()->Result<PathBuf,String>{
     Ok(PathBuf::from(std::env::var_os("HOME").ok_or("Home directory unavailable.")?).join(".local/share/ax/terminal-sessions"))
 }
-pub fn attach(base: &Path, id: u64, workspace: &Path, provider: &str, peers: Vec<Account>, args: &mut Vec<String>) -> Result<(), String> {
-    if !matches!(provider,"claude"|"codex") { return Ok(()); }
+pub fn attach(base: &Path, id: u64, workspace: &Path, provider: &str, account: Option<&Account>, peers: Vec<Account>, resume: Option<u64>, args: &mut Vec<String>) -> Result<Option<String>, String> {
+    if !matches!(provider,"claude"|"codex") { return Ok(None); }
+    let result=own(base,id,&format!("terminal-{id}"),true).and_then(|_|prepare(base,id,workspace,provider,account,peers,resume,args));
+    if result.is_err(){release(id);}
+    result
+}
+#[allow(clippy::too_many_arguments)]
+fn prepare(base: &Path, id: u64, workspace: &Path, provider: &str, account: Option<&Account>, peers: Vec<Account>, resume: Option<u64>, args: &mut Vec<String>) -> Result<Option<String>, String> {
+    let previous=match resume {
+        None=>None,
+        Some(source)=>{
+            let old=session_dir(base,source);
+            let config:Config=serde_json::from_slice(&fs::read(old.join("session.json")).map_err(|_|"Its saved session is missing.")?).map_err(|_|"Its saved session is invalid.")?;
+            if config.session!=source||config.workspace!=fs::canonicalize(workspace).map_err(error)?{return Err("It belongs to another project.".into());}
+            if config.provider!=provider||config.account.as_deref()!=account.map(|a|a.id.as_str()){return Err("It belongs to another account.".into());}
+            if config.login!=account.map(login_of){return Err("This account now uses another login. Start a new terminal instead.".into());}
+            // Refused while the terminal that held it still runs, here or in another window.
+            own(base,id,&format!("terminal-{source}"),true)?;
+            current_conversation(&old,&config)
+        }
+    };
     let directory = session_dir(base,id);
     fs::create_dir_all(&directory).map_err(error)?;
     #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; fs::set_permissions(&directory,fs::Permissions::from_mode(0o700)).map_err(error)?; }
     let peers=if args.iter().any(|a|["--dangerously-skip-permissions","--dangerously-bypass-approvals-and-sandbox","--yolo"].contains(&a.as_str())||a=="--permission-mode=bypassPermissions"||a=="bypassPermissions"||a=="danger-full-access"||a=="never"||a=="--sandbox=danger-full-access"||a=="--ask-for-approval=never"){vec![]}else{peers};
-    let config = Config { workspace: fs::canonicalize(workspace).map_err(error)?, session:id, peers };
+    let config = Config { workspace: fs::canonicalize(workspace).map_err(error)?, session:id, peers, provider:provider.into(), account:account.map(|a|a.id.clone()), home:if provider=="codex"{codex_home(account)}else{None}, login:account.map(login_of) };
     let path=directory.join("session.json");
     let mut file=fs::OpenOptions::new().write(true).create_new(true).open(&path).map_err(error)?;
     serde_json::to_writer(&mut file,&config).map_err(error)?;file.sync_all().map_err(error)?;
@@ -59,12 +214,29 @@ pub fn attach(base: &Path, id: u64, workspace: &Path, provider: &str, peers: Vec
     #[cfg(not(target_os="linux"))]
     let command=dunce::simplified(&std::env::current_exe().map_err(error)?).to_string_lossy().into_owned();
     let tool_args=vec!["--ax-agent-tools".to_owned(),dunce::simplified(&path).to_string_lossy().into_owned()];
-    let mut extra=vec![];
+    let mut extra=vec![];let mut first=vec![];let mut note=None;let mut conversation=None;
     if provider=="claude" {
         let existing=args.iter().any(|a|a.starts_with("--append-system-prompt"));
         let mcp=directory.join("mcp.json");
         fs::write(&mcp,json!({"mcpServers":{"ax_terminal":{"command":command,"args":tool_args}}}).to_string()).map_err(error)?;
         extra.extend(["--mcp-config".into(),dunce::simplified(&mcp).to_string_lossy().into_owned()]);
+        let given=|names:&[&str]|args.iter().any(|a|names.iter().any(|n|a==n||a.starts_with(&format!("{n}="))));
+        if !given(&["--settings"]) {
+            // Reports the conversation after /clear, /resume or a fork. Applies to this launch only.
+            let hooks=directory.join("hooks.json");
+            fs::write(&hooks,json!({"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":command,"args":["--ax-session-hook",tool_args[1]],"timeout":10}]}]}}).to_string()).map_err(error)?;
+            extra.extend(["--settings".into(),dunce::simplified(&hooks).to_string_lossy().into_owned()]);
+        }
+        // Someone who chose the conversation in the profile's own arguments keeps that choice.
+        if !given(&["--session-id","--resume","-r","--continue","-c","--from-pr","--teleport"]) {
+            // Claude only stores a conversation once it has a message, so an unused one cannot be resumed.
+            let kept=previous.filter(|c|c.transcript.as_ref().is_some_and(|t|t.is_file()));
+            if let Some(kept)=kept {extra.extend(["--resume".into(),kept.id.clone()]);conversation=Some(kept);}
+            else {
+                if resume.is_some(){note=Some("No saved conversation was found, so a new one was started.".to_owned());}
+                let id=new_uuid()?;extra.extend(["--session-id".into(),id.clone()]);conversation=Some(Conversation{id,transcript:None});
+            }
+        }
         if !existing {extra.extend(["--append-system-prompt".into(),INSTRUCTIONS.into()]);}
     } else {
         let literal=|text:&str|->Result<String,String>{
@@ -72,11 +244,22 @@ pub fn attach(base: &Path, id: u64, workspace: &Path, provider: &str, peers: Vec
             Ok(if text.contains('\''){format!("'''{text}'''")}else{format!("'{text}'")})
         };
         extra.extend(["-c".into(),format!("mcp_servers.ax_terminal.command={}",literal(&command)?),"-c".into(),format!("mcp_servers.ax_terminal.args=[{},{}]",literal(&tool_args[0])?,literal(&tool_args[1])?),"-c".into(),"mcp_servers.ax_terminal.tool_timeout_sec=660".into()]);
+        // Shows the conversation id for this launch only. Someone who set their own title keeps it.
+        if !args.iter().any(|a|a.contains("tui.terminal_title")) {
+            extra.extend(["-c".into(),"tui.terminal_title=['activity','project-name','session-id']".into()]);
+        }
+        // A profile that starts with a subcommand has already chosen what to open.
+        if resume.is_some()&&args.first().is_none_or(|a|a.starts_with('-')) {
+            first.push("resume".to_owned());
+            if let Some(kept)=previous {first.push(kept.id.clone());conversation=Some(kept);}
+            else {note=Some("Codex did not report which conversation this was. Choose it from the list.".to_owned());}
+        }
     }
-    let mut checked=args.clone();checked.extend(extra);crate::terminal::validate_args(&checked)?;
+    let mut checked=first;checked.extend(args.iter().cloned());checked.extend(extra);crate::terminal::validate_args(&checked)?;
     #[cfg(any(windows,test))] {crate::terminal::launch_line(provider,&checked)?;}
+    if let Some(conversation)=&conversation {own(base,id,&conversation.id,true)?;write_conversation(&directory,conversation)?;}
     *args=checked;
-    Ok(())
+    Ok(note)
 }
 fn tools() -> Value { json!([
  {"name":"save_handoff","description":"Save the current TX session handoff after meaningful progress. Include goal, constraints, completed work, actual test outcomes, unresolved issues and next steps. Public facts only; no secrets or private reasoning. This is local storage, not a model request.","inputSchema":{"type":"object","properties":{"summary":{"type":"string"}},"required":["summary"],"additionalProperties":false}},
@@ -142,6 +325,10 @@ fn serve(config:Config,directory:PathBuf)->Result<(),String>{
             continue;
         }
         let Some(id)=request.get("id").cloned()else{continue};
+        // Codex names its conversation in every call. The latest one wins, so /new is followed too.
+        if method=="tools/call" && config.provider=="codex" {
+            if let Some(thread)=request["params"]["_meta"]["threadId"].as_str() {let _=write_conversation(&directory,&Conversation{id:thread.into(),transcript:None});}
+        }
         if method=="tools/call" && request["params"]["name"]=="ask_peer_review" && pending.0.len()<8 {
             if pending.0.iter().any(|(other,_,job)|*other==id&&!job.is_finished()) {
                 send(json!({"jsonrpc":"2.0","id":id,"error":{"code":-32600,"message":"Duplicate active request id"}}))?;continue;
@@ -165,8 +352,23 @@ fn serve(config:Config,directory:PathBuf)->Result<(),String>{
         send(json!({"jsonrpc":"2.0","id":id,"result":result}))?;
     }
 }
+/// Claude runs this when a conversation starts. It must stay silent: output would be added to that conversation.
+fn session_hook(path:PathBuf,input:impl Read)->Result<(),String>{
+    let config:Config=serde_json::from_slice(&fs::read(&path).map_err(error)?).map_err(error)?;
+    if config.provider!="claude"{return Err("Unexpected provider.".into());}
+    let mut data=vec![];input.take(64*1024).read_to_end(&mut data).map_err(error)?;
+    let event:Value=serde_json::from_slice(&data).map_err(error)?;
+    let id=event["session_id"].as_str().ok_or("No conversation id.")?;
+    let transcript=event["transcript_path"].as_str().map(PathBuf::from).filter(|p|p.is_absolute());
+    write_conversation(path.parent().ok_or("Invalid session path.")?,&Conversation{id:id.into(),transcript})
+}
 pub fn main_if_requested()->bool{
-    let mut args=std::env::args_os();args.next();if args.next().as_deref()!=Some(std::ffi::OsStr::new("--ax-agent-tools")){return false;}
+    let mut args=std::env::args_os();args.next();let mode=args.next();
+    if mode.as_deref()==Some(std::ffi::OsStr::new("--ax-session-hook")){
+        if let Some(path)=args.next(){let _=session_hook(path.into(),std::io::stdin().lock());}
+        return true;
+    }
+    if mode.as_deref()!=Some(std::ffi::OsStr::new("--ax-agent-tools")){return false;}
     let result=(||{
         let path=PathBuf::from(args.next().ok_or("Missing TX session configuration.")?);
         let data=fs::read(&path).map_err(error)?;if data.len()>LIMIT{return Err("TX session configuration exceeds its limit.".into());}
@@ -183,20 +385,93 @@ mod tests{
         let root=std::env::temp_dir().join(format!("ax-attach-{}",std::process::id()));fs::create_dir_all(&root).unwrap();
         for (id,provider) in [(1,"claude"),(2,"codex")] {
             let mut args=vec!["--model".into(),"test".into()];
-            attach(&root,id,&root,provider,vec![],&mut args).unwrap();
+            attach(&root,id,&root,provider,None,vec![],None,&mut args).unwrap();
             assert_eq!(&args[..2],&["--model","test"]);
             crate::terminal::launch_line(provider,&args).unwrap();
         }
-        let mut args=vec!["%".into()];assert!(attach(&root,3,&root,"codex",vec![],&mut args).is_err());assert_eq!(args,vec!["%"]);
+        let mut args=vec!["%".into()];assert!(attach(&root,3,&root,"codex",None,vec![],None,&mut args).is_err());assert_eq!(args,vec!["%"]);
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]fn conversations_reopen_only_in_their_project_and_account(){
+        let root=std::env::temp_dir().join(format!("ax-resume-{}",std::process::id()));let _=fs::remove_dir_all(&root);
+        let (one,two)=(root.join("one"),root.join("two"));fs::create_dir_all(&one).unwrap();fs::create_dir_all(&two).unwrap();
+        let codex=root.join("codex-home");
+        let named=|id:&str|->Account{serde_json::from_value(json!({"id":id,"name":id,"provider":"codex","authMode":"cli-isolated","configDir":codex})).unwrap()};
+        let start=|id,at:&Path,provider:&str,account:Option<&str>,resume,args:&mut Vec<String>|attach(&root,id,at,provider,account.map(named).as_ref(),vec![],resume,args);
+        let after=|args:&[String],flag:&str|args.iter().position(|a|a==flag).map(|i|args[i+1].clone());
+        let mut args=vec!["--dangerously-skip-permissions".to_owned()];start(1,&one,"claude",Some("a"),None,&mut args).unwrap();
+        let id=after(&args,"--session-id").unwrap();assert!(conversation_ok(&id));
+        // Refused before the first poll, while that terminal runs.
+        assert!(start(20,&one,"claude",Some("a"),Some(1),&mut vec![]).unwrap_err().contains("still open"));release(1);
+        assert_eq!(state(&root,1,&one,None).unwrap()["conversation"],id.as_str());
+        // Never used: Claude has nothing to resume, so a new conversation starts and says so.
+        let mut args=vec![];assert!(start(2,&one,"claude",Some("a"),Some(1),&mut args).unwrap().is_some());assert_ne!(after(&args,"--session-id").unwrap(),id);
+        // The hook reports a stored conversation, also after /clear changed it.
+        let next="7c51e1bb-fcdc-4f7a-baa8-a572e2053ca5";let transcript=root.join("t.jsonl");fs::write(&transcript,"{}").unwrap();
+        session_hook(session_dir(&root,1).join("session.json"),json!({"session_id":next,"transcript_path":transcript}).to_string().as_bytes()).unwrap();
+        release(2);let mut args=vec![];assert!(start(3,&one,"claude",Some("a"),Some(1),&mut args).unwrap().is_none());
+        assert_eq!(after(&args,"--resume").as_deref(),Some(next));assert!(!args.contains(&"--session-id".to_owned()));
+        assert_eq!(state(&root,3,&one,None).unwrap()["conversation"],next);
+        // Another terminal moving to the same conversation is reported, and the lock ends with its owner.
+        start(21,&one,"claude",Some("a"),None,&mut vec![]).unwrap();write_conversation(&session_dir(&root,21),&Conversation{id:next.into(),transcript:None}).unwrap();
+        assert_eq!(state(&root,21,&one,None).unwrap()["conflict"],true);assert_eq!(state(&root,3,&one,None).unwrap()["conflict"],false);
+        release(3);assert_eq!(state(&root,21,&one,None).unwrap()["conflict"],false);release(21);
+        assert!(session_hook(session_dir(&root,1).join("session.json"),br#"{"session_id":"../../x"}"#.as_slice()).is_err());
+        for (id,at,provider,account) in [(4,&two,"claude",Some("a")),(5,&one,"claude",Some("b")),(6,&one,"claude",None),(7,&one,"codex",Some("a"))] {
+            let mut args=vec![];assert!(start(id,at,provider,account,Some(3),&mut args).is_err());assert!(args.is_empty());
+        }
+        // Codex shows a shortened id. It becomes exact once Codex stored that conversation.
+        let first="01a2bafd-aee3-7cd0-a05f-520a299e55dc";let second="01a2bb0c-425b-7ef2-91ad-1889f85deec8";
+        let mut args=vec![];start(8,&one,"codex",Some("c"),None,&mut args).unwrap();
+        assert!(state(&root,8,&one,Some(&first[..29])).unwrap()["conversation"].is_null());
+        release(8);let mut args=vec!["--yolo".to_owned()];assert!(start(9,&one,"codex",Some("c"),Some(8),&mut args).unwrap().is_some());assert_eq!(&args[..2],&["resume","--yolo"]);
+        let day=codex.join("sessions/2026/12/28");fs::create_dir_all(&day).unwrap();
+        for id in [first,second] {fs::write(day.join(format!("rollout-2026-12-28T12-51-57-{id}.jsonl")),json!({"payload":{"id":id,"cwd":one}}).to_string()+"\n{}").unwrap();}
+        let foreign="01a2bb0d-425b-7ef2-91ad-1889f85deec8";fs::write(day.join(format!("rollout-x-{foreign}.jsonl")),json!({"payload":{"id":foreign,"cwd":two}}).to_string()).unwrap();
+        assert_eq!(state(&root,8,&one,None).unwrap()["conversation"],first);
+        release(9);let mut args=vec!["--yolo".to_owned()];assert!(start(10,&one,"codex",Some("c"),Some(8),&mut args).unwrap().is_none());assert_eq!(&args[..3],&["resume",first,"--yolo"]);
+        // /new inside Codex: the title wins over the earlier id.
+        assert_eq!(state(&root,8,&one,Some(&second[..29])).unwrap()["conversation"],second);
+        let here=fs::canonicalize(&one).unwrap();assert_eq!(complete_id(&codex,"01a2ba",&here),None);assert_eq!(complete_id(&codex,"../../../../../../../../etc",&here),None);
+        // A title naming another project's conversation is not believed.
+        assert_eq!(complete_id(&codex,&foreign[..29],&here),None);
+        // The same account id with another login is a different account.
+        let mut moved=named("c");moved.config_dir=Some("/elsewhere".into());assert!(attach(&root,12,&one,"codex",Some(&moved),vec![],Some(10),&mut vec![]).unwrap_err().contains("another login"));
+        assert_eq!((civil(0),civil(20_815),civil(11_016)),((1970,1,1),(2026,12,28),(2000,2,29)));
+        // Conversation and settings chosen in a profile's own arguments are left alone.
+        let mut args=vec!["--continue".to_owned(),"--settings=x".to_owned()];start(11,&one,"claude",None,None,&mut args).unwrap();
+        assert!(!args.iter().any(|a|a=="--session-id"||a=="--resume"||a=="--settings"));
         fs::remove_dir_all(root).unwrap();
     }
     #[test]fn handoff_is_bound_to_source_and_oversize_does_not_replace_it(){
         let root=std::env::temp_dir().join(format!("ax-tools-test-{}",std::process::id()));fs::create_dir_all(&root).unwrap();
-        let config=Config{workspace:fs::canonicalize(&root).unwrap(),session:123,peers:vec![]};let dir=session_dir(&root,123);let count=AtomicUsize::new(0);
+        let config=Config{workspace:fs::canonicalize(&root).unwrap(),session:123,peers:vec![],provider:"claude".into(),account:None,home:None,login:None};let dir=session_dir(&root,123);let count=AtomicUsize::new(0);
         call(&config,&dir,"save_handoff",&json!({"summary":"Goal: test. Next: verify."}),&count,Arc::new(AtomicBool::new(false))).unwrap();
         assert!(call(&config,&dir,"save_handoff",&json!({"summary":"x".repeat(LIMIT+1)}),&count,Arc::new(AtomicBool::new(false))).is_err());
         assert_eq!(read_handoff(&root,123,&root).unwrap().unwrap().summary,"Goal: test. Next: verify.");
         assert!(call(&config,&dir,"ask_peer_review",&json!({"accountId":"unknown","request":"review"}),&count,Arc::new(AtomicBool::new(false))).is_err());
         fs::remove_dir_all(root).unwrap();
+    }
+    #[cfg(target_os="linux")]
+    #[test]
+    fn a_conversation_stays_locked_until_a_crashed_owner_is_cleaned_up(){
+        let dir=std::env::temp_dir().join(format!("ax-survivor-{}",std::process::id()));let _=fs::remove_dir_all(&dir);
+        let value=format!("test-{}",std::process::id());let entry=format!("LEAN_IDE_TERMINAL={value}");
+        let crash=||OWNED.lock().unwrap().retain(|(owner,_,_)|*owner!=901);
+        // First only the supervisor is left, and nothing visible carries the mark. Then only a marked program is left.
+        for marked in [false,true] {
+            let mut command=std::process::Command::new("sleep");command.arg("30").env_clear().env("PATH","/usr/bin:/bin");
+            if marked{command.env("LEAN_IDE_TERMINAL",&value);}
+            let mut left=command.spawn().unwrap();
+            // Wait for the program itself, whose environment is the one that counts.
+            while fs::read_to_string(format!("/proc/{}/comm",left.id())).unwrap()!="sleep\n"{std::thread::sleep(std::time::Duration::from_millis(5));}
+            mark(901,if marked{u32::MAX}else{left.id()},&entry);own(&dir,901,"terminal-901",true).unwrap();crash();
+            let refused=own(&dir,902,"terminal-901",true);left.kill().unwrap();left.wait().unwrap();
+            assert!(refused.unwrap_err().contains("still open"),"marked: {marked}");
+            own(&dir,902,"terminal-901",true).unwrap();release(902);
+        }
+        // A confirmed stop frees it at once, although the supervisor goes on.
+        mark(901,std::process::id(),&entry);own(&dir,901,"terminal-901",true).unwrap();release(901);
+        own(&dir,902,"terminal-901",false).unwrap();release(902);fs::remove_dir_all(&dir).unwrap();
     }
 }

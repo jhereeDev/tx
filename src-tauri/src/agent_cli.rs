@@ -183,6 +183,22 @@ pub fn runtime_environment() -> BTreeMap<String, String> {
         .filter(|(key, _)| runtime_key(key))
         .collect()
 }
+/// The folder of the login already on this computer. Account terminals never inherit CODEX_HOME or CLAUDE_CONFIG_DIR.
+pub fn default_config(provider: &str) -> Option<std::path::PathBuf> {
+    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+        .map(|home| Path::new(&home).join(if provider == "codex" { ".codex" } else { ".claude" }))
+}
+/// Signing in to a separate account must never replace the login already on this computer.
+/// `folders` belong to separate accounts that exist beside an account using that login.
+pub fn separate_logins(provider: &str, folders: &[String]) -> Result<(), String> {
+    let Some(default) = default_config(provider).and_then(|d| std::fs::canonicalize(d).ok()) else {
+        return Ok(());
+    };
+    match folders.iter().find(|f| std::fs::canonicalize(f).is_ok_and(|own| own == default)) {
+        Some(folder) => Err(format!("The account folder {folder} leads to the login already on this computer. Give that account another folder under Advanced.")),
+        None => Ok(()),
+    }
+}
 pub fn build_request(
     account: &Account,
     workspace: &Path,
