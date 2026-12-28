@@ -24,6 +24,36 @@ pub struct Account {
     pub config_dir: Option<String>,
     #[serde(default = "native")]
     pub runtime: String,
+    /// How its interactive terminal asks for permission: "normal" or "bypass".
+    #[serde(default = "normal", skip_serializing_if = "is_normal")]
+    pub permissions: String,
+}
+fn normal() -> String {
+    "normal".into()
+}
+fn is_normal(value: &String) -> bool {
+    value == "normal"
+}
+impl Account {
+    /// Arguments for an interactive terminal. Managed chats, workflows and peer reviews never use these.
+    pub fn terminal_args(&self) -> Vec<String> {
+        let mut args = if self.model.is_empty() {
+            vec![]
+        } else {
+            vec!["--model".into(), self.model.clone()]
+        };
+        if self.permissions == "bypass" {
+            args.push(
+                if self.provider == "claude" {
+                    "--dangerously-skip-permissions"
+                } else {
+                    "--yolo"
+                }
+                .into(),
+            );
+        }
+        args
+    }
 }
 fn native() -> String {
     "native".into()
@@ -100,8 +130,18 @@ fn check_aliases(accounts: &[Account], a: &Account) -> Result<(), String> {
     for b in accounts.iter().filter(|b| {
         b.id != a.id && b.provider == a.provider && b.runtime.eq_ignore_ascii_case(&a.runtime)
     }) {
-        if a.auth_mode == "cli-current" || b.auth_mode == "cli-current" {
-            return Err("Current CLI login must be the only account for this provider and runtime; use distinct isolated configurations instead".into());
+        match (a.auth_mode == "cli-current", b.auth_mode == "cli-current") {
+            (true, true) => return Err("The login already on this computer is added as another account. Choose a new sign-in for this one.".into()),
+            (false, false) => {}
+            // The other account must not point at the folder that login uses.
+            (current, _) => {
+                let path = cli_path(if current { b } else { a }).unwrap_or_default();
+                let folder = path.rsplit('/').next().unwrap_or_default().to_lowercase();
+                if folder == format!(".{}", a.provider) {
+                    return Err(format!("The folder .{} already belongs to the login on this computer. Choose another folder.", a.provider));
+                }
+                continue;
+            }
         }
         if cli_path(a) == cli_path(b) {
             return Err("CLI configuration is already assigned to another account".into());
@@ -171,6 +211,11 @@ fn validate(a: &Account) -> Result<(), String> {
     }
     if a.runtime != "native" && !(a.runtime.starts_with("wsl:") && distro_ok(&a.runtime[4..])) {
         return Err("Invalid account runtime".into());
+    }
+    if !matches!(a.permissions.as_str(), "normal" | "bypass")
+        || (!cli && a.permissions != "normal")
+    {
+        return Err("Invalid account permission mode".into());
     }
     if cli {
         if !matches!(a.auth_mode.as_str(), "cli-current" | "cli-isolated")
@@ -647,7 +692,30 @@ mod tests {
             env_key: None,
             config_dir: None,
             runtime: native(),
+            permissions: normal(),
         }
+    }
+    #[test]
+    fn permission_mode_is_explicit_and_only_for_cli_terminals() {
+        let old: Account = serde_json::from_str(
+            r#"{"id":"one","name":"One","provider":"claude","authMode":"cli-current"}"#,
+        )
+        .unwrap();
+        assert_eq!(old.permissions, "normal");
+        assert!(old.terminal_args().is_empty());
+        assert!(!serde_json::to_string(&old).unwrap().contains("permissions"));
+        let mut a = old.clone();
+        a.permissions = "bypass".into();
+        validate(&a).unwrap();
+        assert_eq!(a.terminal_args(), ["--dangerously-skip-permissions"]);
+        a.provider = "codex".into();
+        a.model = "m".into();
+        assert_eq!(a.terminal_args(), ["--model", "m", "--yolo"]);
+        a.permissions = "anything".into();
+        assert!(validate(&a).is_err());
+        let mut api = account();
+        api.permissions = "bypass".into();
+        assert!(validate(&api).is_err());
     }
     #[test]
     fn changed_destination_invalidates_key_but_label_keeps_it() {
@@ -708,7 +776,14 @@ mod tests {
         b.id = "current".into();
         b.auth_mode = "cli-current".into();
         b.config_dir = None;
-        assert!(r.save(b, 2).is_err());
+        // The login on this computer can sit beside separate sign-ins, but only once and never by its own folder.
+        r.save(b.clone(), 2).unwrap();
+        b.id = "current-again".into();
+        assert!(r.save(b, 3).is_err());
+        let mut alias = a.clone();
+        alias.id = "alias".into();
+        alias.config_dir = Some("/home/user/.codex/".into());
+        assert!(r.save(alias, 3).is_err());
         a.runtime = "wsl:-bad".into();
         assert!(validate(&a).is_err());
         fs::remove_dir_all(r.directory).unwrap();

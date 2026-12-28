@@ -2,6 +2,7 @@ pub mod language;
 pub mod editing;
 pub mod platform;
 pub mod services;
+pub mod snapshots;
 pub mod settings;
 pub mod terminal;
 pub mod workspace;
@@ -20,3 +21,5 @@ pub mod agent_runtime;
 mod agent_terminal_tests;
 
 pub mod terminal_bridge;
+pub mod terminal_talk;
+pub mod terminal_usage;

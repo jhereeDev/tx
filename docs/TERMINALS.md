@@ -4,15 +4,76 @@ Use **Maximize terminals** to hide the upper editor/workflow area while retainin
 
 ## Launch, status and sending code
 
-**Launch AIs** (F10) starts each chosen account that is not already open and arranges the panes. Without accounts it starts one Claude and one Codex terminal. Use the command palette to choose which accounts it opens.
+**Launch AIs** (F10) starts each chosen account that is not already open and arranges the panes. Without accounts it starts one Claude and one Codex terminal. Use the command palette to choose which accounts it opens; a new account joins that list.
 
-Each pane shows **Working**, **Ready** or **Needs you**. TX reads this from the terminal title, progress signals and the prompts on screen, so a CLI update can make it wrong; the terminal itself is always the truth. F8 moves to the next AI that needs you.
+Each pane shows **Working**, **Ready**, **Needs you**, or **Unknown** when TX does not recognise the screen. TX reads this from the terminal title, progress signals and the prompts on screen, so a CLI update can make it wrong; the terminal itself is always the truth. F8 moves to the next AI that needs you.
 
 Ctrl+L pastes the selected code, with its file and line numbers, into an AI terminal. TX does not press Enter. It inserts only when it can see the CLI's message box and no question; otherwise it copies the code to your clipboard. Look at the pane before you press Enter, because a CLI can open a prompt at any moment.
 
+## Adding accounts
+
+Choose **Add an AI account** in the command palette (Ctrl+Shift+P), the terminal profile menu, the launch list or Agents. Pick Claude or Codex, name it, and choose **New sign-in** for another account or **Use my existing login** for the one already on the computer. TX fills in the rest; model, folder, runtime and API providers are under **Advanced**. When a sign-in finishes, TX opens that account.
+
+New accounts start in **bypass mode**: Claude runs with `--dangerously-skip-permissions` and Codex with `--yolo`, so they edit files and run commands without asking. Such panes are marked **Bypass**. Untick the box, or edit the account later, to be asked. Accounts saved before 0.8 keep asking. Terminals in bypass mode are not offered peer review, but can take part when you switch on **AIs can talk**. Managed chat, workflows and peer reviews never use bypass mode.
+
+## Reopening where you left off
+
+Opening a project starts the terminals it had, with the same arrangement, and each AI continues the same conversation. Nothing is sent to an AI. An answer that was still being written when TX closed is lost. **Reopen** on a stopped AI pane does the same for one terminal. Turn it off with **Reopen terminals with a project** in the command palette.
+
+Claude reports its conversation through a hook that TX passes for that launch only. Codex shows a shortened id in its terminal title, which TX also sets for that launch only, and TX matches it to a Codex session file of the same project. If that is not possible, Codex shows its own list. A conversation belongs to its project and login, and one that is open in another TX terminal or window is not opened twice. TX can only warn, not prevent, when you switch to an open conversation inside a CLI, and it does not know about CLIs running outside TX.
+
+## AIs that talk to each other
+
+**AIs can talk**, in the terminal toolbar, lets the Claude and Codex terminals of this project window message each other. It starts off and ends when you switch it off, close the project or close TX. Ask an AI in your own words, for example “ask Codex to check this”. **Messages** shows everything they sent.
+
+- One exchange ends after six messages in total. Pressing Enter in a terminal starts a new one.
+- TX never types into a terminal. Claude is woken by a hook that TX passes for that launch; Codex receives messages through `codex queue`.
+- A message waits while the receiver is asking you something, and for Codex also while it is working. Codex accepts messages only after you have sent that conversation a first one. A message not delivered within 30 minutes is dropped.
+- Switching off cancels waiting messages. It does not stop an AI that is already working, and a message Codex was taking at that moment may still arrive.
+- AIs in bypass mode take part. A message from one AI can then make another edit files or run commands without asking you.
+- Messages use your subscriptions like any prompt. They stay on this computer and are deleted after the window closes.
+
+## Usage and limits
+
+The status bar shows how much of each subscription is used, for the Claude and Codex terminals open in this window. Click it for every limit and its reset time. TX tells you at 90%, when a limit is reached and when it resets.
+
+The numbers come from the CLIs, cost no tokens and change after each answer, so work done outside TX shows up with the next one. Claude reports them only for paid claude.ai plans and through its status line. If you made your own status line, TX leaves it alone and has no numbers for Claude. On Windows the same can happen if TX is installed in a folder with spaces that has no short name.
+
+While **AIs can talk** is on, TX also acts on a limit:
+
+- Messages to an AI at its limit wait for the reset, and the sender is told.
+- After the reset TX tells Codex to continue, but only a terminal whose last task the limit cut off. Claude Code continues by itself, unless you turned that off in Claude Code.
+- An AI that is still waiting for an answer from it is told that it can work again. Others are not, because each notice uses some of their limit.
+
+These notices start work without you, also while TX runs in the background. They start one new exchange of at most six messages for each reset. Nothing is sent while the switch is off or after TX closes. If the last numbers before the limit were missing or below 80%, TX does not know the reset time and sends nothing. At 100% TX treats Claude as stopped, also if you allowed paid extra usage, so messages to it then wait.
+
+## Notifications
+
+TX sends a Windows notification when an AI needs your answer, or finishes after at least ten seconds, while TX is not in front. Turn it off with **Windows notifications** in the command palette.
+
+## Lazygit
+
+F4 opens Lazygit over the other terminals; quitting it returns to them. It must be installed on Windows, or in the distribution for a WSL project.
+
 ## Projects and windows
 
-Each window holds one project and runs as its own process, with its own drafts and workflow history. Accounts, settings and handoff records are shared. Opening another project while terminals are running asks whether to use a new window or stop them first.
+Each window holds one project and runs as its own process, with its own drafts and workflow history. Accounts, settings and handoff records are shared. Choosing a project that is already open in another window brings that window to the front. Opening another project while terminals are running asks whether to use a new window or stop them first.
+
+## Keep running after closing the window
+
+Closing a window with open terminals offers **Keep running**. Only the window goes away: terminals, AIs, unsaved files and the "AIs can talk" switch stay as they are, for Windows and WSL projects. TX still notifies you when an AI finishes or needs you.
+
+To come back, start TX again, click its icon near the clock, or choose the project in any TX window (F9). **Stop and close** on that icon asks before it ends anything.
+
+This is a hidden window, not a service. Signing out, restarting Windows, updating TX or a TX crash still ends the terminals. After that TX reopens the conversations, as described above. AIs keep using your subscription while hidden.
+
+## Checkpoints
+
+A checkpoint remembers the project's files as they are, so you can later see what changed since then. TX saves one before you ask an AI something, at most once a minute and not while another AI is working, and whenever you press **Checkpoint** under Changes. Your request waits for its checkpoint, usually a fraction of a second and at most four; if TX cannot finish in time it says that no checkpoint was saved. Automatic ones can be switched off in the command palette.
+
+Choose a checkpoint in the list above the changes, open a file, and **Restore** puts that one file back. The current version goes to `.lean-ide-trash` first. TX refuses when the file changed after you opened it, and a version written while it restores is kept, never overwritten. It cannot stop an AI that writes to the file afterwards. It shows every change since the checkpoint, whoever made it: it cannot tell an AI's edits from yours.
+
+Checkpoints need a Git repository, which TX only asks for the list of files: no Git filter runs, and history, staging and Git's storage are not touched. TX keeps copies of the text files for the last 20 checkpoints, up to 300 MB for each project, in its own data folder. When that is nearly full it starts again and older checkpoints are gone. Files larger than 5 MB, links, and new files that look like secrets (`.env*`, keys) are noted without their content, so TX refuses to restore them. Files that Git ignores are not part of a checkpoint. Only text files up to 2 MB can be shown and restored.
 
 ## Reviewing changes
 

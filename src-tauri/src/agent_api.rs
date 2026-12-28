@@ -533,6 +533,7 @@ mod tests {
             env_key: None,
             config_dir: None,
             runtime: "native".into(),
+            permissions: "normal".into(),
         }
     }
     fn fixture() -> std::path::PathBuf {

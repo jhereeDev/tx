@@ -105,3 +105,18 @@ dialog[open]{animation:rise .14s ease-out}@keyframes rise{from{opacity:0;transfo
 /* Removed lines line up with the code around them. */
 #source .cm-deletedChunk{padding-left:0}
 #source .cm-deletedChunk .cm-deletedLine{padding-left:6px}
+
+.account-form{display:flex;flex-direction:column;gap:14px}.account-form .ax-field{margin:0}
+.account-choices{display:grid;grid-template-columns:1fr 1fr;gap:10px}.account-choices[hidden],.account-bypass[hidden],.account-form [hidden]{display:none!important}
+.account-choices label{display:grid;grid-template-columns:auto 1fr;gap:2px 9px;align-items:center;margin:0;padding:11px 12px;border:1px solid var(--border);border-radius:4px;cursor:pointer}
+.account-choices label:hover{border-color:var(--muted)}.account-choices label:has(:checked){border-color:var(--accent);background:color-mix(in srgb,var(--accent) 9%,transparent)}.account-choices label:has(:focus-visible){outline:2px solid var(--accent);outline-offset:1px}.account-choices label:has(:disabled){opacity:.5;cursor:default}
+.account-choices input{margin:0}.account-choices strong{font-weight:600}.account-choices small{grid-column:2;color:var(--muted)}
+.account-bypass{display:flex;flex-direction:row;align-items:center;gap:9px;margin:0}.account-bypass input{margin:0}.account-advanced summary{cursor:pointer;color:var(--muted)}.account-advanced[open]{display:flex;flex-direction:column;gap:10px}.account-form .agents-login-help{margin:0}
+.agents-account-name{display:flex;flex-direction:column;gap:2px}.agents-account-name small{color:var(--muted)}
+.pane-bypass{color:var(--yellow)}.pane-reopen{margin-left:auto;border:0;font:inherit;color:var(--accent);cursor:pointer}.pane-reopen[hidden]{display:none}.pane-reopen:not([hidden])+.pane-focus{margin-left:0}
+.agents-view:not([hidden]){display:flex;flex-direction:column}.agents-view>*{flex-shrink:0}.agents-view>.agents-accounts{order:-1;margin:0 0 26px}
+#talk-toggle[aria-pressed=true]{color:var(--green);border-color:var(--green)}
+.talk-log{display:flex;flex-direction:column;gap:10px;max-height:min(60vh,520px);overflow:auto}.talk-log article{background:var(--raised);border-left:2px solid var(--accent);padding:8px 10px}.talk-log article[data-state=failed],.talk-log article[data-state=cancelled]{border-left-color:var(--yellow)}.talk-log header{display:flex;justify-content:space-between;gap:12px}.talk-log header span,.talk-log small{color:var(--muted)}.talk-log p{margin:6px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.since-bar{display:flex;flex-wrap:wrap;gap:6px;padding:6px 8px}.since-bar[hidden]{display:none}.since-bar select{flex:1 1 100%;min-width:0}
+#status-usage{display:inline-flex;gap:12px}#status-usage[hidden]{display:none}#status-usage [data-level=high]{color:var(--yellow)}#status-usage [data-level=full]{color:var(--red)}
+.usage{display:grid;gap:18px}.usage header{display:flex;justify-content:space-between;gap:12px;margin-bottom:6px}.usage header span{color:var(--muted)}.usage section>div{display:grid;grid-template-columns:64px 1fr;gap:4px 10px;align-items:center;margin-top:8px}.usage section>div span:last-child{grid-column:2}.usage progress{width:100%;height:8px;accent-color:var(--green)}.usage [data-level=high] progress{accent-color:var(--yellow)}.usage [data-level=full] progress{accent-color:var(--red)}

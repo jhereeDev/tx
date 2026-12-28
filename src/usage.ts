@@ -1,0 +1,61 @@
+import {invoke} from '@tauri-apps/api/core';
+import {createDialog} from './ui';
+import type {Item} from './terminals';
+/** What each subscription has used, as Claude Code and Codex last reported it. Reading it costs no tokens. */
+type Window={minutes:number;used:number;resets:number};
+type Reading={id:number;login:string;windows:Window[];at:number;until:number|null};
+type Account=Reading&{names:string[]};
+const HIGH=80,NEAR=90;
+const span=(m:number)=>m===300?'5 hours':m===10080?'Week':m%1440===0?`${m/1440} days`:`${Math.round(m/60)} hours`;
+export function clock(at:number,now=Date.now()){const d=new Date(at*1000),time=d.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});return d.toDateString()===new Date(now).toDateString()?time:`${d.toLocaleDateString([],{weekday:'short',day:'numeric',month:'short'})} ${time}`;}
+export function createUsage(button:HTMLButtonElement,hooks:{sessions:()=>Item[];tell:(text:string,tone:'attention'|'done',title:string,body:string)=>void}){
+ let accounts:Account[]=[],busy=false,repaint:(()=>void)|undefined;
+ const limited=new Map<string,number>(),warned=new Set<string>();
+ const live=(a:Account)=>a.windows.filter(w=>w.resets*1000>Date.now());
+ const fullest=(a:Account)=>live(a).reduce<Window|undefined>((best,w)=>!best||w.used>best.used?w:best,undefined);
+ const level=(used:number,until:number|null)=>until?'full':used>=HIGH?'high':'fine';
+ function paint(){
+  button.hidden=!accounts.length;button.replaceChildren();
+  for(const a of accounts){const w=fullest(a),part=document.createElement('span');part.dataset.level=level(w?.used??0,a.until);part.textContent=a.until?`${a.names[0]} limit until ${clock(a.until)}`:`${a.names[0]} ${w?`${Math.round(w.used)}%`:'reset'}`;button.append(part);}
+  button.title='Used of each AI subscription, as last reported by its CLI. Click for details.';repaint?.();
+ }
+ function changes(){
+  for(const a of accounts){
+   const name=a.names.join(', '),was=limited.get(a.login);
+   if(a.until&&!was)hooks.tell(`${name} reached its usage limit. It resets at ${clock(a.until)}.`,'attention',`${name}: usage limit reached`,`Resets at ${clock(a.until)}.`);
+   if(!a.until&&was)hooks.tell(`${name} can work again: its usage limit has reset.`,'done',`${name}: usage limit reset`,'It can work again.');
+   if(a.until)limited.set(a.login,a.until);else limited.delete(a.login);
+   for(const w of live(a)){const key=`${a.login}|${w.minutes}|${w.resets}`;if(w.used>=NEAR&&!a.until&&!warned.has(key)){warned.add(key);hooks.tell(`${name} has used ${Math.round(w.used)}% (${span(w.minutes).toLowerCase()}). It resets at ${clock(w.resets)}.`,'attention','','');}}
+  }
+ }
+ async function update(){
+  if(busy)return;const open=hooks.sessions().filter(t=>t.running&&t.launched&&!t.profile.login&&['claude','codex'].includes(t.profile.command));
+  if(!open.length){if(accounts.length){accounts=[];paint();}return;}
+  busy=true;
+  try{
+   const list=await invoke<Reading[]>('terminal_usage',{ids:open.map(t=>t.id)});if(!Array.isArray(list))return;
+   const all=new Map<string,Account>();
+   for(const r of list){const name=open.find(t=>t.id===r.id)?.profile.label;if(!name)continue;const known=all.get(r.login);if(known){if(!known.names.includes(name))known.names.push(name);}else all.set(r.login,{...r,names:[name]});}
+   accounts=[...all.values()];changes();paint();
+  }catch{/* Usage is extra information; work goes on without it. */}finally{busy=false;}
+ }
+ function show(){
+  const body=document.createElement('div');body.className='usage';
+  repaint=()=>{
+   body.replaceChildren();if(!accounts.length)body.textContent='No numbers yet. They appear after the first answer of an open Claude or Codex terminal. If you made your own Claude status line, TX leaves it alone and shows nothing for Claude.';
+   for(const a of accounts){
+    const card=document.createElement('section'),head=document.createElement('header'),name=document.createElement('strong'),age=document.createElement('span');name.textContent=a.names.join(', ');
+    const minutes=Math.max(0,Math.round((Date.now()/1000-a.at)/60));age.textContent=a.until?`Limit reached · resets ${clock(a.until)}`:minutes?`Reported ${minutes<120?`${minutes} min`:`${Math.round(minutes/60)} h`} ago`:'Reported just now';head.append(name,age);card.append(head);
+    for(const w of a.windows){
+     const row=document.createElement('div'),label=document.createElement('span'),bar=document.createElement('progress'),text=document.createElement('span'),over=w.resets*1000<=Date.now();label.textContent=span(w.minutes);bar.max=100;bar.value=over?0:Math.min(100,w.used);bar.setAttribute('aria-label',`${a.names[0]}, ${label.textContent}`);row.dataset.level=level(over?0:w.used,w.used>=100?a.until:null);
+     text.textContent=over?'Has reset':`${Math.round(w.used)}% used · resets ${clock(w.resets)}`;row.append(label,bar,text);card.append(row);
+    }
+    body.append(card);
+   }
+  };
+  const dialog=createDialog({id:'usage-dialog',title:'AI usage',description:'From your CLIs, updated after each answer. Work done outside TX shows up with the next one.',body,actions:[{id:'usage-close',label:'Close',cancel:true}],onClose:()=>{repaint=undefined;dialog.destroy();}});
+  repaint();dialog.open();
+ }
+ button.onclick=show;paint();setInterval(()=>void update(),5000);
+ return {show,update};
+}

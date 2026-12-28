@@ -110,7 +110,7 @@ test('switching at the tab limit retains the stopped source if target launch fai
  await workspace(page);await page.evaluate(()=>{const w=window as any;w.settings.terminal.maxSessions=1;w.failProfile='codex';});
  await page.locator('#settings-open').click();await page.locator('#settings-cancel').click();
  await selectProfile(page,'claude');await page.locator('#start-terminal').click();await expect(page.locator('#session-state')).toHaveText('Running');
- await page.locator('#terminal-handoff').click();await page.locator('#handoff-switch').click();await expect(page.locator('.ax-dialog-error')).toContainText('source pane and saved handoff were retained');
+ await page.locator('#terminal-handoff').click();await page.locator('#handoff-switch').click();await expect(page.locator('.ax-dialog-error')).toContainText('previous pane and its saved context were kept');
  await page.locator('#handoff-cancel').click();await expect(page.locator('.terminal-tab')).toHaveCount(1);await expect(page.locator('.terminal-tab')).toContainText('Claude');
  await expect.poll(()=>page.evaluate(()=>localStorage.getItem('mock-checkpoints')),{timeout:15000}).toContain('claude ready');
 });

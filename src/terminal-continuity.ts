@@ -3,8 +3,8 @@ import {createDialog} from './ui';
 import type {Item,createTerminals} from './terminals';
 import type {Profile} from './settings';
 type Saved={id:number;workspace:string;label:string;provider:string;updated:number;screen:string;summary?:string;summaryUpdated?:number;cleanupConfirmed?:boolean;stopWarning?:string};
-type Tools={handoff:null|{summary:string;updated:number};peers:{id:string;name:string;provider:string}[];approvedPeers:string[]};
-type Hooks={workspace:()=>string;ready:()=>boolean;profiles:()=>Promise<Profile[]>;context:()=>string;notice:(message:unknown,error?:boolean)=>void;confirm:(message:string)=>Promise<boolean>};
+type Tools={handoff:null|{summary:string;updated:number};peers:{id:string;name:string;provider:string}[];approvedPeers:string[];conflict?:boolean};
+type Hooks={workspace:()=>string;ready:()=>boolean;profiles:()=>Promise<Profile[]>;context:()=>string;notice:(message:unknown,error?:boolean)=>void;confirm:(message:string)=>Promise<boolean>;conflict?:(item:Item)=>void};
 const LIMIT=128,MAX_BYTES=8*1024*1024;
 export function createTerminalContinuity(terminals:ReturnType<typeof createTerminals>,button:HTMLButtonElement,insert:HTMLButtonElement,hooks:Hooks){
  let needsArchive=false;let records:Saved[]=[],loaded:Promise<void>|undefined,chain:Promise<void>=Promise.resolve();
@@ -26,7 +26,8 @@ export function createTerminalContinuity(terminals:ReturnType<typeof createTermi
    if(!force&&disabled.has(item.id))return;
    await ensure();const old=records.find(r=>r.id===item.id&&r.workspace===item.workspace);
    let tool:Tools|null=null;
-   if(hooks.workspace()===item.workspace)tool=await invoke<Tools|null>('terminal_tools_state',{id:item.id}).catch(()=>null);
+   if(hooks.workspace()===item.workspace)tool=await invoke<Tools|null>('terminal_tools_state',{id:item.id,hint:item.conversation}).catch(()=>null);
+   if(tool?.conflict)hooks.conflict?.(item);
    const summary=tool?.handoff?.summary??old?.summary;
    const summaryUpdated=tool?.handoff?.updated?tool.handoff.updated*1000:old?.summaryUpdated;
    if(!force&&old?.screen===screen&&old?.summary===summary&&old?.cleanupConfirmed===item.cleanupConfirmed)return;

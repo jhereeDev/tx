@@ -158,7 +158,7 @@ fn is_link(metadata: &fs::Metadata) -> bool {
 
 /// Read a regular file without following a link in the last component.
 /// `Ok(None)` means it holds more than `limit` bytes.
-fn read_bounded(path: &Path, limit: usize) -> Result<Option<Vec<u8>>, String> {
+pub(crate) fn read_bounded(path: &Path, limit: usize) -> Result<Option<Vec<u8>>, String> {
     let mut options = OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
@@ -491,6 +491,147 @@ pub fn trash(ws: &Workspace, path: &str) -> Result<String, String> {
         return Ok(format!("{TRASH}/{unique}/{name}"));
     }
     Err("Could not create a unique trash folder.".into())
+}
+
+/// A folder inside the project, bound to the folder itself and not to its name: while this lives, replacing
+/// any part of the path by a link cannot lead an operation below `path` to another place.
+pub(crate) struct Held {
+    pub path: PathBuf,
+    _folders: Vec<fs::File>,
+}
+#[cfg(unix)]
+pub(crate) fn hold(root: &Path, parts: &[&str]) -> io::Result<Held> {
+    use std::{ffi::CString, os::fd::{AsRawFd, FromRawFd}, os::unix::{ffi::OsStrExt, fs::OpenOptionsExt}};
+    let mut folder = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(root)?;
+    for part in parts {
+        let name = CString::new(Path::new(part).as_os_str().as_bytes())?;
+        // SAFETY: the descriptor and the name are valid during the call; a new descriptor is owned at once.
+        folder = unsafe {
+            let fd = libc::openat(folder.as_raw_fd(), name.as_ptr(), libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC);
+            if fd < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            fs::File::from_raw_fd(fd)
+        };
+    }
+    // The kernel resolves this to the open folder, wherever its name points by then.
+    Ok(Held { path: PathBuf::from(format!("/proc/self/fd/{}", folder.as_raw_fd())), _folders: vec![folder] })
+}
+#[cfg(windows)]
+pub(crate) fn hold(root: &Path, parts: &[&str]) -> io::Result<Held> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ, FILE_SHARE_WRITE};
+    let mut path = root.to_path_buf();
+    let mut folders = vec![];
+    for part in std::iter::once(None).chain(parts.iter().map(Some)) {
+        if let Some(part) = part {
+            path.push(part);
+        }
+        // Without FILE_SHARE_DELETE Windows refuses to rename or remove the folder while it is open.
+        let folder = OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(&path)?;
+        let metadata = folder.metadata()?;
+        if !metadata.is_dir() || is_link(&metadata) {
+            return Err(io::Error::other("links and junctions are not supported here"));
+        }
+        folders.push(folder);
+    }
+    Ok(Held { path, _folders: folders })
+}
+
+/// Whether nothing has this name. Anything short of the system saying so, such as a refused folder, is no.
+pub(crate) fn absent<T>(result: &io::Result<T>) -> bool {
+    matches!(result, Err(e) if e.kind() == io::ErrorKind::NotFound)
+}
+fn unusable(e: io::Error) -> String {
+    describe("This folder cannot be used", e)
+}
+pub(crate) enum Replaced {
+    Done(Option<String>),
+    /// The file was no longer `current`. It is back at its name, or kept at this place in the trash.
+    Changed(Option<String>),
+}
+/// Replace a file that still holds `current` (`None`: does not exist) by `new` (`None`: nothing). The old file goes
+/// to the workspace Trash. Nothing is ever overwritten. `between` lets tests act as another program at each step.
+pub(crate) fn replace_text(
+    ws: &Workspace,
+    path: &str,
+    current: Option<&str>,
+    new: Option<(&str, bool)>,
+    between: impl Fn(&str),
+) -> Result<Replaced, String> {
+    let parts = components(path)?;
+    refuse_trash(&parts)?;
+    let (name, parents) = parts.split_last().ok_or("Choose a file.")?;
+    if current.is_some() {
+        refuse_special(&locate(ws.root(), &parts)?.1)?;
+    }
+    for depth in 1..=parents.len() {
+        let folder = parents[..depth].join("/");
+        if fs::symlink_metadata(ws.root().join(&folder)).is_err() {
+            destination(ws.root(), &parents[..depth])?;
+            let above = hold(ws.root(), &parents[..depth - 1]).map_err(unusable)?;
+            match fs::create_dir(above.path.join(parents[depth - 1])) {
+                Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(describe("Could not create a folder", e)),
+                _ => {}
+            }
+        }
+    }
+    destination(ws.root(), &parts)?;
+    let folder = hold(ws.root(), parents).map_err(unusable)?;
+    trash_directory(ws.root())?;
+    let bin = hold(ws.root(), &[TRASH]).map_err(unusable)?;
+    let unique = unique_name();
+    fs::create_dir(bin.path.join(&unique)).map_err(|e| describe("Could not prepare the workspace trash", e))?;
+    let slot = hold(ws.root(), &[TRASH, &unique]).map_err(unusable)?;
+    let (target, kept, fresh) = (folder.path.join(name), slot.path.join(name), slot.path.join(format!("{name}.restored")));
+    let place = format!("{TRASH}/{unique}/{name}");
+    between("checked");
+    let result = (|| {
+        if let Some((text, executable)) = new {
+            // Written completely before it gets its real name, so nobody can see or change half a file.
+            (|| {
+                let mut file = OpenOptions::new().write(true).create_new(true).open(&fresh)?;
+                file.write_all(text.as_bytes())?;
+                #[cfg(unix)]
+                if executable {
+                    use std::os::unix::fs::PermissionsExt;
+                    let mode = file.metadata()?.permissions().mode();
+                    file.set_permissions(fs::Permissions::from_mode(mode | (mode & 0o444) >> 2))?;
+                }
+                let _ = executable;
+                file.sync_all()
+            })()
+            .map_err(|e| describe("Could not write the restored file", e))?;
+        }
+        if let Some(current) = current {
+            move_new(&target, &kept).map_err(|e| describe("Could not move this file to the workspace trash", e))?;
+            // Something may have written it since the user looked. Then it goes back.
+            let moved = read_bounded(&kept, MAX_TEXT).ok().flatten();
+            if moved.as_deref() != Some(current.as_bytes()) {
+                return Ok(Replaced::Changed(move_new(&kept, &target).err().map(|_| place.clone())));
+            }
+        }
+        between("moved");
+        if new.is_some() {
+            move_new(&fresh, &target).map_err(|e| {
+                let e = describe("Could not put the restored file in place", e);
+                if current.is_some() { format!("{e} The version that was here is kept at {place}.") } else { e }
+            })?;
+        }
+        Ok(Replaced::Done(current.map(|_| place.clone())))
+    })();
+    // Only TX's own unfinished file, and the folder only when nothing is in it.
+    let _ = fs::remove_file(&fresh);
+    drop(slot);
+    let _ = fs::remove_dir(bin.path.join(&unique));
+    result
 }
 
 fn trash_directory(root: &Path) -> Result<PathBuf, String> {

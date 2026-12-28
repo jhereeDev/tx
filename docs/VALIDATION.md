@@ -2,6 +2,44 @@
 
 TX (formerly AX) is an experimental preview, not a production assurance claim.
 
+## TX 1.1.0
+
+- 232 browser tests with mocked IPC. Linux Rust: 255 core and one integration, six ignored. Windows Rust: 216 core and four desktop, four ignored.
+- Native Windows with fake CLIs and limits of a few seconds: usage of both CLIs was shown, a message to a limited Codex waited, and after the reset Codex was woken and Claude was told, once each. Nothing was sent after a reset while **AIs can talk** was off.
+- Native app on a WSL project with real Claude Code 2.1.358 and Codex 0.179.0: both showed their real usage after one short prompt.
+- How Codex records a limit was taken from a real one in its log. The wording of Claude's limit came from a real conversation, but its failure hook has not been seen at a real limit.
+- The status line command ran in PowerShell and Git Bash from a folder with spaces.
+- The 0.9 and 1.0 native checks passed again with fake CLIs.
+- Not tested: a real limit and its reset inside TX, several real accounts, paid extra usage, and installing over an earlier version. Enter pressed in the last second before a notice arrives may not stop it.
+
+## TX 1.0.0
+
+- 230 browser tests with mocked IPC. Linux Rust: 248 core and one integration, six ignored. Windows Rust: 209 core and four desktop, four ignored.
+- Native Windows with fake CLIs: a window hidden with **Keep running** took 8 MB of terminal output, came back when TX was started again and from another window, and still accepted input. A checkpoint showed two changes and one file was restored.
+- Timers in the hidden page stayed at one second for seven minutes with no debugger attached. Browsers slow hidden pages after five minutes, which would have held up terminal output.
+- Native app on a WSL project with real Claude Code 2.1.358 in normal mode: a request sent five seconds before hiding was complete when the window came back. A long task that runs mostly while hidden was not tried with a real model. Saving a checkpoint of that project, 5.7 MB of text, took 0.3 seconds.
+- Checkpoint tests act as another program between the steps of a restore: a newer version, and a folder swapped for a link, on Linux and Windows. Git filters did not run.
+- The 0.8 and 0.9 native checks passed again with fake CLIs.
+- Not tested: the tray icon with a real mouse, signing out or updating while hidden, checkpoints in very large projects, a folder swapped during a Windows scan, and installing over an earlier version.
+
+## TX 0.9.0
+
+- 223 browser tests with mocked IPC. Linux Rust: 239 core and one integration in repeated parallel runs, six ignored. Windows Rust: 203 core and four desktop, four ignored.
+- Real Claude Code 2.1.358 and Codex 0.179.0 in a WSL project, both in normal mode with existing logins: Claude asked Codex for a word, Codex answered, and the answer woke the idle Claude. No keystroke and no approval question. Claude also received a message after its turn was interrupted with Esc, and nothing was sent after the switch went off.
+- Native Windows with fake CLIs: the wake-up hook, the Codex queue through a `.cmd` shim with quotes and `&`, refusal before and after the switch. Real CLIs on native Windows were not tested.
+- The 0.7 and 0.8 native checks passed again. A window showing a project was restored from another window, and Windows accepted a notification; how it looks was not checked.
+- Not tested: more than two real AIs at once, real AIs in bypass mode, long exchanges with real models, and installing over an earlier version.
+
+## TX 0.8.0
+
+- 217 browser tests with mocked IPC. Linux Rust: 234 core and one integration passed in three consecutive parallel runs, six ignored. Windows Rust: 199 core and four desktop, four ignored.
+- Native Windows app, disposable identity, fake CLIs: adding and signing in to a Claude and a Codex account, bypass flags, separate profiles, both conversations continued after a restart, and a second window refused the same conversations. The 0.7 native checks passed again.
+- Native Windows app with a WSL project and real signed-in Claude Code 2.1.358 and Codex 0.179.0: one short prompt each, then a restart; both continued the same conversation. Lazygit opened on F4 and closed with q.
+- Lock handling after a WSL helper crash is tested by simulation, not by killing a helper under a running CLI. If a job started by an AI runs as another user, TX may be unable to stop it.
+- Codex conversation tracking relies on its terminal title and session file names. An update to either can make TX fall back to the CLI's own list.
+- Not tested: two real accounts of one provider side by side, real CLIs on native Windows, Lazygit on Windows, and installing over 0.7.1.
+- TX 0.7.1 cannot read an account list that contains an account in bypass mode.
+
 ## TX 0.7.1 rename and packaging
 
 - The TX installer was built from `fec0a37`; later release commits update documentation and repository metadata only.

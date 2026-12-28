@@ -16,7 +16,8 @@ fn hold_workflow(app:&tauri::AppHandle,workflow:&Workflow)->Result<WorkflowHold,
 })}
 /// Let other windows edit accounts this one has stopped using.
 pub fn refresh_uses(app:&tauri::AppHandle){if chat::active(app){return;}let _=with_uses(app,|uses|{let state=app.state::<AgentState>();let mut used:std::collections::HashSet<String>=state.terminals.lock().unwrap().values().cloned().collect();used.extend(state.peer_refs.lock().unwrap().values().flatten().cloned());used.extend(state.starting.lock().unwrap().iter().cloned());if let Some(core)=state.core.lock().unwrap().as_ref(){for run in core.engine.summaries(){if matches!(run.state,RunState::Preparing|RunState::Running|RunState::Pausing|RunState::Cancelling|RunState::Applying|RunState::Recovering|RunState::Deleting){for step in &run.workflow.steps{used.insert(step.account_id.clone());used.extend(step.fallback_account_ids.iter().cloned());}}}}uses.keep(&used);Ok(())});}
-pub fn forget_peers(app:&tauri::AppHandle,id:u64){app.state::<AgentState>().peer_refs.lock().unwrap().remove(&id);refresh_uses(app);}
+pub fn forget_peers(app:&tauri::AppHandle,id:u64){let state=app.state::<AgentState>();state.peer_refs.lock().unwrap().remove(&id);refresh_uses(app);}
+pub fn forget_all(app:&tauri::AppHandle){let state=app.state::<AgentState>();state.terminals.lock().unwrap().clear();state.peer_refs.lock().unwrap().clear();refresh_uses(app);}
 pub struct PeerReferences {app:tauri::AppHandle,id:u64,keep:bool}
 impl PeerReferences {
  pub fn reserve(app:&tauri::AppHandle,id:u64,peers:&[Account])->Result<Self,String> {
@@ -81,6 +82,12 @@ pub async fn agent_accounts_save(mut account:Account,revision:u64,app:tauri::App
   if account.id.is_empty()||!account.id.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-'||b==b'_'){return Err("Use letters, digits, - or _ in the account ID.".into());}
   account.config_dir=Some(core.directory.join("profiles").join(&account.id).to_string_lossy().into_owned());
  }
+ if account.auth_mode=="cli-isolated"&&account.runtime.starts_with("wsl:")&&account.config_dir.as_ref().is_none_or(|v|v.trim().is_empty()) {
+  if account.id.is_empty()||!account.id.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-'||b==b'_'){return Err("Use letters, digits, - or _ in the account ID.".into());}
+  let open=super::remote(&state).filter(|r|wsl::parse_public_root(&r.public).is_some_and(|(d,_)|account.runtime==format!("wsl:{d}"))).ok_or("Open a project in that WSL distribution first, or choose the folder under Advanced.")?;
+  let home=open.client.call("hello",json!({}))?["home"].as_str().filter(|h|h.starts_with('/')&&h.len()>1).ok_or("The WSL home folder is unavailable. Choose the folder under Advanced.")?.to_owned();
+  account.config_dir=Some(format!("{}/.local/share/ax/profiles/{}",home.trim_end_matches('/'),account.id));
+ }
  let _change=with_uses(&app,|uses|uses.change(&account.id))?;core.registry.save(account,revision)
  }).await.map_err(|e|e.to_string())?}
 #[tauri::command]
@@ -111,12 +118,17 @@ pub async fn agent_run_control(id:String,action:String,account_id:Option<String>
  },_=>Err("Unknown workflow action.".into())}
  }).await.map_err(|e|e.to_string())?}
 /// Resolved by the native registry; webviews never supply executable paths or environment maps.
-pub fn terminal_account(app:&tauri::AppHandle,id:&str,runtime:&str)->Result<Account,String>{
+pub fn terminal_account(app:&tauri::AppHandle,id:&str,runtime:&str)->Result<(Account,Vec<String>),String>{
  let core=core(app)?;if core.engine.summaries().iter().any(|r|matches!(r.state,RunState::Preparing|RunState::Running|RunState::Pausing|RunState::Cancelling|RunState::Applying|RunState::Recovering|RunState::Deleting)&&r.workflow.steps.iter().any(|s|s.account_id==id||s.fallback_account_ids.iter().any(|a|a==id))){return Err("This account is in an active workflow. Pause or stop it before opening a terminal.".into());}
- let account=core.registry.list()?.accounts.into_iter().find(|a|a.account.id==id).ok_or("Account not found.")?.account;
- if !["codex","claude"].contains(&account.provider.as_str())||account.runtime!=runtime{return Err("Choose a CLI account for this workspace's runtime.".into());}Ok(account)
+ let all=core.registry.list()?.accounts;let account=all.iter().find(|a|a.account.id==id).ok_or("Account not found.")?.account.clone();
+ if !["codex","claude"].contains(&account.provider.as_str())||account.runtime!=runtime{return Err("Choose a CLI account for this workspace's runtime.".into());}
+ // Compared as real folders at launch: a link could lead one account to the other's login.
+ let same=|a:&Account,mode:&str|a.provider==account.provider&&a.runtime.eq_ignore_ascii_case(&account.runtime)&&a.auth_mode==mode;
+ let apart=if account.auth_mode=="cli-current"{all.iter().filter(|a|same(&a.account,"cli-isolated")).filter_map(|a|a.account.config_dir.clone()).collect()}
+ else if all.iter().any(|a|same(&a.account,"cli-current")){account.config_dir.iter().cloned().collect()}else{vec![]};
+ Ok((account,apart))
 }
-pub fn native_terminal(account:&Account,workspace:&std::path::Path,login:bool)->Result<(Vec<String>,std::collections::BTreeMap<String,String>),String>{
+pub fn native_terminal(account:&Account,apart:&[String],workspace:&std::path::Path,login:bool)->Result<(Vec<String>,std::collections::BTreeMap<String,String>),String>{
  if account.auth_mode=="cli-isolated"&&login {
   let path=PathBuf::from(account.config_dir.as_ref().ok_or("Account needs a configuration folder.")?);
   // Check the nearest existing ancestor before creating only this explicitly selected profile.
@@ -126,8 +138,9 @@ pub fn native_terminal(account:&Account,workspace:&std::path::Path,login:bool)->
   std::fs::create_dir_all(&path).map_err(|e|e.to_string())?;
   #[cfg(unix)] {use std::os::unix::fs::PermissionsExt;std::fs::set_permissions(&path,std::fs::Permissions::from_mode(0o700)).map_err(|e|e.to_string())?;}
  }
+ lean_ide::agent_cli::separate_logins(&account.provider,apart)?;
  let mut request=lean_ide::agent_cli::build_request(account,workspace,"",true,60)?;
- let args=if login{if account.provider=="claude"{vec!["auth".into(),"login".into()]}else{vec!["login".into()]}}else if account.model.is_empty(){vec![]}else{vec!["--model".into(),account.model.clone()]};
+ let args=if login{if account.provider=="claude"{vec!["auth".into(),"login".into()]}else{vec!["login".into()]}}else{account.terminal_args()};
  let workspace=std::fs::canonicalize(workspace).map_err(|e|e.to_string())?;
  if let Some(path)=request.env.iter().find(|(k,_)|k.eq_ignore_ascii_case("PATH")).map(|(_,v)|v.clone()){
   request.env.retain(|k,_|!k.eq_ignore_ascii_case("PATH"));request.env.insert("PATH".into(),lean_ide::agent_runtime::trusted_path(&path,&workspace,&workspace)?);

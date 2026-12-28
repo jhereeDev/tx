@@ -811,7 +811,7 @@ pub fn lock_run(directory: &Path) -> Result<fs::File, String> {
         .truncate(false)
         .open(path)
         .map_err(|e| e.to_string())?;
-    fs2::FileExt::try_lock_exclusive(&file).map_err(|_| {
+    crate::windows::lock_soon(|| fs2::FileExt::try_lock_exclusive(&file)).map_err(|_| {
         "Another process is applying, recovering or deleting this run; wait for it to finish."
             .to_string()
     })?;

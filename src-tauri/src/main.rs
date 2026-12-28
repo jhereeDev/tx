@@ -115,7 +115,7 @@ fn forward(events: &Mutex<RemoteEvents>, distro: &str, event: wsl::Event, app: &
             }
         }
         wsl::Event::Disconnected { message } => {
-            app.state::<agent_commands::AgentState>().terminals.lock().unwrap().clear();app.state::<agent_commands::AgentState>().peer_refs.lock().unwrap().clear();agent_commands::refresh_uses(&app.clone());
+            agent_commands::forget_all(&app.clone());
             let payload = slots.disconnect(message);
             drop(slots);
             if let Some(payload) = payload {
@@ -479,6 +479,106 @@ async fn close_workspace(app: tauri::AppHandle) -> Result<(), String> {
     .await
     .map_err(|e| e.to_string())?
 }
+#[tauri::command]
+async fn announce_project(path: String, app: tauri::AppHandle, window: tauri::WebviewWindow) -> Result<(), String> {
+    #[cfg(windows)]
+    let handle = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
+    #[cfg(not(windows))]
+    let handle = { let _ = &window; 0 };
+    let base = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    app.state::<Slot>().announce(&base, &path, handle)
+}
+/// Bring the window that already shows this project to the front. False when there is none.
+#[tauri::command]
+async fn focus_project(path: String, app: tauri::AppHandle) -> Result<bool, String> {
+    let base = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let own = app.state::<Slot>().index();
+    tauri::async_runtime::spawn_blocking(move || windows::showing(&base, own, &path).is_some_and(|w| windows::front(&base, &w)))
+        .await
+        .map_err(|e| e.to_string())
+}
+const TRAY: &str = "background";
+/// Hide this window but keep its terminals and AIs running. A tray icon, or starting TX again, brings it back.
+#[tauri::command]
+async fn hide_window(label: String, app: tauri::AppHandle, window: tauri::WebviewWindow) -> Result<(), String> {
+    if window.label() != "main" { return Err("Main window only.".into()); }
+    #[cfg(not(windows))]
+    { let _ = (label, app); return Err("Keeping TX in the background needs Windows.".into()); }
+    #[cfg(windows)]
+    {
+        use tauri::{menu::{Menu, MenuItem}, tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}};
+        let base = data_dir(&app)?;
+        app.state::<Slot>().set_hidden(&base, true)?;
+        let build = || -> tauri::Result<()> {
+            let open = MenuItem::with_id(&app, "background-open", "Open", true, None::<&str>)?;
+            let close = MenuItem::with_id(&app, "background-close", "Stop and close…", true, None::<&str>)?;
+            let mut tray = TrayIconBuilder::with_id(TRAY)
+                .menu(&Menu::with_items(&app, &[&open, &close])?)
+                .show_menu_on_left_click(false)
+                .tooltip(label.chars().filter(|c| !c.is_control()).take(100).collect::<String>())
+                .on_menu_event(|app, event| match event.id().as_ref() {
+                    "background-open" => { show_window(app, false); }
+                    "background-close" => { show_window(app, true); }
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if matches!(event, TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. }) { show_window(tray.app_handle(), false); }
+                });
+            if let Some(icon) = app.default_window_icon() { tray = tray.icon(icon.clone()); }
+            tray.build(&app)?;
+            window.hide()
+        };
+        if let Err(e) = build() {
+            // Hiding is the last step, so the window is normally still there.
+            if show_window(&app, false) || window.is_visible().unwrap_or(false) { let _ = app.remove_tray_by_id(TRAY); }
+            return Err(format!("TX could not move to the background: {e}"));
+        }
+        let app = app.clone();
+        std::thread::spawn(move || while app.tray_by_id(TRAY).is_some() {
+            if app.state::<Slot>().asked_to_show(&base) && show_window(&app, false) { return; }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        });
+        Ok(())
+    }
+}
+/// Bring a hidden window back. With `close` the page then asks about its running terminals.
+#[cfg(windows)]
+fn show_window(app: &tauri::AppHandle, close: bool) -> bool {
+    if let Some(window) = app.get_webview_window("main") {
+        // Until it is really visible, the tray icon and the request file remain the ways back.
+        if window.show().is_err() || !window.is_visible().unwrap_or(false) { return false; }
+        let _ = app.remove_tray_by_id(TRAY);
+        if let Ok(base) = data_dir(app) { let _ = app.state::<Slot>().set_hidden(&base, false); }
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+        let _ = window.emit("tx-shown", ());
+        if close { let _ = window.close(); }
+        return true;
+    }
+    false
+}
+/// Checkpoints of the project's files.
+#[tauri::command]
+async fn checkpoints(given: Value, app: tauri::AppHandle) -> Result<Value, String> {
+    if let Some(r) = remote(&app.state::<AppState>()) { return remote_call(r, "checkpoints", given).await; }
+    tauri::async_runtime::spawn_blocking(move || lean_ide::snapshots::run(&data_dir(&app)?, &workspace(&app.state::<AppState>())?, &given))
+        .await
+        .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+async fn checkpoint_restore(workspace_root: String, tree: String, path: String, expected: String, app: tauri::AppHandle) -> Result<Option<String>, String> {
+    if remote(&app.state::<AppState>()).is_some() {
+        return remote_change(app, Some(workspace_root), "checkpoint_restore", json!({"tree":tree,"path":path,"expected":expected})).await;
+    }
+    let base = data_dir(&app)?;
+    change(app, Some(workspace_root), move |ws| lean_ide::snapshots::restore(&base, ws, &tree, &path, &expected)).await
+}
+#[tauri::command]
+async fn notify_user(title: String, body: String, app: tauri::AppHandle) -> Result<(), String> {
+    use tauri_plugin_notification::NotificationExt;
+    let short = |text: String| text.chars().filter(|c| !c.is_control()).take(120).collect::<String>();
+    app.notification().builder().title(short(title)).body(short(body)).show().map_err(|e| e.to_string())
+}
 /// Start another TX window as its own process, so projects cannot affect each other.
 #[tauri::command]
 async fn open_window(path: Option<String>, recover: Option<bool>) -> Result<(), String> {
@@ -644,6 +744,7 @@ async fn start_terminal(
     login: Option<bool>,
     profile: String,
     args: Option<Vec<String>>,
+    resume: Option<u64>,
     rows: u16,
     cols: u16,
     output: Channel<tauri::ipc::Response>,
@@ -655,10 +756,10 @@ async fn start_terminal(
         let switching=state.switch.lock().unwrap();
         if state.cleaning.load(Ordering::Acquire){return Err("Workspace is closing. Try again shortly.".into());}
         let mut tools_warning:Option<String>=None;
-        let mut lease:Option<agent_commands::AccountLease>=None;let mut environment=None;let mut args=args.unwrap_or_default();let mut profile=profile;
+        let mut lease:Option<agent_commands::AccountLease>=None;let mut environment=None;let mut apart=vec![];let mut args=args.unwrap_or_default();let mut profile=profile;
         let account=if let Some(account_id)=account_id {
           let runtime=remote(&state).and_then(|r|wsl::parse_public_root(&r.public)).map(|(d,_)|format!("wsl:{d}")).unwrap_or_else(||"native".into());
-          let account=agent_commands::terminal_account(&app,&account_id,&runtime)?;
+          let (account,folders)=agent_commands::terminal_account(&app,&account_id,&runtime)?;apart=folders;
           lease=Some(agent_commands::AccountLease::reserve(&app,id,&account_id)?);profile=account.provider.clone();Some(account)
         }else{None};
         let runtime=remote(&state).and_then(|r|wsl::parse_public_root(&r.public)).map(|(d,_)|format!("wsl:{d}")).unwrap_or_else(||"native".into());
@@ -666,10 +767,11 @@ async fn start_terminal(
             agent_commands::core(&app).and_then(|core|core.registry.list()).map(|list|list.accounts).unwrap_or_else(|e|{tools_warning=Some(format!("Peer accounts unavailable: {e}"));vec![]}).into_iter().map(|v|v.account).filter(|a|a.runtime==runtime&&matches!(a.provider.as_str(),"claude"|"codex")&&account.as_ref().is_none_or(|primary|primary.id!=a.id)).take(8).collect::<Vec<_>>()
         }else{vec![]};
         let mut peer_references=agent_commands::PeerReferences::reserve(&app,id,&peers)?;
+        let resume=resume.filter(|_|!login.unwrap_or(false)&&matches!(profile.as_str(),"claude"|"codex"));
         if let Some(r)=remote(&state){
           {let mut slots=r.events.lock().unwrap();if slots.disconnected{return Err("WSL disconnected. Reopen the folder.".into());}if slots.terminals.contains_key(&id){return Err("Terminal id already exists.".into());}slots.terminals.insert(id,(output,lifecycle));slots.starting.insert(id);}
           drop(switching);
-          let result=r.client.call("start_terminal",json!({"id":id,"profile":profile,"args":args,"rows":rows,"cols":cols,"account":account,"login":login.unwrap_or(false),"peers":peers}));
+          let result=r.client.call("start_terminal",json!({"id":id,"profile":profile,"args":args,"rows":rows,"cols":cols,"account":account,"login":login.unwrap_or(false),"peers":peers,"resume":resume,"apart":apart}));
           let cancelled={let mut slots=r.events.lock().unwrap();slots.starting.remove(&id);slots.cancelled.remove(&id)};
           if cancelled && result.is_ok(){
             let stopped=r.client.call("stop_terminal",json!({"id":id,"drain":false}));
@@ -693,10 +795,16 @@ async fn start_terminal(
           if result.is_ok()&&!cancelled{peer_references.retain();if let Some(lease)=lease.as_mut(){lease.retain();}}
           return result.map(|value|value.as_str().map(str::to_owned).or(tools_warning));
         }
-        if let Some(account)=account {match agent_commands::native_terminal(&account,workspace(&state)?.root(),login.unwrap_or(false)){Ok((given,env))=>{args=given;environment=Some(env);},Err(e)=>{app.state::<agent_commands::AgentState>().terminals.lock().unwrap().remove(&id);agent_commands::forget_peers(&app.clone(),id);return Err(e);}}}
+        let account_ref=account.clone();
+        if let Some(account)=account {match agent_commands::native_terminal(&account,&apart,workspace(&state)?.root(),login.unwrap_or(false)){Ok((given,env))=>{args=given;environment=Some(env);},Err(e)=>{app.state::<agent_commands::AgentState>().terminals.lock().unwrap().remove(&id);agent_commands::forget_peers(&app.clone(),id);return Err(e);}}}
         if !login.unwrap_or(false){
-            let attached=data_dir(&app).and_then(|directory|lean_ide::terminal_bridge::attach(&directory.join("terminal-sessions"),id,workspace(&state)?.root(),&profile,peers,&mut args));
-            if let Err(error)=attached{tools_warning=Some(format!("TX checkpoint tools unavailable: {error}"));}
+            let attached=data_dir(&app).and_then(|directory|lean_ide::terminal_bridge::attach(&directory.join("terminal-sessions"),id,workspace(&state)?.root(),&profile,account_ref.as_ref(),peers,resume,&mut args));
+            match attached{
+                Ok(note)=>tools_warning=note.or(tools_warning),
+                // Starting anyway would open an unrelated new conversation.
+                Err(error) if resume.is_some()=>{app.state::<agent_commands::AgentState>().terminals.lock().unwrap().remove(&id);return Err(format!("The conversation could not be reopened: {error}"));}
+                Err(error)=>tools_warning=Some(format!("TX checkpoint tools unavailable: {error}")),
+            }
         }
         let result=state.sessions.start_with_environment(
             id,
@@ -714,7 +822,7 @@ async fn start_terminal(
                 Output::Error(message) => lifecycle.send(Lifecycle::Error { message }).is_ok(),
             },
         );
-        if result.is_err(){app.state::<agent_commands::AgentState>().terminals.lock().unwrap().remove(&id);agent_commands::forget_peers(&app.clone(),id);}
+        if result.is_err(){lean_ide::terminal_bridge::release(id);app.state::<agent_commands::AgentState>().terminals.lock().unwrap().remove(&id);agent_commands::forget_peers(&app.clone(),id);}
         if result.is_ok(){peer_references.retain();if let Some(lease)=lease.as_mut(){lease.retain();}}
         result.map(|_|tools_warning)
     })
@@ -809,7 +917,7 @@ async fn stop_terminal(id: u64, drain: bool, app: tauri::AppHandle) -> Result<St
                 state: "cancelling",
                 warning: None,
             },
-            Stopped::Done { warning } => { app.state::<agent_commands::AgentState>().terminals.lock().unwrap().remove(&id);agent_commands::forget_peers(&app.clone(),id);StopReply {
+            Stopped::Done { warning } => { lean_ide::terminal_bridge::release(id); app.state::<agent_commands::AgentState>().terminals.lock().unwrap().remove(&id);agent_commands::forget_peers(&app.clone(),id);StopReply {
                 cleanup_confirmed:true,
                 state: "stopped",
                 warning,
@@ -969,10 +1077,27 @@ async fn write_terminal_checkpoints(text:String,touched:Vec<u64>,removed:Vec<u64
     tauri::async_runtime::spawn_blocking(move||windows::write_checkpoints(&data_dir(&app)?.join("terminal-checkpoints"),&text,&touched,&removed)).await.map_err(|e|e.to_string())?
 }
 #[tauri::command]
-async fn terminal_tools_state(id:u64,app:tauri::AppHandle,window:tauri::WebviewWindow)->Result<Value,String>{
+async fn terminal_tools_state(id:u64,hint:Option<String>,app:tauri::AppHandle,window:tauri::WebviewWindow)->Result<Value,String>{
     if window.label()!="main"{return Err("Main window only.".into());}
-    tauri::async_runtime::spawn_blocking(move||{let state=app.state::<AppState>();if let Some(r)=remote(&state){return r.client.call("terminal_tools_state",json!({"id":id}));}
-    lean_ide::terminal_bridge::state(&data_dir(&app)?.join("terminal-sessions"),id,workspace(&state)?.root())}).await.map_err(|e|e.to_string())?
+    tauri::async_runtime::spawn_blocking(move||{let state=app.state::<AppState>();
+    if let Some(r)=remote(&state){return r.client.call("terminal_tools_state",json!({"id":id,"hint":hint}));}
+    lean_ide::terminal_bridge::state(&data_dir(&app)?.join("terminal-sessions"),id,workspace(&state)?.root(),hint.as_deref())}).await.map_err(|e|e.to_string())?
+}
+/// The "AIs can talk" switch and what the window knows about its AI terminals. Returns the message log.
+#[tauri::command]
+async fn terminal_talk(given:Value,app:tauri::AppHandle,window:tauri::WebviewWindow)->Result<Value,String>{
+    if window.label()!="main"{return Err("Main window only.".into());}
+    tauri::async_runtime::spawn_blocking(move||{let state=app.state::<AppState>();
+    if let Some(r)=remote(&state){return r.client.call("terminal_talk",given);}
+    let given=serde_json::from_value(given).map_err(|e|e.to_string())?;
+    lean_ide::terminal_talk::sync(&data_dir(&app)?.join("terminal-sessions"),workspace(&state)?.root(),given)}).await.map_err(|e|e.to_string())?
+}
+/// What the CLIs last reported about the subscriptions of these terminals.
+#[tauri::command]
+async fn terminal_usage(ids:Vec<u64>,app:tauri::AppHandle)->Result<Value,String>{
+    tauri::async_runtime::spawn_blocking(move||{let state=app.state::<AppState>();
+    if let Some(r)=remote(&state){return r.client.call("terminal_usage",json!({"ids":ids}));}
+    lean_ide::terminal_usage::view(&data_dir(&app)?.join("terminal-sessions"),workspace(&state)?.root(),&ids,lean_ide::terminal_talk::now())}).await.map_err(|e|e.to_string())?
 }
 #[tauri::command]
 async fn terminal_peer_authorize(id:u64,account_id:String,allow:bool,app:tauri::AppHandle,window:tauri::WebviewWindow)->Result<(),String>{
@@ -1014,7 +1139,8 @@ async fn archive_user_file(
 /// Detach at once, so terminals of a reloaded page are unaffected, then stop on a worker.
 fn cleanup(app: &tauri::AppHandle) {
     agent_commands::stop_all(app);
-    app.state::<agent_commands::AgentState>().terminals.lock().unwrap().clear();app.state::<agent_commands::AgentState>().peer_refs.lock().unwrap().clear();agent_commands::refresh_uses(&app.clone());
+    agent_commands::forget_all(&app.clone());
+    lean_ide::terminal_talk::off();
     let state = app.state::<AppState>();
     if state.cleaning.swap(true, Ordering::AcqRel) {
         return;
@@ -1028,7 +1154,9 @@ fn cleanup(app: &tauri::AppHandle) {
         if let Some(remote) = remote {
             let _ = remote.client.stop();
         }
-        detached.stop();
+        // Another window can continue a conversation only once its terminal is confirmed stopped.
+        // WSL terminals are owned by their helper.
+        detached.stop().into_iter().for_each(lean_ide::terminal_bridge::release);
         let state = app.state::<AppState>();
         let _switch = state.switch.lock().unwrap();
         // An operation already inside the switch lock may have installed a resource after detachment.
@@ -1036,7 +1164,7 @@ fn cleanup(app: &tauri::AppHandle) {
         if let Some(remote) = late_remote {
             let _ = remote.client.stop();
         }
-        state.sessions.detach_all().stop();
+        state.sessions.detach_all().stop().into_iter().for_each(lean_ide::terminal_bridge::release);
         let watch = state.watch.lock().unwrap().take();
         let language = state.language.lock().unwrap().take();
         drop(watch);
@@ -1048,8 +1176,16 @@ fn cleanup(app: &tauri::AppHandle) {
 fn main() {
     if lean_ide::terminal_bridge::main_if_requested() { return; }
     if lean_ide::agent_process::worker_main_if_requested() { return; }
+    let context = tauri::generate_context!();
+    // Starting TX again returns to the window that keeps running in the background.
+    #[cfg(windows)]
+    if std::env::args().len() == 1 {
+        let base = std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join(&context.config().identifier));
+        if base.is_some_and(|base| windows::last_hidden(&base).is_some_and(|w| windows::front(&base, &w))) { return; }
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             let base = app.path().app_data_dir()?;
             let slot = if std::env::args().any(|a| a == "--recover") {
@@ -1097,6 +1233,12 @@ fn main() {
             git_revert,
             close_workspace,
             open_window,
+            announce_project,
+            focus_project,
+            hide_window,
+            checkpoints,
+            checkpoint_restore,
+            notify_user,
             startup_folder,
             abandoned_drafts,
             create_entry,
@@ -1118,6 +1260,8 @@ fn main() {
             write_terminal_checkpoints,
             terminal_tools_state,
             terminal_peer_authorize,
+            terminal_talk,
+            terminal_usage,
             read_recovery,
             write_recovery
         ])
@@ -1136,7 +1280,7 @@ fn main() {
                 cleanup(webview.app_handle());
             }
         })
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("Could not start TX");
 }
 

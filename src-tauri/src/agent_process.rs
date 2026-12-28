@@ -560,7 +560,11 @@ mod tests {
         let folder=std::env::temp_dir().join(format!("ax-unlinked-worker-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
         std::fs::create_dir(&folder).unwrap();let exe=folder.join("host");
         std::fs::copy(std::env::current_exe().unwrap(),&exe).unwrap();
-        let output=Command::new(&exe).args(["--exact","agent_process::tests::unlinked_worker_host","--ignored","--nocapture"]).env("AX_UNLINK_TEST",&exe).output().unwrap();
+        // Another test starting a process can briefly hold the copy open for writing.
+        let mut tries=0;let output=loop{match Command::new(&exe).args(["--exact","agent_process::tests::unlinked_worker_host","--ignored","--nocapture"]).env("AX_UNLINK_TEST",&exe).output(){
+            Err(e) if e.kind()==std::io::ErrorKind::ExecutableFileBusy&&tries<80=>{tries+=1;thread::sleep(Duration::from_millis(25));}
+            done=>break done.unwrap(),
+        }};
         let _=std::fs::remove_dir_all(&folder);
         assert!(output.status.success(),"{}",String::from_utf8_lossy(&output.stderr));
     }

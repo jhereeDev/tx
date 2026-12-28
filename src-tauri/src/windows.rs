@@ -54,6 +54,24 @@ impl Slot {
     pub fn index(&self) -> usize {
         self.index
     }
+    /// Tell other windows which project this one shows. The record counts only while the lock is held.
+    pub fn announce(&self, base: &Path, path: &str, handle: isize) -> Result<(), String> {
+        let record = serde_json::json!({ "path": path, "handle": handle, "process": std::process::id() });
+        fs::write(project_record(base, self.index), record.to_string()).map_err(|e| e.to_string())
+    }
+    /// Say that this window is hidden and keeps running, or that it is shown again.
+    pub fn set_hidden(&self, base: &Path, hidden: bool) -> Result<(), String> {
+        let file = project_record(base, self.index);
+        let mut record: Value = fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).ok_or("This window has no project.")?;
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
+        record["hidden"] = if hidden { now.into() } else { Value::Null };
+        let _ = fs::remove_file(show_request(base, self.index));
+        fs::write(file, record.to_string()).map_err(|e| e.to_string())
+    }
+    /// True once after another TX process asked this hidden window to come back.
+    pub fn asked_to_show(&self, base: &Path) -> bool {
+        fs::remove_file(show_request(base, self.index)).is_ok()
+    }
     pub fn directory(&self) -> &Path {
         &self.directory
     }
@@ -86,7 +104,7 @@ impl AccountUses {
     pub fn hold(&mut self, id: &str) -> Result<(), String> {
         if !self.held.contains_key(id) {
             let file = self.file(id)?;
-            FileExt::try_lock_shared(&file)
+            lock_soon(|| FileExt::try_lock_shared(&file))
                 .map_err(|_| "This account is being changed in another TX window. Try again.")?;
             self.held.insert(id.into(), file);
         }
@@ -99,11 +117,68 @@ impl AccountUses {
     pub fn change(&mut self, id: &str) -> Result<File, String> {
         self.held.remove(id);
         let file = self.file(id)?;
-        FileExt::try_lock_exclusive(&file).map_err(|_| {
+        lock_soon(|| FileExt::try_lock_exclusive(&file)).map_err(|_| {
             "Another TX window is using this account. Close its AI terminals and workflows first."
         })?;
         Ok(file)
     }
+}
+
+fn project_record(base: &Path, index: usize) -> PathBuf {
+    base.join("windows").join(format!("{index}.project"))
+}
+fn show_request(base: &Path, index: usize) -> PathBuf {
+    base.join("windows").join(format!("{index}.show"))
+}
+pub struct Window { pub index: usize, pub handle: isize, pub process: u32, pub hidden: Option<u64> }
+/// A record counts only while its window holds the slot.
+fn window(base: &Path, index: usize) -> Option<(Window, String)> {
+    let record: Value = serde_json::from_slice(&fs::read(project_record(base, index)).ok()?).ok()?;
+    let lock = open_lock(&base.join("windows").join(format!("{index}.lock"))).ok()?;
+    if lock.try_lock_exclusive().is_ok() { return None; }
+    Some((Window { index, handle: record["handle"].as_i64()? as isize, process: record["process"].as_u64()? as u32, hidden: record["hidden"].as_u64() }, record["path"].as_str()?.into()))
+}
+/// The window that was hidden last and still runs.
+pub fn last_hidden(base: &Path) -> Option<Window> {
+    (0..MAX_WINDOWS).filter_map(|index| window(base, index)).map(|w| w.0).filter(|w| w.hidden.is_some()).max_by_key(|w| w.hidden)
+}
+/// Bring another window to the front, first asking its process to show it when it is hidden.
+#[cfg(windows)]
+pub fn front(base: &Path, found: &Window) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    let handle = found.handle as windows_sys::Win32::Foundation::HWND;
+    let mut owner = 0;
+    // SAFETY: these calls accept any handle value. The owner is checked, because Windows reuses handles.
+    unsafe {
+        GetWindowThreadProcessId(handle, &mut owner);
+        if owner != found.process { return false; }
+        if IsWindowVisible(handle) == 0 {
+            AllowSetForegroundWindow(found.process);
+            if fs::write(show_request(base, found.index), "").is_err() { return false; }
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while IsWindowVisible(handle) == 0 {
+                if std::time::Instant::now() > deadline { return false; }
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+        }
+        if IsIconic(handle) != 0 { ShowWindow(handle, SW_RESTORE); }
+        SetForegroundWindow(handle);
+        true
+    }
+}
+#[cfg(not(windows))]
+pub fn front(_: &Path, _: &Window) -> bool { false }
+/// Another open window that shows this project.
+pub fn showing(base: &Path, own: usize, path: &str) -> Option<Window> {
+    // The folder picker and TX write one Windows folder differently.
+    let plain = |p: &str| {
+        let p = p.trim_start_matches(r"\\?\").trim_end_matches(['\\', '/']);
+        if p.starts_with("wsl://") { p.to_owned() } else { p.replace('/', "\\").to_lowercase() }
+    };
+    (0..MAX_WINDOWS).filter(|index| *index != own).find_map(|index| {
+        let (found, shown) = window(base, index)?;
+        (!shown.is_empty() && plain(&shown) == plain(path)).then_some(found)
+    })
 }
 
 fn slot_directory(base: &Path, index: usize) -> PathBuf {
@@ -136,6 +211,17 @@ pub fn abandoned_drafts(base: &Path, own: usize) -> usize {
                 .is_ok_and(|lock| lock.try_lock_exclusive().is_ok())
         })
         .count()
+}
+
+/// A process being started can hold a copy of a lock this window just released, for a few milliseconds.
+pub fn lock_soon(attempt: impl Fn() -> std::io::Result<()>) -> std::io::Result<()> {
+    for _ in 0..20 {
+        if attempt().is_ok() {
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    attempt()
 }
 
 fn open_lock(path: &Path) -> Result<File, String> {
@@ -236,6 +322,17 @@ mod tests {
     fn record(id: u64, updated: u64, screen: &str) -> Value {
         json!({"id":id,"workspace":"w","updated":updated,"screen":screen})
     }
+    /// Another test starting a process can hold a copy of a released lock for a moment.
+    fn released(base: &Path, index: usize) {
+        for _ in 0..80 {
+            let lock = open_lock(&base.join("windows").join(format!("{index}.lock"))).unwrap();
+            if lock.try_lock_exclusive().is_ok() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        panic!("window {index} is still locked");
+    }
     #[test]
     fn windows_get_separate_storage_and_reuse_a_released_slot() {
         let base = fixture("slots");
@@ -259,12 +356,14 @@ mod tests {
         crate::settings::write_recovery(third.directory(), &draft(true)).unwrap();
         assert_eq!(abandoned_drafts(&base, first.index()), 0, "still open");
         drop(third);
+        released(&base, 2);
         assert_eq!(abandoned_drafts(&base, first.index()), 1);
         assert_eq!(Slot::acquire_clean(&base).unwrap().index(), 3);
         let recovered = Slot::recover(&base).unwrap();
         assert_eq!(recovered.index(), 2);
         crate::settings::write_recovery(recovered.directory(), &draft(false)).unwrap();
         drop(recovered);
+        released(&base, 2);
         assert_eq!(abandoned_drafts(&base, first.index()), 0);
         assert_eq!(Slot::recover(&base).unwrap().index(), 2, "any free slot otherwise");
         fs::remove_dir_all(base).unwrap();
@@ -327,5 +426,29 @@ mod tests {
         assert!(merge_checkpoints("{broken", "[]", &[], &[]).is_err());
         assert_eq!(fs::read_dir(&dir).unwrap().count(), before);
         fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn another_window_showing_a_project_is_found_only_while_open() {
+        let base = std::env::temp_dir().join(format!("ax-showing-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let one = Slot::acquire(&base).unwrap();
+        let two = Slot::acquire(&base).unwrap();
+        one.announce(&base, r"\\?\C:\Dev\Shop", 7).unwrap();
+        assert_eq!(showing(&base, two.index(), r"c:\dev\shop\").map(|w| (w.handle, w.process)), Some((7, std::process::id())));
+        // Hidden windows are found newest first; a request to show one is seen once.
+        assert!(last_hidden(&base).is_none());
+        one.set_hidden(&base, true).unwrap();
+        assert_eq!(last_hidden(&base).map(|w| w.index), Some(one.index()));
+        assert!(!one.asked_to_show(&base));
+        fs::write(show_request(&base, one.index()), "").unwrap();
+        assert!(one.asked_to_show(&base) && !one.asked_to_show(&base));
+        one.set_hidden(&base, false).unwrap();
+        assert!(last_hidden(&base).is_none());
+        assert!(showing(&base, one.index(), r"C:\Dev\Shop").is_none());
+        one.announce(&base, "wsl://arch/home/me/Shop", 7).unwrap();
+        assert!(showing(&base, two.index(), "wsl://arch/home/me/shop").is_none() && showing(&base, two.index(), "wsl://arch/home/me/Shop").is_some());
+        drop(one);
+        assert!(showing(&base, two.index(), "wsl://arch/home/me/Shop").is_none());
+        fs::remove_dir_all(base).unwrap();
     }
 }

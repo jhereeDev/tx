@@ -11,7 +11,14 @@ test('AI status follows markers the CLIs really show',()=>{
  expect(at('✻ Thinking… (12s)')).toBe('working');
  expect(at('',"",true)).toBe('working');
  expect(at('❯ Try "how do I log an error?"\n  /snow to turn off','my-project')).toBe('ready');
- expect(at('* a plain list item\n• another one')).toBe('ready');
+ // Captured from Claude Code 2.1.358 while it was answering, and after it finished.
+ expect(at('✶ Prestidigitating… (2s · ↓ 281 tokens · thinking)\n  ⎿  Tip: Run /install-slack-app\n────\n❯ \n────\n  ⏸ manual mode on · esc to interrupt','✳ Numbers 1 to 700')).toBe('working');
+ expect(at('  696 697 698 699 700\n✻ Crunched for 4s · done 12:55 PM\n────\n❯ \n────\n  ⏸ manual mode on · ? for shortcuts','✳ Numbers 1 to 700')).toBe('ready');
+ // Permission question of an MCP tool, both CLIs.
+ expect(at(' Do you want to proceed?\n ❯ 1. Yes\n   3. No\n tab to amend · esc to cancel')).toBe('waiting');
+ expect(at('  Allow the spike MCP server to run tool "ping"?\n  › 1. Allow\n    4. Cancel\n  enter to submit | esc to cancel')).toBe('waiting');
+ // Nothing recognised is not the same as ready.
+ expect(at('* a plain list item\n• another one')).toBe('unknown');expect(at('')).toBe('unknown');
 });
 test('palette ranking prefers whole words and rejects non-matches',()=>{
  expect(score('grid','Arrange terminals in a grid')!).toBeGreaterThan(score('grid','Go right, idle')??0);
