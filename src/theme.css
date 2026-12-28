@@ -172,9 +172,10 @@ dialog[open]{animation:rise .14s ease-out}@keyframes rise{from{opacity:0;transfo
 .workbench:is([data-panel=left],[data-panel=right])>:not(.splitter,#terminal-panel){flex:1 1 0;min-width:0}
 .workbench:is([data-panel=left],[data-panel=right])>#terminal-panel{height:auto}
 .workbench.terminal-maximized>#terminal-panel{width:100%!important}
-.layout.panel-justify{display:grid;grid-template-columns:auto auto minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto auto}
+.layout.panel-justify{display:grid;grid-template-columns:auto auto minmax(0,1fr) auto auto;grid-template-rows:minmax(0,1fr) auto auto}
 .layout.panel-justify>.workbench{display:contents}
 .layout.panel-justify>.workbench>*{grid-column:3;grid-row:1;min-width:0;min-height:0}
+.layout.panel-justify>#site-resize{grid-column:4;grid-row:1}.layout.panel-justify>#site-pane{grid-column:5;grid-row:1;min-height:0}
 .layout.panel-justify>.workbench>#terminal-resize{grid-column:1/-1;grid-row:2}
 .layout.panel-justify>.workbench>#terminal-panel{grid-column:1/-1;grid-row:3}
 /* Beside the editor there is too little width for tabs and buttons in one row. */

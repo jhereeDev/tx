@@ -20,6 +20,12 @@ test('the site opens beside the code and makes room for menus',async({page})=>{
  // The address is remembered for this project.
  await show(page);await expect.poll(()=>asked(page,'open')).toHaveLength(2);await page.evaluate(()=>document.getElementById('close-project')!.click());await expect(page.locator('#site-pane')).toBeHidden();
 });
+test('the site stays beside the code when the terminals take the full width',async({page})=>{
+ await opened(page);await show(page);await page.locator('.terminal-toolbar').click({button:'right',position:{x:3,y:3}});await page.locator('[data-command="terminal-align"]').click();await page.locator('[data-command="align-justify"]').click();
+ const box=async(s:string)=>(await page.locator(s).boundingBox())!,site=await box('#site-pane'),code=await box('.source-panel'),panel=await box('#terminal-panel'),side=await box('#sidebar');
+ expect(site.x).toBeGreaterThanOrEqual(code.x+code.width);expect(site.y).toBe(code.y);expect(site.y+site.height).toBeLessThanOrEqual(panel.y);
+ expect(panel.x).toBe(side.x);expect(Math.round(panel.x+panel.width)).toBe(Math.round(site.x+site.width));
+});
 test('a picked element reaches the AI as marked page content, without Enter',async({page})=>{
  await ready(page);await show(page);await page.locator('#site-address').fill('5173');await page.keyboard.press('Enter');await expect(page.locator('#site-pick')).toBeEnabled();
  await page.locator('#site-pick').click();await expect(page.locator('#site-pick')).toHaveText('Click something…');await page.locator('#site-pick').click();await expect(page.locator('#site-pick')).toHaveText('Pick');await expect(page.locator('#site-dialog')).toHaveCount(0);
