@@ -479,6 +479,43 @@ async fn close_workspace(app: tauri::AppHandle) -> Result<(), String> {
     .await
     .map_err(|e| e.to_string())?
 }
+#[tauri::command]
+async fn announce_project(path: String, app: tauri::AppHandle, window: tauri::WebviewWindow) -> Result<(), String> {
+    #[cfg(windows)]
+    let handle = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
+    #[cfg(not(windows))]
+    let handle = { let _ = &window; 0 };
+    let base = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    app.state::<Slot>().announce(&base, &path, handle)
+}
+/// Bring the window that already shows this project to the front. False when there is none.
+#[tauri::command]
+async fn focus_project(path: String, app: tauri::AppHandle) -> Result<bool, String> {
+    let base = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let found = windows::showing(&base, app.state::<Slot>().index(), &path);
+    #[cfg(windows)]
+    if let Some((handle, process)) = found {
+        use windows_sys::Win32::UI::WindowsAndMessaging::*;
+        let window = handle as windows_sys::Win32::Foundation::HWND;
+        let mut owner = 0;
+        // SAFETY: these calls accept any handle value. The owner is checked, because Windows reuses handles.
+        return Ok(unsafe {
+            GetWindowThreadProcessId(window, &mut owner);
+            owner == process && {
+                if IsIconic(window) != 0 { ShowWindow(window, SW_RESTORE); }
+                SetForegroundWindow(window) != 0
+            }
+        });
+    }
+    let _ = found;
+    Ok(false)
+}
+#[tauri::command]
+async fn notify_user(title: String, body: String, app: tauri::AppHandle) -> Result<(), String> {
+    use tauri_plugin_notification::NotificationExt;
+    let short = |text: String| text.chars().filter(|c| !c.is_control()).take(120).collect::<String>();
+    app.notification().builder().title(short(title)).body(short(body)).show().map_err(|e| e.to_string())
+}
 /// Start another TX window as its own process, so projects cannot affect each other.
 #[tauri::command]
 async fn open_window(path: Option<String>, recover: Option<bool>) -> Result<(), String> {
@@ -983,6 +1020,15 @@ async fn terminal_tools_state(id:u64,hint:Option<String>,app:tauri::AppHandle,wi
     if let Some(r)=remote(&state){return r.client.call("terminal_tools_state",json!({"id":id,"hint":hint}));}
     lean_ide::terminal_bridge::state(&data_dir(&app)?.join("terminal-sessions"),id,workspace(&state)?.root(),hint.as_deref())}).await.map_err(|e|e.to_string())?
 }
+/// The "AIs can talk" switch and what the window knows about its AI terminals. Returns the message log.
+#[tauri::command]
+async fn terminal_talk(given:Value,app:tauri::AppHandle,window:tauri::WebviewWindow)->Result<Value,String>{
+    if window.label()!="main"{return Err("Main window only.".into());}
+    tauri::async_runtime::spawn_blocking(move||{let state=app.state::<AppState>();
+    if let Some(r)=remote(&state){return r.client.call("terminal_talk",given);}
+    let given=serde_json::from_value(given).map_err(|e|e.to_string())?;
+    lean_ide::terminal_talk::sync(&data_dir(&app)?.join("terminal-sessions"),workspace(&state)?.root(),given)}).await.map_err(|e|e.to_string())?
+}
 #[tauri::command]
 async fn terminal_peer_authorize(id:u64,account_id:String,allow:bool,app:tauri::AppHandle,window:tauri::WebviewWindow)->Result<(),String>{
     if window.label()!="main"{return Err("Main window only.".into());}
@@ -1024,6 +1070,7 @@ async fn archive_user_file(
 fn cleanup(app: &tauri::AppHandle) {
     agent_commands::stop_all(app);
     agent_commands::forget_all(&app.clone());
+    lean_ide::terminal_talk::off();
     let state = app.state::<AppState>();
     if state.cleaning.swap(true, Ordering::AcqRel) {
         return;
@@ -1061,6 +1108,7 @@ fn main() {
     if lean_ide::agent_process::worker_main_if_requested() { return; }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             let base = app.path().app_data_dir()?;
             let slot = if std::env::args().any(|a| a == "--recover") {
@@ -1108,6 +1156,9 @@ fn main() {
             git_revert,
             close_workspace,
             open_window,
+            announce_project,
+            focus_project,
+            notify_user,
             startup_folder,
             abandoned_drafts,
             create_entry,
@@ -1129,6 +1180,7 @@ fn main() {
             write_terminal_checkpoints,
             terminal_tools_state,
             terminal_peer_authorize,
+            terminal_talk,
             read_recovery,
             write_recovery
         ])

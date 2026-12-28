@@ -54,6 +54,11 @@ impl Slot {
     pub fn index(&self) -> usize {
         self.index
     }
+    /// Tell other windows which project this one shows. The record counts only while the lock is held.
+    pub fn announce(&self, base: &Path, path: &str, handle: isize) -> Result<(), String> {
+        let record = serde_json::json!({ "path": path, "handle": handle, "process": std::process::id() });
+        fs::write(project_record(base, self.index), record.to_string()).map_err(|e| e.to_string())
+    }
     pub fn directory(&self) -> &Path {
         &self.directory
     }
@@ -104,6 +109,26 @@ impl AccountUses {
         })?;
         Ok(file)
     }
+}
+
+fn project_record(base: &Path, index: usize) -> PathBuf {
+    base.join("windows").join(format!("{index}.project"))
+}
+/// The window handle and process of another open window that shows this project.
+pub fn showing(base: &Path, own: usize, path: &str) -> Option<(isize, u32)> {
+    // The folder picker and TX write one Windows folder differently.
+    let plain = |p: &str| {
+        let p = p.trim_start_matches(r"\\?\").trim_end_matches(['\\', '/']);
+        if p.starts_with("wsl://") { p.to_owned() } else { p.replace('/', "\\").to_lowercase() }
+    };
+    (0..MAX_WINDOWS).filter(|index| *index != own).find_map(|index| {
+        let record: Value = serde_json::from_slice(&fs::read(project_record(base, index)).ok()?).ok()?;
+        let shown = record["path"].as_str().filter(|p| !p.is_empty())?;
+        if plain(shown) != plain(path) { return None; }
+        let lock = open_lock(&base.join("windows").join(format!("{index}.lock"))).ok()?;
+        if lock.try_lock_exclusive().is_ok() { return None; }
+        Some((record["handle"].as_i64()? as isize, record["process"].as_u64()? as u32))
+    })
 }
 
 fn slot_directory(base: &Path, index: usize) -> PathBuf {
@@ -351,5 +376,20 @@ mod tests {
         assert!(merge_checkpoints("{broken", "[]", &[], &[]).is_err());
         assert_eq!(fs::read_dir(&dir).unwrap().count(), before);
         fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn another_window_showing_a_project_is_found_only_while_open() {
+        let base = std::env::temp_dir().join(format!("ax-showing-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let one = Slot::acquire(&base).unwrap();
+        let two = Slot::acquire(&base).unwrap();
+        one.announce(&base, r"\\?\C:\Dev\Shop", 7).unwrap();
+        assert_eq!(showing(&base, two.index(), r"c:\dev\shop\"), Some((7, std::process::id())));
+        assert_eq!(showing(&base, one.index(), r"C:\Dev\Shop"), None);
+        one.announce(&base, "wsl://arch/home/me/Shop", 7).unwrap();
+        assert!(showing(&base, two.index(), "wsl://arch/home/me/shop").is_none() && showing(&base, two.index(), "wsl://arch/home/me/Shop").is_some());
+        drop(one);
+        assert_eq!(showing(&base, two.index(), "wsl://arch/home/me/Shop"), None);
+        fs::remove_dir_all(base).unwrap();
     }
 }

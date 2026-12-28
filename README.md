@@ -18,6 +18,8 @@ Edit files, work in Windows or WSL, and prepare a handoff when switching AI acco
 - Send selected code to an AI (Ctrl+L), then review its changes side by side and accept or revert each file.
 - Reopen a project with the same terminals and the same AI conversations.
 - Add several Claude and Codex accounts in a few clicks. New ones start in bypass mode unless you untick it, so use them on projects you trust.
+- **AIs can talk**: let the open Claude and Codex terminals message each other, with a visible log and a limit.
+- Windows notifications when an AI finishes or needs you.
 - Lazygit on F4.
 - Command palette (Ctrl+Shift+P), recent projects (F9) and GPU-drawn terminals with split, grid and full-height views.
 - Separate CLI account profiles and session-local tools for authored handoffs and read-only peer reviews.

@@ -1457,6 +1457,7 @@ pub mod helper {
                     let id=given["id"].as_u64().ok_or("Missing terminal ID.")?;
                     crate::terminal_bridge::state(&crate::terminal_bridge::linux_base()?,id,self.open_workspace(&Value::Null)?.root(),given["hint"].as_str())
                 },
+                "terminal_talk" => crate::terminal_talk::sync(&crate::terminal_bridge::linux_base()?,self.open_workspace(&Value::Null)?.root(),args(given)?),
                 "terminal_peer_authorize" => {
                     let id=given["id"].as_u64().ok_or("Missing terminal ID.")?;
                     let account=given["accountId"].as_str().ok_or("Missing peer account.")?;

@@ -2,6 +2,14 @@
 
 TX (formerly AX) is an experimental preview, not a production assurance claim.
 
+## TX 0.9.0
+
+- 223 browser tests with mocked IPC. Linux Rust: 239 core and one integration in repeated parallel runs, six ignored. Windows Rust: 203 core and four desktop, four ignored.
+- Real Claude Code 2.1.358 and Codex 0.179.0 in a WSL project, both in normal mode with existing logins: Claude asked Codex for a word, Codex answered, and the answer woke the idle Claude. No keystroke and no approval question. Claude also received a message after its turn was interrupted with Esc, and nothing was sent after the switch went off.
+- Native Windows with fake CLIs: the wake-up hook, the Codex queue through a `.cmd` shim with quotes and `&`, refusal before and after the switch. Real CLIs on native Windows were not tested.
+- The 0.7 and 0.8 native checks passed again. A window showing a project was restored from another window, and Windows accepted a notification; how it looks was not checked.
+- Not tested: more than two real AIs at once, real AIs in bypass mode, long exchanges with real models, and installing over an earlier version.
+
 ## TX 0.8.0
 
 - 217 browser tests with mocked IPC. Linux Rust: 234 core and one integration passed in three consecutive parallel runs, six ignored. Windows Rust: 199 core and four desktop, four ignored.

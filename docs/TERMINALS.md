@@ -14,7 +14,7 @@ Ctrl+L pastes the selected code, with its file and line numbers, into an AI term
 
 Choose **Add an AI account** in the command palette (Ctrl+Shift+P), the terminal profile menu, the launch list or Agents. Pick Claude or Codex, name it, and choose **New sign-in** for another account or **Use my existing login** for the one already on the computer. TX fills in the rest; model, folder, runtime and API providers are under **Advanced**. When a sign-in finishes, TX opens that account.
 
-New accounts start in **bypass mode**: Claude runs with `--dangerously-skip-permissions` and Codex with `--yolo`, so they edit files and run commands without asking. Such panes are marked **Bypass**. Untick the box, or edit the account later, to be asked. Accounts saved before 0.8 keep asking. Terminals in bypass mode are not offered peer review. Managed chat, workflows and peer reviews never use bypass mode.
+New accounts start in **bypass mode**: Claude runs with `--dangerously-skip-permissions` and Codex with `--yolo`, so they edit files and run commands without asking. Such panes are marked **Bypass**. Untick the box, or edit the account later, to be asked. Accounts saved before 0.8 keep asking. Terminals in bypass mode are not offered peer review, but can take part when you switch on **AIs can talk**. Managed chat, workflows and peer reviews never use bypass mode.
 
 ## Reopening where you left off
 
@@ -22,13 +22,28 @@ Opening a project starts the terminals it had, with the same arrangement, and ea
 
 Claude reports its conversation through a hook that TX passes for that launch only. Codex shows a shortened id in its terminal title, which TX also sets for that launch only, and TX matches it to a Codex session file of the same project. If that is not possible, Codex shows its own list. A conversation belongs to its project and login, and one that is open in another TX terminal or window is not opened twice. TX can only warn, not prevent, when you switch to an open conversation inside a CLI, and it does not know about CLIs running outside TX.
 
+## AIs that talk to each other
+
+**AIs can talk**, in the terminal toolbar, lets the Claude and Codex terminals of this project window message each other. It starts off and ends when you switch it off, close the project or close TX. Ask an AI in your own words, for example “ask Codex to check this”. **Messages** shows everything they sent.
+
+- One exchange ends after six messages in total. Pressing Enter in a terminal starts a new one.
+- TX never types into a terminal. Claude is woken by a hook that TX passes for that launch; Codex receives messages through `codex queue`.
+- A message waits while the receiver is asking you something, and for Codex also while it is working. Codex accepts messages only after you have sent that conversation a first one. A message not delivered within 30 minutes is dropped.
+- Switching off cancels waiting messages. It does not stop an AI that is already working, and a message Codex was taking at that moment may still arrive.
+- AIs in bypass mode take part. A message from one AI can then make another edit files or run commands without asking you.
+- Messages use your subscriptions like any prompt. They stay on this computer and are deleted after the window closes.
+
+## Notifications
+
+TX sends a Windows notification when an AI needs your answer, or finishes after at least ten seconds, while TX is not in front. Turn it off with **Windows notifications** in the command palette.
+
 ## Lazygit
 
 F4 opens Lazygit over the other terminals; quitting it returns to them. It must be installed on Windows, or in the distribution for a WSL project.
 
 ## Projects and windows
 
-Each window holds one project and runs as its own process, with its own drafts and workflow history. Accounts, settings and handoff records are shared. Opening another project while terminals are running asks whether to use a new window or stop them first.
+Each window holds one project and runs as its own process, with its own drafts and workflow history. Accounts, settings and handoff records are shared. Choosing a project that is already open in another window brings that window to the front. Opening another project while terminals are running asks whether to use a new window or stop them first.
 
 ## Reviewing changes
 
