@@ -1333,6 +1333,9 @@ fn main() {
                 Slot::acquire(&base)
             }?;
             app.manage(slot);
+            // Tauri would shrink the page with a minimized window, and every terminal in it to a few columns.
+            #[cfg(windows)]
+            if let Some(view) = app.get_webview("main") { view.set_auto_resize(false)?; }
             Ok(())
         })
         .manage(Startup(Mutex::new(requested_folder(std::env::args()))))
@@ -1413,11 +1416,13 @@ fn main() {
         ])
         .on_window_event(|window, event| {
             #[cfg(windows)]
-            if window.label() == "main" && matches!(event, tauri::WindowEvent::Resized(_)) {
+            if let (tauri::WindowEvent::Resized(size), Some(view), "main") = (event, window.app_handle().get_webview("main"), window.label()) {
                 // Minimizing and restoring both arrive as a new size.
-                if let Some(view) = window.app_handle().get_webview("main") {
-                    rest(&view, window.is_minimized().unwrap_or(false) || !window.is_visible().unwrap_or(true));
+                let minimized = window.is_minimized().unwrap_or(false);
+                if !minimized && size.width > 0 && size.height > 0 {
+                    let _ = view.set_bounds(tauri::Rect { position: tauri::PhysicalPosition::new(0, 0).into(), size: (*size).into() });
                 }
+                rest(&view, minimized || !window.is_visible().unwrap_or(true));
             }
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
                 web_preview::close(window.app_handle(), None);
