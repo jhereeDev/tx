@@ -1,7 +1,7 @@
 [package]
 autobins = false
 name = "lean-ide"
-version = "1.1.1"
+version = "1.2.0"
 description = "A Windows coding workspace for real AI CLI terminals"
 license = "MIT"
 repository = "https://github.com/jhereeDev/tx"
@@ -23,7 +23,7 @@ required-features = ["bridge"]
 [features]
 bridge = []
 default = ["desktop"]
-desktop = ["dep:tauri", "dep:tauri-build", "dep:tauri-plugin-dialog", "dep:tauri-plugin-notification"]
+desktop = ["dep:tauri", "dep:tauri-build", "dep:tauri-plugin-dialog", "dep:tauri-plugin-notification", "dep:webview2-com", "dep:windows-core"]
 custom-protocol = ["tauri/custom-protocol"]
 
 [dependencies]
@@ -45,6 +45,9 @@ tauri-plugin-notification = { version = "2", optional = true }
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
+# The versions Tauri already uses.
+webview2-com = { version = "0.39", optional = true }
+windows-core = { version = "0.62", optional = true }
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_LibraryLoader", "Win32_Security", "Win32_Security_Cryptography", "Win32_System_Memory", "Win32_Storage_FileSystem", "Win32_System_SystemInformation", "Wdk_System_SystemServices", "Win32_UI_WindowsAndMessaging"] }
 
 [build-dependencies]

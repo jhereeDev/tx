@@ -31,10 +31,11 @@ impl PeerReferences {
 impl Drop for PeerReferences {fn drop(&mut self){if !self.keep{forget_peers(&self.app,self.id);}}}
 pub struct AccountLease {app:tauri::AppHandle,id:u64,account:String,keep:bool}
 impl AccountLease {
- pub fn reserve(app:&tauri::AppHandle,id:u64,account:&str)->Result<Self,String>{
+ /// `beside`: this terminal works in a separate copy, so it may use an account that is already open.
+ pub fn reserve(app:&tauri::AppHandle,id:u64,account:&str,beside:bool)->Result<Self,String>{
   with_uses(app,|uses|{let state=app.state::<AgentState>();let mut slots=state.terminals.lock().unwrap();
   if slots.contains_key(&id){return Err("Terminal ID is already reserved.".into());}
-  if slots.values().any(|a|a==account){return Err("This account already has a terminal. Choose another account to run side by side.".into());}
+  if !beside&&slots.values().any(|a|a==account){return Err("This account already has a terminal. Choose another account, or open it in a separate copy.".into());}
   uses.hold(account)?;slots.insert(id,account.into());Ok(Self{app:app.clone(),id,account:account.into(),keep:false})})
  }
  pub fn retain(&mut self){self.keep=true;}

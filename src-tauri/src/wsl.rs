@@ -553,7 +553,7 @@ impl Client {
 
     /// Bounded long-running orchestration request, on a dedicated client only.
     pub fn call_timeout(&self, method: &str, args: Value, seconds: u64) -> Result<Value, String> {
-        if !method.starts_with("agent_") || !(1..=86520).contains(&seconds) {
+        if !(method.starts_with("agent_") || matches!(method, "copies" | "project_create")) || !(1..=86520).contains(&seconds) {
             return Err("Invalid orchestration timeout.".into());
         }
         if thread::current().id() == self.reader {
@@ -1307,6 +1307,8 @@ pub mod helper {
         resume: Option<u64>,
         #[serde(default)]
         apart: Vec<String>,
+        #[serde(default)]
+        copy: Option<String>,
     }
     #[derive(Deserialize)]
     struct InputArgs {
@@ -1470,6 +1472,23 @@ pub mod helper {
                     let base = base.parent().ok_or("Data folder unavailable.")?;
                     self.change(given, |ws| crate::snapshots::restore(base, ws, &a.tree, &a.path, &a.expected))
                 }
+                "copies" => {
+                    let base = crate::terminal_bridge::linux_base()?;
+                    let base = base.parent().ok_or("Data folder unavailable.")?;
+                    if given["action"] == "list" || given["action"] == "diff" { return crate::copies::run(base, &self.open_workspace(&Value::Null)?, given); }
+                    use_login_path();
+                    self.change(given, |ws| crate::copies::run(base, ws, given))
+                }
+                "project_look" => Ok(crate::project::look(&self.open_workspace(&Value::Null)?)),
+                "project_apply" => self.change(given, |ws| crate::project::apply(ws, given)),
+                "project_create" => { use_login_path(); let (path, note) = crate::project::create(given["parent"].as_str().unwrap_or(""), given["name"].as_str().unwrap_or(""), given["goal"].as_str().unwrap_or(""))?; Ok(json!({"path": path, "note": note})) }
+                "challenge" => {
+                    if given["action"] == "start" || given["action"] == "again" { use_login_path(); }
+                    let base = crate::terminal_bridge::linux_base()?;
+                    let base = base.parent().ok_or("Data folder unavailable.")?;
+                    if given["action"] == "adopt" { return self.change(given, |ws| crate::challenge::adopt(base, ws, given)); }
+                    crate::challenge::run(base, &self.open_workspace(&Value::Null)?, given)
+                }
                 "terminal_usage" => crate::terminal_usage::view(&crate::terminal_bridge::linux_base()?,self.open_workspace(&Value::Null)?.root(),&args::<Vec<u64>>(&given["ids"])?,crate::terminal_talk::now()),
                 "terminal_talk" => crate::terminal_talk::sync(&crate::terminal_bridge::linux_base()?,self.open_workspace(&Value::Null)?.root(),args(given)?),
                 "terminal_peer_authorize" => {
@@ -1616,6 +1635,10 @@ pub mod helper {
             reserved: Option<mpsc::Sender<()>>,
         ) -> Result<Value, String> {
             let id = a.id;
+            let copy = match &a.copy {
+                None => None,
+                Some(name) => { let base = crate::terminal_bridge::linux_base()?; Some(crate::copies::folder(base.parent().ok_or("Data folder unavailable.")?, &self.open_workspace(&Value::Null)?, name)?) }
+            };
             let terminal = Arc::new(Terminal {
                 mark: new_mark(),
                 quiet: AtomicBool::new(false),
@@ -1740,10 +1763,11 @@ pub mod helper {
                 let workspace=self.open_workspace(&Value::Null)?;
                 let distro=std::env::var("WSL_DISTRO_NAME").unwrap_or_default();
                 let peers=a.peers.into_iter().filter(|p|p.runtime==format!("wsl:{distro}")).take(8).collect();
-                match crate::terminal_bridge::linux_base().and_then(|base|crate::terminal_bridge::attach(&base,a.id,workspace.root(),&profile,account_ref.as_ref(),peers,a.resume,&mut launch_args)) {
+                match crate::terminal_bridge::linux_base().and_then(|base|crate::terminal_bridge::attach(&base,a.id,workspace.root(),copy.as_deref(),&profile,account_ref.as_ref(),peers,a.resume,&mut launch_args)) {
                     Ok(note)=>tools_warning=note,
                     // Starting anyway would open an unrelated new conversation.
                     Err(error) if a.resume.is_some()=>return Err(format!("The conversation could not be reopened: {error}")),
+                    Err(error) if copy.is_some()=>return Err(error),
                     Err(error)=>tools_warning=Some(format!("TX checkpoint tools unavailable: {error}")),
                 }
             }
@@ -1764,7 +1788,7 @@ pub mod helper {
                     let root = self.open_workspace(&Value::Null)?.root().to_path_buf();
                     use_login_path();
                     environment = Some(mark_children(&terminal.mark));
-                    Ok(root)
+                    Ok(copy.unwrap_or(root))
                 },
                 output,
             );

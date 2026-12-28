@@ -163,6 +163,8 @@ fn read_bounded(
         let mut bytes = Vec::new();
         let mut pending = Vec::new();
         let mut discarding = false;
+        // In tests the harness prints before the worker does.
+        let mut started = !cfg!(test) || matches!(stream, Stream::Stderr);
         let mut buf = [0; 8192];
         loop {
             match pipe.read(&mut buf) {
@@ -170,6 +172,7 @@ fn read_bounded(
                 Ok(n) => {
                     if let Some(handler) = &handler {
                         for &byte in &buf[..n] {
+                            if !started { started = byte == 0x1e; continue; }
                             if discarding { if byte == b'\n' { discarding=false; } continue; }
                             if byte == b'\n' {
                                 if matches!(stream, Stream::Stderr) { handler(stream,&String::from_utf8_lossy(&pending));pending.clear();continue; }

@@ -329,7 +329,9 @@ fn billing_from_status(
             };
             if status["loggedIn"] == true
                 && status["authMethod"] == "claude.ai"
-                && status["apiKeySource"] == "none"
+                // Since 2.1.358 or earlier it is left out when no key is used. With a key, a helper or a token it is
+                // named, or `authMethod` says so and there is no subscription.
+                && (status["apiKeySource"].is_null() || status["apiKeySource"] == "none")
                 && status["apiProvider"] == "firstParty"
                 && matches!(
                     status["subscriptionType"].as_str(),
@@ -1567,12 +1569,19 @@ mod tests {
             billing_from_status("claude", &verified),
             SubscriptionStatus::VerifiedSubscription
         ));
+        let current = result(r#"{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"pro","apiProvider":"firstParty"}"#, "");
+        assert!(matches!(billing_from_status("claude", &current), SubscriptionStatus::VerifiedSubscription));
         for text in [
             r#"{"loggedIn":true,"authMethod":"api_key","subscriptionType":"pro"}"#,
             r#"{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":null}"#,
             r#"{"loggedIn":false,"authMethod":"claude.ai","subscriptionType":"max"}"#,
             r#"{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"max","apiProvider":"firstParty","apiKeySource":"apiKeyHelper"}"#,
             r#"{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"pro"}"#,
+            // As 2.1.358 reports a key, a helper, a token and another provider.
+            r#"{"loggedIn":true,"authMethod":"api_key","apiKeySource":"ANTHROPIC_API_KEY","apiProvider":"firstParty"}"#,
+            r#"{"loggedIn":true,"authMethod":"api_key_helper","apiKeySource":"apiKeyHelper","apiProvider":"firstParty"}"#,
+            r#"{"loggedIn":true,"authMethod":"oauth_token","apiProvider":"firstParty"}"#,
+            r#"{"loggedIn":true,"authMethod":"third_party","apiProvider":"bedrock"}"#,
             "not-json",
         ] {
             assert!(matches!(

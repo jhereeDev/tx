@@ -18,6 +18,9 @@ Edit files, work in Windows or WSL, and prepare a handoff when switching AI acco
 - Send selected code to an AI (Ctrl+L), then review its changes side by side and accept or revert each file.
 - Reopen a project with the same terminals and the same AI conversations.
 - Add several Claude and Codex accounts in a few clicks. New ones start in bypass mode unless you untick it, so use them on projects you trust.
+- **Challenge**: one AI builds, another has to break it with a failing test. TX runs the test itself, and runs the same one again after the fix.
+- **Separate copies**: give an AI its own branch and folder, look at its work, then bring it in.
+- **New project** sets up Git and one brief that Claude and Codex both read. An existing project shows what is ready.
 - **AIs can talk**: let the open Claude and Codex terminals message each other, with a visible log and a limit.
 - **Usage**: see what each subscription has used and when it resets. After a reset TX can wake Codex and tell the AI that is waiting for it.
 - **Keep running**: close the window and your AIs carry on. Open TX again to come back to them.

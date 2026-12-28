@@ -79,7 +79,7 @@ fn in_time(deadline: Instant) -> Result<(), String> {
 }
 
 /// What a Git command prints. The command never outlives the deadline.
-fn output(mut command: Command, deadline: Instant) -> Result<Vec<u8>, String> {
+pub(crate) fn output(mut command: Command, deadline: Instant) -> Result<Vec<u8>, String> {
     let mut child = command.spawn().map_err(|e| format!("Could not start Git: {e}"))?;
     let output = child.stdout.take().ok_or("Git output unavailable.")?;
     let (sender, bytes) = mpsc::sync_channel(1);
@@ -108,6 +108,42 @@ fn output(mut command: Command, deadline: Instant) -> Result<Vec<u8>, String> {
         return Err("Checkpoints need a Git repository in this project.".into());
     }
     Ok(bytes)
+}
+
+/// Files Git tracks, and new ones it does not ignore. False: only the name may be recorded.
+pub(crate) fn names(root: &Path, deadline: Instant) -> Result<BTreeMap<String, bool>, String> {
+    let list = |kind: &[&str]| -> Result<Vec<String>, String> {
+        let mut command = Command::new("git");
+        command
+            .current_dir(dunce::simplified(root))
+            .args(["--no-pager", "-c", "core.fsmonitor=false", "ls-files", "-z"])
+            .args(kind)
+            .env("GIT_OPTIONAL_LOCKS", "0")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x08000000);
+        }
+        let bytes = output(command, deadline)?;
+        Ok(bytes.split(|b| *b == 0).filter_map(|n| std::str::from_utf8(n).ok()).filter(|n| !n.is_empty() && !n.ends_with('/')).map(str::to_owned).collect())
+    };
+    let mut names: BTreeMap<String, bool> = list(&["--others", "--exclude-standard"])?
+        .into_iter()
+        .filter(|path| !path.starts_with(".lean-ide-trash/"))
+        .map(|path| {
+            let name = path.rsplit('/').next().unwrap_or("").to_ascii_lowercase();
+            let secret = name.starts_with(".env") || [".pem", ".key", ".pfx", ".p12"].iter().any(|e| name.ends_with(e));
+            (path, !secret)
+        })
+        .collect();
+    names.extend(list(&["--cached"])?.into_iter().map(|path| (path, true)));
+    if names.len() > MAX_FILES {
+        return Err("This project has too many files for checkpoints. Add build output to .gitignore.".into());
+    }
+    Ok(names)
 }
 
 struct Store<'a> {
@@ -142,44 +178,9 @@ impl<'a> Store<'a> {
         fs::write(&new, serde_json::to_vec(value).map_err(error)?).map_err(error)?;
         fs::rename(new, self.directory.join(name)).map_err(error)
     }
-    /// Files Git tracks, and new ones it does not ignore. False: only the name may be recorded.
-    fn names(&self) -> Result<BTreeMap<String, bool>, String> {
-        let list = |kind: &[&str]| -> Result<Vec<String>, String> {
-            let mut command = Command::new("git");
-            command
-                .current_dir(dunce::simplified(self.ws.root()))
-                .args(["--no-pager", "-c", "core.fsmonitor=false", "ls-files", "-z"])
-                .args(kind)
-                .env("GIT_OPTIONAL_LOCKS", "0")
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null());
-            #[cfg(windows)]
-            {
-                use std::os::windows::process::CommandExt;
-                command.creation_flags(0x08000000);
-            }
-            let bytes = output(command, self.deadline)?;
-            Ok(bytes.split(|b| *b == 0).filter_map(|n| std::str::from_utf8(n).ok()).filter(|n| !n.is_empty() && !n.ends_with('/')).map(str::to_owned).collect())
-        };
-        let mut names: BTreeMap<String, bool> = list(&["--others", "--exclude-standard"])?
-            .into_iter()
-            .filter(|path| !path.starts_with(".lean-ide-trash/"))
-            .map(|path| {
-                let name = path.rsplit('/').next().unwrap_or("").to_ascii_lowercase();
-                let secret = name.starts_with(".env") || [".pem", ".key", ".pfx", ".p12"].iter().any(|e| name.ends_with(e));
-                (path, !secret)
-            })
-            .collect();
-        names.extend(list(&["--cached"])?.into_iter().map(|path| (path, true)));
-        if names.len() > MAX_FILES {
-            return Err("This project has too many files for checkpoints. Add build output to .gitignore.".into());
-        }
-        Ok(names)
-    }
     /// The project's files as they are now. With `keep`, their contents are stored as well.
     fn scan(&mut self, keep: bool) -> Result<Files, String> {
-        let names = self.names()?;
+        let names = names(self.ws.root(), self.deadline)?;
         let mut contents = if keep {
             let mut file = fs::OpenOptions::new().create(true).truncate(false).write(true).open(self.directory.join("contents")).map_err(error)?;
             let end = file.seek(SeekFrom::End(0)).map_err(error)?;
