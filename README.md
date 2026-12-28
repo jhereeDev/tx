@@ -19,6 +19,8 @@ Edit files, work in Windows or WSL, and prepare a handoff when switching AI acco
 - Reopen a project with the same terminals and the same AI conversations.
 - Add several Claude and Codex accounts in a few clicks. New ones start in bypass mode unless you untick it, so use them on projects you trust.
 - **AIs can talk**: let the open Claude and Codex terminals message each other, with a visible log and a limit.
+- **Keep running**: close the window and your AIs carry on. Open TX again to come back to them.
+- **Checkpoints**: see what changed since you last asked an AI, and put single files back.
 - Windows notifications when an AI finishes or needs you.
 - Lazygit on F4.
 - Command palette (Ctrl+Shift+P), recent projects (F9) and GPU-drawn terminals with split, grid and full-height views.

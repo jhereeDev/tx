@@ -59,6 +59,19 @@ impl Slot {
         let record = serde_json::json!({ "path": path, "handle": handle, "process": std::process::id() });
         fs::write(project_record(base, self.index), record.to_string()).map_err(|e| e.to_string())
     }
+    /// Say that this window is hidden and keeps running, or that it is shown again.
+    pub fn set_hidden(&self, base: &Path, hidden: bool) -> Result<(), String> {
+        let file = project_record(base, self.index);
+        let mut record: Value = fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).ok_or("This window has no project.")?;
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
+        record["hidden"] = if hidden { now.into() } else { Value::Null };
+        let _ = fs::remove_file(show_request(base, self.index));
+        fs::write(file, record.to_string()).map_err(|e| e.to_string())
+    }
+    /// True once after another TX process asked this hidden window to come back.
+    pub fn asked_to_show(&self, base: &Path) -> bool {
+        fs::remove_file(show_request(base, self.index)).is_ok()
+    }
     pub fn directory(&self) -> &Path {
         &self.directory
     }
@@ -114,20 +127,57 @@ impl AccountUses {
 fn project_record(base: &Path, index: usize) -> PathBuf {
     base.join("windows").join(format!("{index}.project"))
 }
-/// The window handle and process of another open window that shows this project.
-pub fn showing(base: &Path, own: usize, path: &str) -> Option<(isize, u32)> {
+fn show_request(base: &Path, index: usize) -> PathBuf {
+    base.join("windows").join(format!("{index}.show"))
+}
+pub struct Window { pub index: usize, pub handle: isize, pub process: u32, pub hidden: Option<u64> }
+/// A record counts only while its window holds the slot.
+fn window(base: &Path, index: usize) -> Option<(Window, String)> {
+    let record: Value = serde_json::from_slice(&fs::read(project_record(base, index)).ok()?).ok()?;
+    let lock = open_lock(&base.join("windows").join(format!("{index}.lock"))).ok()?;
+    if lock.try_lock_exclusive().is_ok() { return None; }
+    Some((Window { index, handle: record["handle"].as_i64()? as isize, process: record["process"].as_u64()? as u32, hidden: record["hidden"].as_u64() }, record["path"].as_str()?.into()))
+}
+/// The window that was hidden last and still runs.
+pub fn last_hidden(base: &Path) -> Option<Window> {
+    (0..MAX_WINDOWS).filter_map(|index| window(base, index)).map(|w| w.0).filter(|w| w.hidden.is_some()).max_by_key(|w| w.hidden)
+}
+/// Bring another window to the front, first asking its process to show it when it is hidden.
+#[cfg(windows)]
+pub fn front(base: &Path, found: &Window) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    let handle = found.handle as windows_sys::Win32::Foundation::HWND;
+    let mut owner = 0;
+    // SAFETY: these calls accept any handle value. The owner is checked, because Windows reuses handles.
+    unsafe {
+        GetWindowThreadProcessId(handle, &mut owner);
+        if owner != found.process { return false; }
+        if IsWindowVisible(handle) == 0 {
+            AllowSetForegroundWindow(found.process);
+            if fs::write(show_request(base, found.index), "").is_err() { return false; }
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while IsWindowVisible(handle) == 0 {
+                if std::time::Instant::now() > deadline { return false; }
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+        }
+        if IsIconic(handle) != 0 { ShowWindow(handle, SW_RESTORE); }
+        SetForegroundWindow(handle);
+        true
+    }
+}
+#[cfg(not(windows))]
+pub fn front(_: &Path, _: &Window) -> bool { false }
+/// Another open window that shows this project.
+pub fn showing(base: &Path, own: usize, path: &str) -> Option<Window> {
     // The folder picker and TX write one Windows folder differently.
     let plain = |p: &str| {
         let p = p.trim_start_matches(r"\\?\").trim_end_matches(['\\', '/']);
         if p.starts_with("wsl://") { p.to_owned() } else { p.replace('/', "\\").to_lowercase() }
     };
     (0..MAX_WINDOWS).filter(|index| *index != own).find_map(|index| {
-        let record: Value = serde_json::from_slice(&fs::read(project_record(base, index)).ok()?).ok()?;
-        let shown = record["path"].as_str().filter(|p| !p.is_empty())?;
-        if plain(shown) != plain(path) { return None; }
-        let lock = open_lock(&base.join("windows").join(format!("{index}.lock"))).ok()?;
-        if lock.try_lock_exclusive().is_ok() { return None; }
-        Some((record["handle"].as_i64()? as isize, record["process"].as_u64()? as u32))
+        let (found, shown) = window(base, index)?;
+        (!shown.is_empty() && plain(&shown) == plain(path)).then_some(found)
     })
 }
 
@@ -384,12 +434,21 @@ mod tests {
         let one = Slot::acquire(&base).unwrap();
         let two = Slot::acquire(&base).unwrap();
         one.announce(&base, r"\\?\C:\Dev\Shop", 7).unwrap();
-        assert_eq!(showing(&base, two.index(), r"c:\dev\shop\"), Some((7, std::process::id())));
-        assert_eq!(showing(&base, one.index(), r"C:\Dev\Shop"), None);
+        assert_eq!(showing(&base, two.index(), r"c:\dev\shop\").map(|w| (w.handle, w.process)), Some((7, std::process::id())));
+        // Hidden windows are found newest first; a request to show one is seen once.
+        assert!(last_hidden(&base).is_none());
+        one.set_hidden(&base, true).unwrap();
+        assert_eq!(last_hidden(&base).map(|w| w.index), Some(one.index()));
+        assert!(!one.asked_to_show(&base));
+        fs::write(show_request(&base, one.index()), "").unwrap();
+        assert!(one.asked_to_show(&base) && !one.asked_to_show(&base));
+        one.set_hidden(&base, false).unwrap();
+        assert!(last_hidden(&base).is_none());
+        assert!(showing(&base, one.index(), r"C:\Dev\Shop").is_none());
         one.announce(&base, "wsl://arch/home/me/Shop", 7).unwrap();
         assert!(showing(&base, two.index(), "wsl://arch/home/me/shop").is_none() && showing(&base, two.index(), "wsl://arch/home/me/Shop").is_some());
         drop(one);
-        assert_eq!(showing(&base, two.index(), "wsl://arch/home/me/Shop"), None);
+        assert!(showing(&base, two.index(), "wsl://arch/home/me/Shop").is_none());
         fs::remove_dir_all(base).unwrap();
     }
 }

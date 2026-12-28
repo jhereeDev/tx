@@ -63,7 +63,10 @@ pub async fn open_local_preview(url: String, app: tauri::AppHandle) -> Result<()
             return window.set_focus().map_err(|e| e.to_string());
         }
         let origin = url.clone();
+        // Windows that share browser data must be started with the same browser arguments.
+        let arguments = app.config().app.windows.first().and_then(|w| w.additional_browser_args.clone()).unwrap_or_default();
         WebviewWindowBuilder::new(&app, LABEL, WebviewUrl::External(url))
+            .additional_browser_args(&arguments)
             .title("Local website preview · TX")
             .inner_size(1100.0, 760.0)
             .incognito(true)

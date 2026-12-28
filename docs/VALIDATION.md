@@ -2,6 +2,16 @@
 
 TX (formerly AX) is an experimental preview, not a production assurance claim.
 
+## TX 1.0.0
+
+- 230 browser tests with mocked IPC. Linux Rust: 248 core and one integration, six ignored. Windows Rust: 209 core and four desktop, four ignored.
+- Native Windows with fake CLIs: a window hidden with **Keep running** took 8 MB of terminal output, came back when TX was started again and from another window, and still accepted input. A checkpoint showed two changes and one file was restored.
+- Timers in the hidden page stayed at one second for seven minutes with no debugger attached. Browsers slow hidden pages after five minutes, which would have held up terminal output.
+- Native app on a WSL project with real Claude Code 2.1.358 in normal mode: a request sent five seconds before hiding was complete when the window came back. A long task that runs mostly while hidden was not tried with a real model. Saving a checkpoint of that project, 5.7 MB of text, took 0.3 seconds.
+- Checkpoint tests act as another program between the steps of a restore: a newer version, and a folder swapped for a link, on Linux and Windows. Git filters did not run.
+- The 0.8 and 0.9 native checks passed again with fake CLIs.
+- Not tested: the tray icon with a real mouse, signing out or updating while hidden, checkpoints in very large projects, a folder swapped during a Windows scan, and installing over an earlier version.
+
 ## TX 0.9.0
 
 - 223 browser tests with mocked IPC. Linux Rust: 239 core and one integration in repeated parallel runs, six ignored. Windows Rust: 203 core and four desktop, four ignored.

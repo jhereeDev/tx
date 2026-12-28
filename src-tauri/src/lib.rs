@@ -2,6 +2,7 @@ pub mod language;
 pub mod editing;
 pub mod platform;
 pub mod services;
+pub mod snapshots;
 pub mod settings;
 pub mod terminal;
 pub mod workspace;

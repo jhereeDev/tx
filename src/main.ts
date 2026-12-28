@@ -19,6 +19,7 @@ import {recentProjects,rememberProject,forgetProject,projectName,projectPlace} f
 import {launchSet,chooseLaunch,includeInLaunch} from './launch';
 import {loadSession,saveSession,reopens,setReopens,sameTerminal,type SavedTerminal} from './session';
 import {createTalk} from './talk';
+import {createSince} from './since';
 import {openAccountForm,type AccountList} from './account-form';
 import './style.css';
 import './theme.css';
@@ -33,7 +34,7 @@ $('app').innerHTML = `
 <header class="topbar"><span class="app-name"><img src="${txIcon}" alt="" width="22" height="22">TX</span><button id="open-workspace">Open Folder…</button><button id="open-wsl">Open WSL…</button><button id="save-file" disabled>Save</button><button id="quick-open" disabled>Go to File… <kbd>Ctrl P</kbd></button><button id="web-preview-open">Website…</button><button id="settings-open" title="Settings JSON">⚙ Settings</button><button id="workspace-name" class="workspace-crumb">No folder open</button><button id="toggle-sidebar" title="Toggle explorer (Ctrl+B)" aria-label="Toggle explorer">Explorer</button><button id="toggle-terminal" title="Toggle terminal (Ctrl+J)" aria-label="Toggle terminal">Terminal</button></header>
 <div id="wsl-connection" role="alert" hidden><span id="wsl-connection-message"></span> <button id="wsl-reconnect">Reconnect</button></div>
 <div id="save-warnings" role="alert" hidden></div>
-<main class="layout" id="layout"><aside class="sidebar" id="sidebar"><div class="section-head"><span>EXPLORER</span><button id="open-folder" title="Open folder" aria-label="Open folder">…</button></div><div class="sidebar-tabs"><button id="files-tab" class="selected">Files</button><button id="changes-tab">Changes <span id="change-count">0</span></button><button id="refresh" title="Refresh explorer" aria-label="Refresh workspace">↻</button></div><div class="explorer-actions"><button id="new-file" title="New file">+ File</button><button id="new-folder" title="New folder">+ Folder</button><button id="search-workspace" title="Search project (Ctrl+Shift+F)">⌕ Search</button></div><div id="directory-path" class="directory-path"></div><div id="file-list" class="file-list"><p class="aside-note">No folder open.</p></div></aside>
+<main class="layout" id="layout"><aside class="sidebar" id="sidebar"><div class="section-head"><span>EXPLORER</span><button id="open-folder" title="Open folder" aria-label="Open folder">…</button></div><div class="sidebar-tabs"><button id="files-tab" class="selected">Files</button><button id="changes-tab">Changes <span id="change-count">0</span></button><button id="refresh" title="Refresh explorer" aria-label="Refresh workspace">↻</button></div><div class="explorer-actions"><button id="new-file" title="New file">+ File</button><button id="new-folder" title="New folder">+ Folder</button><button id="search-workspace" title="Search project (Ctrl+Shift+F)">⌕ Search</button></div><div id="since-bar" class="since-bar" hidden></div><div id="directory-path" class="directory-path"></div><div id="file-list" class="file-list"><p class="aside-note">No folder open.</p></div></aside>
 <div id="sidebar-resize" class="splitter vertical" role="separator" tabindex="0" aria-label="Resize explorer" aria-orientation="vertical"></div>
 <section class="workbench"><section class="source-panel"><div id="editor-tabs" class="editor-tabs" role="tablist" aria-label="Open files"></div><div class="source-bar"><span id="source-title">Editor</span><span id="file-mode"></span><button id="language-enable" title="Start configured language server">Language</button><button id="send-context" disabled>Send context</button><button id="compare-file" disabled>Compare</button><button id="save-as" disabled>Save As…</button><button id="copy-file" disabled title="Copy the active buffer">Copy my version</button><button id="reload-file" disabled title="Reload the active file from disk">Reload</button><button id="viewer-only" disabled>Viewer only</button><button id="preview-file" disabled title="Toggle rendered preview">Preview</button></div>
 <div id="review-bar" hidden><span id="review-stats"></span><span id="review-position"></span><span class="spacer"></span><button id="review-previous" title="Previous change (Shift+F3)">Previous</button><button id="review-next" title="Next change (F3)">Next</button><button id="review-open">Open file</button><button id="review-stage">Accept</button><button id="review-revert">Revert…</button></div>
@@ -52,7 +53,7 @@ $('app').innerHTML = `
 <dialog id="quick-dialog"><input id="quick-input" aria-label="Find file" placeholder="Search file names…" autocomplete="off"><div id="quick-results"></div><p id="quick-status"></p></dialog>
 <dialog id="discard-dialog"><h2>Discard unsaved changes?</h2><p id="discard-description"></p><div class="dialog-actions"><button id="discard-yes">Discard</button><button id="discard-no" class="primary">Keep editing</button></div></dialog>
 <dialog id="copy-dialog"><h2>Your unsaved version</h2><p>Select and copy this text before reloading.</p><textarea id="copy-text" readonly aria-label="Your unsaved version"></textarea><button id="copy-close">Close</button></dialog>
-<dialog id="close-dialog"><h2>Save changes before closing?</h2><p id="close-description"></p><div class="dialog-actions"><button id="close-save" class="primary">Save all</button><button id="close-discard">Discard changes</button><button id="close-cancel">Cancel</button></div></dialog>`;
+<dialog id="close-dialog"><h2>Save changes before closing?</h2><p id="close-description"></p><div class="dialog-actions"><button id="close-keep" class="primary" hidden>Keep running</button><button id="close-save">Save all</button><button id="close-discard">Discard changes</button><button id="close-cancel">Cancel</button></div></dialog>`;
 
 // Keep infrequent commands in keyboard-accessible dropdowns; preserve stable action IDs.
 const topbar=document.querySelector<HTMLElement>('.topbar')!;
@@ -175,7 +176,7 @@ function editorChanged() {
     holder.append(select, close); $('editor-tabs').append(holder);
   }
   $('welcome').hidden = !!active; if (!active) renderWelcome(); $('editor-surface').hidden = !active;
-  $('source-title').textContent = active ? `${active.path}${active.diff ? ' · changes against HEAD' : ''}` : 'Editor';
+  $('source-title').textContent = active ? `${active.path}${active.diff ? sinceKey(active.key) ? ' · changes since a checkpoint' : ' · changes against HEAD' : ''}` : 'Editor';
   $('file-mode').textContent = active?.reason || (active ? (active.eol === '\r\n' ? 'CRLF' : 'LF') : '');
   if (!active) $('cursor-position').textContent = '';
   buttons(); schedulePreview(); recovery.schedule(); paintReview();
@@ -339,7 +340,9 @@ async function refresh() {
     latestChanges = changes ?? []; explorer.setChanges(latestChanges); paintReview();
     void invoke<string>('git_branch').then(name => { if (request !== listRequest || typeof name !== 'string') return; const b = $('status-branch'); b.hidden = false; b.replaceChildren(uiIcon('branch'), `${name}${latestChanges.length ? ` · ${latestChanges.length}` : ''}`); }).catch(() => { $('status-branch').hidden = true; });
     $('directory-path').textContent = explorerBase || root.split(/[\\/]/).pop() || root;
+    sinceView.paint();
     if (mode === 'changes') {
+      if (sinceView.tree()) { explorer.cancel(); list.removeAttribute('role'); list.removeAttribute('aria-label'); await sinceView.fill(list, () => request === listRequest); return; }
       explorer.cancel();list.removeAttribute('role');list.removeAttribute('aria-label');list.replaceChildren();
       if (!changes) { list.textContent = 'Git unavailable for this folder.'; return; }
       if (!changes.length) { list.textContent = 'Working tree is clean.'; return; }
@@ -364,13 +367,22 @@ async function readChange(path: string): Promise<Change2> {
 }
 const reviewId = (text: string) => { const data = editor?.review(); return data && reviewed.get(`${data.original}\0${text}`); };
 let latestChanges: Change[] = [];
+const sinceKey = (key?: string) => /^since:([0-9a-f]+):(.*)$/s.exec(key ?? '');
 /** The review bar belongs to change tabs: counts, navigation and a decision for this file. */
 function paintReview() {
   const tab = editor?.tabs().find(t => t.key === editor?.current()), bar = $('review-bar');
   bar.hidden = !tab?.diff; if (!tab?.diff) return;
+  const since = sinceKey(tab.key); $('review-stage').hidden = !!since; $('review-revert').textContent = since ? 'Restore…' : 'Revert…';
   const data = editor?.review(), change = latestChanges.find(c => c.path === tab.path), at = latestChanges.findIndex(c => c.path === tab.path);
   const stats = $('review-stats'); stats.replaceChildren();
   if (data) for (const [kind, text] of [['add', `+${data.added}`], ['delete', `−${data.removed}`]]) { const e = document.createElement('b'); e.dataset.kind = kind; e.textContent = text; stats.append(e); }
+  if (since) {
+    $('review-position').textContent = data?.changes ? `${data.changes} ${data.changes === 1 ? 'change' : 'changes'} since the checkpoint` : 'Same as in the checkpoint';
+    const seen = data && sinceView.shown(tab.key, data.original, editor?.snapshot(tab.key)?.text ?? '');
+    $<HTMLButtonElement>('review-revert').disabled = !seen || switching || seen.existed === seen.exists && seen.original === seen.current; $('review-revert').title = 'Put this file back as it was in the checkpoint'; $<HTMLButtonElement>('review-open').disabled = !seen?.exists;
+    for (const id of ['review-next', 'review-previous']) $<HTMLButtonElement>(id).disabled = !data?.changes;
+    return;
+  }
   $('review-position').textContent = !change ? 'No changes left in this file' : `${data ? `${data.changes} ${data.changes === 1 ? 'change' : 'changes'} · ` : ''}file ${at + 1} of ${latestChanges.length}`;
   const staged = !!change && change.status[0] !== ' ' && change.status[0] !== '?' && change.status[1] === ' ';
   $('review-stage').textContent = staged ? 'Accepted ✓' : data ? 'Accept' : 'Stage'; $('review-stage').title = staged ? 'Staged in Git. Click to unstage.' : 'Stage this file in Git';
@@ -395,8 +407,20 @@ $('review-stage').onclick = async () => {
   catch (e) { await reloadActive(true); notice(e, true); }
 };
 $('review-revert').onclick = async () => {
-  const tab = editor?.snapshot(), openedRoot = root; if (!tab) return;
+  const tab = editor?.snapshot(), openedRoot = root; if (!tab) return; const since = sinceKey(tab.key);
   if (editor?.tabs().some(t => t.path === tab.path && !t.diff && t.dirty)) { notice(`Save or close your open edits to ${tab.path} before reverting it.`, true); return; }
+  if (since) {
+    const busy = aiSessions().some(t => t.status === 'working'), seen = sinceView.shown(tab.key, editor?.review()?.original ?? '', tab.text);
+    const what = seen?.existed === false ? `${tab.path} was not in the checkpoint: it was created later, or Git ignored it then. Move it to .lean-ide-trash?` : `Put ${tab.path} back as it was at the checkpoint? Everything written to it since then goes, whoever wrote it. The current version is kept in .lean-ide-trash.`;
+    if (!(await confirmDiscard(`${what}${busy ? ' An AI is working right now and may still expect its own version.' : ''}`, seen?.existed === false ? 'Move to trash' : 'Restore file', seen?.existed === false ? 'Remove this file?' : 'Restore this file?'))) return;
+    if (root !== openedRoot || switching || closing) return;
+    try {
+      const kept = await invoke<string | null>('checkpoint_restore', { workspaceRoot: openedRoot, tree: since[1], path: tab.path, expected: sinceView.shown(tab.key, editor?.review()?.original ?? '', tab.text)?.review ?? '' });
+      languageClient?.filesChanged([tab.path]); editor?.close(tab.key); await refresh(); await reloadActive(true);
+      toasts.show({ text: `Restored ${tab.path}.${kept ? ' The previous version is in .lean-ide-trash.' : ''}`, tone: 'done' });
+    } catch (e) { await reloadActive(true); notice(e, true); }
+    return;
+  }
   if (!(await confirmDiscard(`Put ${tab.path} back to the last commit? This removes every uncommitted change in the file, whoever made it. The current version is kept in .lean-ide-trash.`, 'Revert file', 'Revert this file?'))) return;
   if (root !== openedRoot || switching || closing) return;
   try {
@@ -405,6 +429,21 @@ $('review-revert').onclick = async () => {
     toasts.show({ text: `Reverted ${tab.path}.${kept ? ' The previous version is in .lean-ide-trash.' : ''}`, tone: 'done' }); await showNextChange(tab.path);
   } catch (e) { await reloadActive(true); notice(e, true); }
 };
+async function showSince(tree: string, path: string) {
+  if (switching || closing) return;
+  const request = ++sourceRequest, openedRoot = root, key = `since:${tree}:${pathKey(path)}`;
+  try {
+    const data = await sinceView.read(key, tree, path);
+    if (request !== sourceRequest || root !== openedRoot || switching) return;
+    const tab = editor?.snapshot(key);
+    if (tab) { layout.toggleTerminalMaximized(false); activateFile(key); return; }
+    if ((editor?.tabs().length ?? 0) >= 12) { notice('Close a tab before opening another (12-tab limit).', true); return; }
+    const source = await ensureEditor();
+    if (request !== sourceRequest || root !== openedRoot || switching) return;
+    layout.toggleTerminalMaximized(false); source.open(key, data.text, pathKey(path), true, data.original); paintReview();
+    notice('Showing what changed since the checkpoint.');
+  } catch (e) { if (request === sourceRequest) notice(e, true); }
+}
 async function showFile(path: string, diff: boolean) {
   if (switching || closing) return;
   if(!diff && /\.(png|jpe?g|gif|webp|ico|pdf)$/i.test(path)){await showMedia(path);return;}
@@ -459,8 +498,8 @@ async function reloadActive(automatic = false) {
   if (switching || closing || saves.has(snapshot.key) || editor?.snapshot(snapshot.key)?.version !== snapshot.version) return;
   const savedRoot = root;
   try {
-    const isDiff = snapshot.key.startsWith('diff:');
-    const { text, original }: Change2 = isDiff ? await readChange(snapshot.path) : { text: await invoke<string>('read_file', { path: snapshot.path }) };
+    const since = sinceKey(snapshot.key), isDiff = snapshot.key.startsWith('diff:') || !!since;
+    const { text, original }: Change2 = since ? await sinceView.read(snapshot.key, since[1], snapshot.path) : isDiff ? await readChange(snapshot.path) : { text: await invoke<string>('read_file', { path: snapshot.path }) };
     if (savedRoot !== root || switching || saves.has(snapshot.key)) return;
     if (automatic && snapshot.dirty) {
       if (text !== snapshot.expected) notice(`${snapshot.path} changed on disk. Your edits are kept; use Copy my version before Reload.`, true);
@@ -535,7 +574,7 @@ $('vim-mode').onclick=()=>void appSettings.setVimMode(!appSettings.get().editor?
 let continuity:ReturnType<typeof createTerminalContinuity>|undefined;
 const terminals=createTerminals($('terminal'),$('terminal-tabs'),{
   workspace:()=>root,checkpoint:(item,text)=>continuity?.capture(item,text),
-  gridOpened:()=>layout.makeGridRoom(),notice,status:(item,previous)=>aiStatusChanged(item,previous),exited:item=>terminalExited(item),reopen:item=>void reopenAi(item),conversation:item=>void noteConversation(item),confirm:message=>confirmDiscard(message,'Continue','Confirm terminal action'),openFile:(path,line)=>{const clean=path.replaceAll('\\','/');const prefix=(root.startsWith('wsl://')?root.slice(root.indexOf('/',6)):root.replace(/^\\\\\?\\/,'')).replaceAll('\\','/');const relative=clean.startsWith(prefix+'/')?clean.slice(prefix.length+1):clean;void showFile(relative,false).then(()=>{if(editor?.snapshot()?.path===relative)editor.goTo(line??1);});},
+  gridOpened:()=>layout.makeGridRoom(),notice,status:(item,previous)=>aiStatusChanged(item,previous),exited:item=>terminalExited(item),asked:item=>{if(item.launched&&['claude','codex'].includes(item.profile.command)&&!aiSessions().some(t=>t.status==='working'))return sinceView.automatic(item.profile.label);},reopen:item=>void reopenAi(item),conversation:item=>void noteConversation(item),confirm:message=>confirmDiscard(message,'Continue','Confirm terminal action'),openFile:(path,line)=>{const clean=path.replaceAll('\\','/');const prefix=(root.startsWith('wsl://')?root.slice(root.indexOf('/',6)):root.replace(/^\\\\\?\\/,'')).replaceAll('\\','/');const relative=clean.startsWith(prefix+'/')?clean.slice(prefix.length+1):clean;void showFile(relative,false).then(()=>{if(editor?.snapshot()?.path===relative)editor.goTo(line??1);});},
   changed:()=>{continuity?.changed();rememberTerminals();const item=terminals.active();session=terminals.anyRunning()?item?.id??-1:null;starting=!!item?.starting;$('terminal-empty').hidden=terminals.count()>0;$('session-detail').textContent=`${terminals.count()} terminal tabs`;buttons();},
   activity:()=>{if(watchAvailable||!root)return;const now=Date.now();clearTimeout(agentRefreshTimer);const refreshNow=()=>{lastAgentRefresh=Date.now();void reloadActive(true);void refresh();};if(now-lastAgentRefresh>3000)refreshNow();else agentRefreshTimer=window.setTimeout(refreshNow,750);},
 },appSettings.get);
@@ -644,15 +683,18 @@ async function confirmClose(): Promise<boolean> {
     for (const modal of document.querySelectorAll<HTMLDialogElement>('dialog[open]')) modal.close('cancel');
     const dialog = $<HTMLDialogElement>('close-dialog');
     const keep = dirty() && (reconnecting || wslDisconnected);
-    $('close-description').textContent = (session !== null || agents?.running() ? 'Closing will stop running terminals and interrupt agent workflows. ' : '') + (editor?.tabs().filter(t => t.dirty).map(t => t.path) ?? []).join(', ');
+    $('close-description').textContent = (session !== null || agents?.running() ? `${session !== null && desktop && !wslDisconnected ? `Keep running hides only the window: terminals, AIs and unsaved files stay as they are${talk.on() ? ', and your AIs can go on messaging each other' : ''}. Open TX again or click its icon near the clock to come back or stop them. This does not survive a restart, sign-out, update or crash. ` : ''}${session !== null && desktop && !wslDisconnected ? 'Stop and close ends' : 'Closing will stop'} running terminals and interrupts agent workflows. ` : '') + (editor?.tabs().filter(t => t.dirty).map(t => t.path) ?? []).join(', ');
     const choice = await new Promise<string>(resolve => {
-      for (const action of ['save', 'discard', 'cancel']) $(`close-${action}`).onclick = () => dialog.close(action);
+      for (const action of ['keep', 'save', 'discard', 'cancel']) $(`close-${action}`).onclick = () => dialog.close(action);
       dialog.addEventListener('close', () => resolve(dialog.returnValue), { once: true });
       dialog.querySelector('h2')!.textContent = dirty() ? 'Save changes before closing?' : 'Stop the running session and close?';
       $('close-save').textContent = keep ? 'Keep drafts and close' : dirty() ? 'Save all and close' : 'Stop and close';
       $('close-discard').hidden = !dirty();
+      $('close-keep').hidden = !desktop || session === null || wslDisconnected; $('close-save').classList.toggle('primary', !!$('close-keep').hidden);
+      if (!$('close-keep').hidden) dialog.querySelector('h2')!.textContent = 'Keep this project running?';
       dialog.returnValue = 'cancel'; dialog.showModal();
     });
+    if (choice === 'keep') { await keepRunning(); return false; }
     if (choice === 'cancel' || !choice) return false;
     closing = true; $('source').inert = true; buttons();
     discardOnClose=choice==='discard';
@@ -661,6 +703,18 @@ async function confirmClose(): Promise<boolean> {
     return okay;
   })().finally(() => { closePrompt = undefined; });
   return closePrompt;
+}
+/** Hidden in the background. The page itself cannot tell: its web view stays active so that output keeps flowing. */
+let away = false;
+if (desktop) void listen('tx-shown', () => { away = false; }).catch(() => {});
+async function keepRunning() {
+  await recovery.flush().catch(() => {});
+  const ais = aiSessions().length;
+  away = true;
+  try {
+    await invoke('hide_window', { label: `TX · ${projectName(root)}${ais ? ` · ${ais} ${ais === 1 ? 'AI' : 'AIs'}` : ''}` });
+    if (!localStorage.getItem('ax.background.v1')) { localStorage.setItem('ax.background.v1', 'shown'); void invoke('notify_user', { title: `${projectName(root)} keeps running`, body: 'Open TX again, or click its icon near the clock, to come back.' }).catch(() => {}); }
+  } catch (e) { away = false; notice(e, true); }
 }
 if (desktop) {
   try {
@@ -1090,6 +1144,7 @@ $('launch-choose').onclick=()=>void (async()=>{if(!root){notice('Open a project 
 type Terminal=ReturnType<typeof terminals.sessions>[number];
 const aiSessions=()=>terminals.sessions().filter(t=>t.running&&['claude','codex'].includes(t.profile.command));
 const talk=createTalk($<HTMLButtonElement>('talk-toggle'),$<HTMLButtonElement>('talk-log'),{project:()=>root,ready:()=>!switching&&!closing,sessions:()=>terminals.sessions(),notice});
+const sinceView=createSince($('since-bar'),{project:()=>root,visible:()=>mode==='changes',refresh:()=>void refresh(),open:(tree,path)=>void showSince(tree,path),row:(path,status,run)=>fileButton(path,status,run),notice});
 const NOTIFY='ax.notify.v1';
 const notifies=()=>localStorage.getItem(NOTIFY)!=='off';
 const workingSince=new Map<number,number>();
@@ -1102,9 +1157,9 @@ function aiStatusChanged(item:Terminal,previous:string){
  if(item.status==='working'){if(!workingSince.has(item.id))workingSince.set(item.id,Date.now());return;}
  const worked=Date.now()-(workingSince.get(item.id)??Date.now());if(item.status!=='waiting')workingSince.delete(item.id);
  const finished=item.status==='ready'&&previous==='working';if(item.status!=='waiting'&&!finished)return;
- const watching=document.hasFocus()&&!!item.host.offsetParent;if(watching)return;
+ const watching=!away&&document.hasFocus()&&!!item.host.offsetParent;if(watching)return;
  toasts.show({text:item.status==='waiting'?`${item.profile.label} needs your answer.`:`${item.profile.label} finished.`,tone:item.status==='waiting'?'attention':'done',action:{label:'Show',run:()=>{layout.toggleTerminal(true);terminals.focus(item.id);}}});
- if(!desktop||document.hasFocus())return;
+ if(!desktop||!away&&document.hasFocus())return;
  void getCurrentWindow().requestUserAttention(2).catch(()=>{});
  // A short answer is not worth interrupting other work for.
  if(notifies()&&(item.status==='waiting'||worked>=10000))void invoke('notify_user',{title:`${item.profile.label} · ${projectName(root)}`,body:item.status==='waiting'?'Needs your answer.':'Finished.'}).catch(()=>{});
@@ -1162,6 +1217,8 @@ function commands():Command[]{
   {id:'grid',label:'Arrange terminals in a grid',group:'Terminal',icon:'split',run:click('grid-terminal')},
   {id:'maximize',label:'Maximize or restore the terminal area',group:'Terminal',icon:'panel',run:click('maximize-terminals')},
   {id:'lazygit',label:'Open Lazygit',detail:'Commit, branch and push',group:'Code',icon:'branch',keys:'F4',disabled:noProject,run:openLazygit},
+  {id:'checkpoint',label:'Save a checkpoint now',detail:'See later what changed, and take files back',group:'Code',icon:'git',disabled:noProject,run:()=>sinceView.take()},
+  {id:'checkpoints-auto',label:`Automatic checkpoints: ${sinceView.auto()?'on':'off'}`,detail:'Before each thing you ask an AI',group:'Code',icon:'git',run:()=>sinceView.toggleAuto()},
   {id:'review',label:'Review changes',detail:latestChanges.length?`${latestChanges.length} changed files`:'',group:'Code',icon:'git',keys:'F7',disabled:noProject,run:reviewChanges},
   {id:'file',label:'Go to file…',group:'Code',icon:'file',keys:'Ctrl P',disabled:noProject,run:()=>quickOpen()},
   {id:'search',label:'Search in project…',group:'Code',icon:'search',keys:'Ctrl Shift F',disabled:noProject,run:openSearch},

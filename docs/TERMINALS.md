@@ -45,6 +45,22 @@ F4 opens Lazygit over the other terminals; quitting it returns to them. It must 
 
 Each window holds one project and runs as its own process, with its own drafts and workflow history. Accounts, settings and handoff records are shared. Choosing a project that is already open in another window brings that window to the front. Opening another project while terminals are running asks whether to use a new window or stop them first.
 
+## Keep running after closing the window
+
+Closing a window with open terminals offers **Keep running**. Only the window goes away: terminals, AIs, unsaved files and the "AIs can talk" switch stay as they are, for Windows and WSL projects. TX still notifies you when an AI finishes or needs you.
+
+To come back, start TX again, click its icon near the clock, or choose the project in any TX window (F9). **Stop and close** on that icon asks before it ends anything.
+
+This is a hidden window, not a service. Signing out, restarting Windows, updating TX or a TX crash still ends the terminals. After that TX reopens the conversations, as described above. AIs keep using your subscription while hidden.
+
+## Checkpoints
+
+A checkpoint remembers the project's files as they are, so you can later see what changed since then. TX saves one before you ask an AI something, at most once a minute and not while another AI is working, and whenever you press **Checkpoint** under Changes. Your request waits for its checkpoint, usually a fraction of a second and at most four; if TX cannot finish in time it says that no checkpoint was saved. Automatic ones can be switched off in the command palette.
+
+Choose a checkpoint in the list above the changes, open a file, and **Restore** puts that one file back. The current version goes to `.lean-ide-trash` first. TX refuses when the file changed after you opened it, and a version written while it restores is kept, never overwritten. It cannot stop an AI that writes to the file afterwards. It shows every change since the checkpoint, whoever made it: it cannot tell an AI's edits from yours.
+
+Checkpoints need a Git repository, which TX only asks for the list of files: no Git filter runs, and history, staging and Git's storage are not touched. TX keeps copies of the text files for the last 20 checkpoints, up to 300 MB for each project, in its own data folder. When that is nearly full it starts again and older checkpoints are gone. Files larger than 5 MB, links, and new files that look like secrets (`.env*`, keys) are noted without their content, so TX refuses to restore them. Files that Git ignores are not part of a checkpoint. Only text files up to 2 MB can be shown and restored.
+
 ## Reviewing changes
 
 F7 opens the changed files against the last commit. **Accept** stages the file in Git. **Revert** restores the last commit and first keeps the discarded version, and any different staged version, in `.lean-ide-trash` inside the project. Both refuse if the file or its staged version changed after you opened the review. Files that cannot be shown as text, including links, must be reverted with Git.

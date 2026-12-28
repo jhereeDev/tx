@@ -1270,6 +1270,12 @@ pub mod helper {
         to: String,
     }
     #[derive(Deserialize)]
+    struct RestoreArgs {
+        tree: String,
+        path: String,
+        expected: String,
+    }
+    #[derive(Deserialize)]
     struct RevertArgs {
         path: String,
         expected: String,
@@ -1457,6 +1463,13 @@ pub mod helper {
                     let id=given["id"].as_u64().ok_or("Missing terminal ID.")?;
                     crate::terminal_bridge::state(&crate::terminal_bridge::linux_base()?,id,self.open_workspace(&Value::Null)?.root(),given["hint"].as_str())
                 },
+                "checkpoints" => crate::snapshots::run(crate::terminal_bridge::linux_base()?.parent().ok_or("Data folder unavailable.")?, &self.open_workspace(&Value::Null)?, given),
+                "checkpoint_restore" => {
+                    let a: RestoreArgs = args(given)?;
+                    let base = crate::terminal_bridge::linux_base()?;
+                    let base = base.parent().ok_or("Data folder unavailable.")?;
+                    self.change(given, |ws| crate::snapshots::restore(base, ws, &a.tree, &a.path, &a.expected))
+                }
                 "terminal_talk" => crate::terminal_talk::sync(&crate::terminal_bridge::linux_base()?,self.open_workspace(&Value::Null)?.root(),args(given)?),
                 "terminal_peer_authorize" => {
                     let id=given["id"].as_u64().ok_or("Missing terminal ID.")?;

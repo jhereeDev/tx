@@ -1,7 +1,7 @@
 [package]
 autobins = false
 name = "lean-ide"
-version = "0.9.0"
+version = "1.0.0"
 description = "A Windows coding workspace for real AI CLI terminals"
 license = "MIT"
 repository = "https://github.com/jhereeDev/tx"
@@ -37,7 +37,7 @@ sha2 = "0.10"
 fs2 = "0.4"
 getrandom = "0.3"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
-tauri = { version = "2", optional = true , features = [] }
+tauri = { version = "2", optional = true , features = ["tray-icon"] }
 tauri-plugin-dialog = { version = "2", optional = true }
 tauri-plugin-notification = { version = "2", optional = true }
 

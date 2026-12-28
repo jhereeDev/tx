@@ -492,23 +492,86 @@ async fn announce_project(path: String, app: tauri::AppHandle, window: tauri::We
 #[tauri::command]
 async fn focus_project(path: String, app: tauri::AppHandle) -> Result<bool, String> {
     let base = app.path().app_data_dir().map_err(|e| e.to_string())?;
-    let found = windows::showing(&base, app.state::<Slot>().index(), &path);
+    let own = app.state::<Slot>().index();
+    tauri::async_runtime::spawn_blocking(move || windows::showing(&base, own, &path).is_some_and(|w| windows::front(&base, &w)))
+        .await
+        .map_err(|e| e.to_string())
+}
+const TRAY: &str = "background";
+/// Hide this window but keep its terminals and AIs running. A tray icon, or starting TX again, brings it back.
+#[tauri::command]
+async fn hide_window(label: String, app: tauri::AppHandle, window: tauri::WebviewWindow) -> Result<(), String> {
+    if window.label() != "main" { return Err("Main window only.".into()); }
+    #[cfg(not(windows))]
+    { let _ = (label, app); return Err("Keeping TX in the background needs Windows.".into()); }
     #[cfg(windows)]
-    if let Some((handle, process)) = found {
-        use windows_sys::Win32::UI::WindowsAndMessaging::*;
-        let window = handle as windows_sys::Win32::Foundation::HWND;
-        let mut owner = 0;
-        // SAFETY: these calls accept any handle value. The owner is checked, because Windows reuses handles.
-        return Ok(unsafe {
-            GetWindowThreadProcessId(window, &mut owner);
-            owner == process && {
-                if IsIconic(window) != 0 { ShowWindow(window, SW_RESTORE); }
-                SetForegroundWindow(window) != 0
-            }
+    {
+        use tauri::{menu::{Menu, MenuItem}, tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}};
+        let base = data_dir(&app)?;
+        app.state::<Slot>().set_hidden(&base, true)?;
+        let build = || -> tauri::Result<()> {
+            let open = MenuItem::with_id(&app, "background-open", "Open", true, None::<&str>)?;
+            let close = MenuItem::with_id(&app, "background-close", "Stop and close…", true, None::<&str>)?;
+            let mut tray = TrayIconBuilder::with_id(TRAY)
+                .menu(&Menu::with_items(&app, &[&open, &close])?)
+                .show_menu_on_left_click(false)
+                .tooltip(label.chars().filter(|c| !c.is_control()).take(100).collect::<String>())
+                .on_menu_event(|app, event| match event.id().as_ref() {
+                    "background-open" => { show_window(app, false); }
+                    "background-close" => { show_window(app, true); }
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if matches!(event, TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. }) { show_window(tray.app_handle(), false); }
+                });
+            if let Some(icon) = app.default_window_icon() { tray = tray.icon(icon.clone()); }
+            tray.build(&app)?;
+            window.hide()
+        };
+        if let Err(e) = build() {
+            // Hiding is the last step, so the window is normally still there.
+            if show_window(&app, false) || window.is_visible().unwrap_or(false) { let _ = app.remove_tray_by_id(TRAY); }
+            return Err(format!("TX could not move to the background: {e}"));
+        }
+        let app = app.clone();
+        std::thread::spawn(move || while app.tray_by_id(TRAY).is_some() {
+            if app.state::<Slot>().asked_to_show(&base) && show_window(&app, false) { return; }
+            std::thread::sleep(std::time::Duration::from_millis(200));
         });
+        Ok(())
     }
-    let _ = found;
-    Ok(false)
+}
+/// Bring a hidden window back. With `close` the page then asks about its running terminals.
+#[cfg(windows)]
+fn show_window(app: &tauri::AppHandle, close: bool) -> bool {
+    if let Some(window) = app.get_webview_window("main") {
+        // Until it is really visible, the tray icon and the request file remain the ways back.
+        if window.show().is_err() || !window.is_visible().unwrap_or(false) { return false; }
+        let _ = app.remove_tray_by_id(TRAY);
+        if let Ok(base) = data_dir(app) { let _ = app.state::<Slot>().set_hidden(&base, false); }
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+        let _ = window.emit("tx-shown", ());
+        if close { let _ = window.close(); }
+        return true;
+    }
+    false
+}
+/// Checkpoints of the project's files.
+#[tauri::command]
+async fn checkpoints(given: Value, app: tauri::AppHandle) -> Result<Value, String> {
+    if let Some(r) = remote(&app.state::<AppState>()) { return remote_call(r, "checkpoints", given).await; }
+    tauri::async_runtime::spawn_blocking(move || lean_ide::snapshots::run(&data_dir(&app)?, &workspace(&app.state::<AppState>())?, &given))
+        .await
+        .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+async fn checkpoint_restore(workspace_root: String, tree: String, path: String, expected: String, app: tauri::AppHandle) -> Result<Option<String>, String> {
+    if remote(&app.state::<AppState>()).is_some() {
+        return remote_change(app, Some(workspace_root), "checkpoint_restore", json!({"tree":tree,"path":path,"expected":expected})).await;
+    }
+    let base = data_dir(&app)?;
+    change(app, Some(workspace_root), move |ws| lean_ide::snapshots::restore(&base, ws, &tree, &path, &expected)).await
 }
 #[tauri::command]
 async fn notify_user(title: String, body: String, app: tauri::AppHandle) -> Result<(), String> {
@@ -1106,6 +1169,13 @@ fn cleanup(app: &tauri::AppHandle) {
 fn main() {
     if lean_ide::terminal_bridge::main_if_requested() { return; }
     if lean_ide::agent_process::worker_main_if_requested() { return; }
+    let context = tauri::generate_context!();
+    // Starting TX again returns to the window that keeps running in the background.
+    #[cfg(windows)]
+    if std::env::args().len() == 1 {
+        let base = std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join(&context.config().identifier));
+        if base.is_some_and(|base| windows::last_hidden(&base).is_some_and(|w| windows::front(&base, &w))) { return; }
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
@@ -1158,6 +1228,9 @@ fn main() {
             open_window,
             announce_project,
             focus_project,
+            hide_window,
+            checkpoints,
+            checkpoint_restore,
             notify_user,
             startup_folder,
             abandoned_drafts,
@@ -1199,7 +1272,7 @@ fn main() {
                 cleanup(webview.app_handle());
             }
         })
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("Could not start TX");
 }
 

@@ -117,3 +117,4 @@ dialog[open]{animation:rise .14s ease-out}@keyframes rise{from{opacity:0;transfo
 .agents-view:not([hidden]){display:flex;flex-direction:column}.agents-view>*{flex-shrink:0}.agents-view>.agents-accounts{order:-1;margin:0 0 26px}
 #talk-toggle[aria-pressed=true]{color:var(--green);border-color:var(--green)}
 .talk-log{display:flex;flex-direction:column;gap:10px;max-height:min(60vh,520px);overflow:auto}.talk-log article{background:var(--raised);border-left:2px solid var(--accent);padding:8px 10px}.talk-log article[data-state=failed],.talk-log article[data-state=cancelled]{border-left-color:var(--yellow)}.talk-log header{display:flex;justify-content:space-between;gap:12px}.talk-log header span,.talk-log small{color:var(--muted)}.talk-log p{margin:6px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.since-bar{display:flex;flex-wrap:wrap;gap:6px;padding:6px 8px}.since-bar[hidden]{display:none}.since-bar select{flex:1 1 100%;min-width:0}
