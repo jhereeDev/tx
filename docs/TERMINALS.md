@@ -33,6 +33,20 @@ Claude reports its conversation through a hook that TX passes for that launch on
 - AIs in bypass mode take part. A message from one AI can then make another edit files or run commands without asking you.
 - Messages use your subscriptions like any prompt. They stay on this computer and are deleted after the window closes.
 
+## Usage and limits
+
+The status bar shows how much of each subscription is used, for the Claude and Codex terminals open in this window. Click it for every limit and its reset time. TX tells you at 90%, when a limit is reached and when it resets.
+
+The numbers come from the CLIs, cost no tokens and change after each answer, so work done outside TX shows up with the next one. Claude reports them only for paid claude.ai plans and through its status line. If you made your own status line, TX leaves it alone and has no numbers for Claude. On Windows the same can happen if TX is installed in a folder with spaces that has no short name.
+
+While **AIs can talk** is on, TX also acts on a limit:
+
+- Messages to an AI at its limit wait for the reset, and the sender is told.
+- After the reset TX tells Codex to continue, but only a terminal whose last task the limit cut off. Claude Code continues by itself, unless you turned that off in Claude Code.
+- An AI that is still waiting for an answer from it is told that it can work again. Others are not, because each notice uses some of their limit.
+
+These notices start work without you, also while TX runs in the background. They start one new exchange of at most six messages for each reset. Nothing is sent while the switch is off or after TX closes. If the last numbers before the limit were missing or below 80%, TX does not know the reset time and sends nothing. At 100% TX treats Claude as stopped, also if you allowed paid extra usage, so messages to it then wait.
+
 ## Notifications
 
 TX sends a Windows notification when an AI needs your answer, or finishes after at least ten seconds, while TX is not in front. Turn it off with **Windows notifications** in the command palette.

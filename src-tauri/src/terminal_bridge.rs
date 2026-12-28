@@ -63,10 +63,11 @@ fn civil(days:i64)->(i64,u32,u32){
     let month=if mp<10{mp+3}else{mp-9};
     (yoe+era*400+i64::from(month<=2),month as u32,(doy-(153*mp+2)/5+1) as u32)
 }
-fn codex_home(account:Option<&Account>)->Option<PathBuf>{
+/// The CLI's own folder for this terminal, and so which login it uses.
+fn cli_home(provider:&str,account:Option<&Account>)->Option<PathBuf>{
     account.and_then(|a|a.config_dir.clone()).map(PathBuf::from).or_else(||{
-        // Only a terminal without an account passes CODEX_HOME on.
-        std::env::var_os("CODEX_HOME").filter(|_|account.is_none()).map(PathBuf::from).or_else(||crate::agent_cli::default_config("codex"))
+        // Only a terminal without an account passes these variables on.
+        std::env::var_os(if provider=="codex"{"CODEX_HOME"}else{"CLAUDE_CONFIG_DIR"}).filter(|_|account.is_none()).map(PathBuf::from).or_else(||crate::agent_cli::default_config(provider))
     })
 }
 /// Which login a conversation was held with. An account edited to use another login must not reopen it.
@@ -209,7 +210,7 @@ fn prepare(base: &Path, id: u64, workspace: &Path, provider: &str, account: Opti
     fs::create_dir_all(&directory).map_err(error)?;
     #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; fs::set_permissions(&directory,fs::Permissions::from_mode(0o700)).map_err(error)?; }
     let peers=if args.iter().any(|a|["--dangerously-skip-permissions","--dangerously-bypass-approvals-and-sandbox","--yolo"].contains(&a.as_str())||a=="--permission-mode=bypassPermissions"||a=="bypassPermissions"||a=="danger-full-access"||a=="never"||a=="--sandbox=danger-full-access"||a=="--ask-for-approval=never"){vec![]}else{peers};
-    let config = Config { workspace: fs::canonicalize(workspace).map_err(error)?, session:id, peers, provider:provider.into(), account:account.map(|a|a.id.clone()), home:if provider=="codex"{codex_home(account)}else{None}, login:account.map(login_of), room:crate::terminal_talk::room(base).ok() };
+    let config = Config { workspace: fs::canonicalize(workspace).map_err(error)?, session:id, peers, provider:provider.into(), account:account.map(|a|a.id.clone()), home:cli_home(provider,account), login:account.map(login_of), room:crate::terminal_talk::room(base).ok() };
     let path=directory.join("session.json");
     let mut file=fs::OpenOptions::new().write(true).create_new(true).open(&path).map_err(error)?;
     serde_json::to_writer(&mut file,&config).map_err(error)?;file.sync_all().map_err(error)?;
@@ -232,7 +233,9 @@ fn prepare(base: &Path, id: u64, workspace: &Path, provider: &str, account: Opti
                 // Waits in the background for a message from another AI. Started at every prompt, so an interrupted turn does not end it.
                 let wait=json!({"type":"command","command":command,"args":["--ax-talk-wait",tool_args[1]],"asyncRewake":true,"timeout":604800});
                 let allow:Vec<_>=crate::terminal_talk::TOOLS.iter().map(|t|format!("mcp__ax_terminal__{t}")).collect();
-                json!({"permissions":{"allow":allow},"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":command,"args":["--ax-session-hook",tool_args[1]],"timeout":10},wait]}],"UserPromptSubmit":[{"hooks":[wait]}],"Stop":[{"hooks":[wait]}]}})}.to_string()).map_err(error)?;
+                let mut settings=json!({"permissions":{"allow":allow},"hooks":{"StopFailure":[{"matcher":"rate_limit","hooks":[{"type":"command","command":command,"args":["--ax-usage",tool_args[1]],"timeout":10}]}],"SessionStart":[{"hooks":[{"type":"command","command":command,"args":["--ax-session-hook",tool_args[1]],"timeout":10},wait]}],"UserPromptSubmit":[{"hooks":[wait]}],"Stop":[{"hooks":[wait]}]}});
+                if !crate::terminal_usage::has_status_line(&config.workspace,config.home.as_deref()){if let Some(line)=crate::terminal_usage::status_line(&command,&tool_args[1]){settings["statusLine"]=line;}}
+                settings}.to_string()).map_err(error)?;
             extra.extend(["--settings".into(),dunce::simplified(&hooks).to_string_lossy().into_owned()]);
         }
         // Someone who chose the conversation in the profile's own arguments keeps that choice.
@@ -377,6 +380,10 @@ pub fn main_if_requested()->bool{
     let mut args=std::env::args_os();args.next();let mode=args.next();
     if mode.as_deref()==Some(std::ffi::OsStr::new("--ax-session-hook")){
         if let Some(path)=args.next(){let _=session_hook(path.into(),std::io::stdin().lock());}
+        return true;
+    }
+    if mode.as_deref()==Some(std::ffi::OsStr::new("--ax-usage")){
+        if let Some(directory)=args.next().map(PathBuf::from).as_deref().and_then(Path::parent){let _=crate::terminal_usage::record(directory,std::io::stdin().lock(),crate::terminal_talk::now());}
         return true;
     }
     if mode.as_deref()==Some(std::ffi::OsStr::new("--ax-talk-wait")){

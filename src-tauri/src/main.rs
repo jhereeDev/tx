@@ -1092,6 +1092,13 @@ async fn terminal_talk(given:Value,app:tauri::AppHandle,window:tauri::WebviewWin
     let given=serde_json::from_value(given).map_err(|e|e.to_string())?;
     lean_ide::terminal_talk::sync(&data_dir(&app)?.join("terminal-sessions"),workspace(&state)?.root(),given)}).await.map_err(|e|e.to_string())?
 }
+/// What the CLIs last reported about the subscriptions of these terminals.
+#[tauri::command]
+async fn terminal_usage(ids:Vec<u64>,app:tauri::AppHandle)->Result<Value,String>{
+    tauri::async_runtime::spawn_blocking(move||{let state=app.state::<AppState>();
+    if let Some(r)=remote(&state){return r.client.call("terminal_usage",json!({"ids":ids}));}
+    lean_ide::terminal_usage::view(&data_dir(&app)?.join("terminal-sessions"),workspace(&state)?.root(),&ids,lean_ide::terminal_talk::now())}).await.map_err(|e|e.to_string())?
+}
 #[tauri::command]
 async fn terminal_peer_authorize(id:u64,account_id:String,allow:bool,app:tauri::AppHandle,window:tauri::WebviewWindow)->Result<(),String>{
     if window.label()!="main"{return Err("Main window only.".into());}
@@ -1254,6 +1261,7 @@ fn main() {
             terminal_tools_state,
             terminal_peer_authorize,
             terminal_talk,
+            terminal_usage,
             read_recovery,
             write_recovery
         ])

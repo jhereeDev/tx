@@ -2,6 +2,16 @@
 
 TX (formerly AX) is an experimental preview, not a production assurance claim.
 
+## TX 1.1.0
+
+- 232 browser tests with mocked IPC. Linux Rust: 255 core and one integration, six ignored. Windows Rust: 216 core and four desktop, four ignored.
+- Native Windows with fake CLIs and limits of a few seconds: usage of both CLIs was shown, a message to a limited Codex waited, and after the reset Codex was woken and Claude was told, once each. Nothing was sent after a reset while **AIs can talk** was off.
+- Native app on a WSL project with real Claude Code 2.1.358 and Codex 0.179.0: both showed their real usage after one short prompt.
+- How Codex records a limit was taken from a real one in its log. The wording of Claude's limit came from a real conversation, but its failure hook has not been seen at a real limit.
+- The status line command ran in PowerShell and Git Bash from a folder with spaces.
+- The 0.9 and 1.0 native checks passed again with fake CLIs.
+- Not tested: a real limit and its reset inside TX, several real accounts, paid extra usage, and installing over an earlier version. Enter pressed in the last second before a notice arrives may not stop it.
+
 ## TX 1.0.0
 
 - 230 browser tests with mocked IPC. Linux Rust: 248 core and one integration, six ignored. Windows Rust: 209 core and four desktop, four ignored.
