@@ -21,7 +21,7 @@ async function accelerate(terminal: Terminal) {
   } catch { terminal.element?.setAttribute('data-renderer', 'dom'); }
 }
 
-export function createTerminal(parent: HTMLElement, notice: (message: string) => void, buildNumber: number | null, confirmPaste: (message: string) => Promise<boolean> = async () => false, scrollback = 3000) {
+export function createTerminal(parent: HTMLElement, notice: (message: string) => void, buildNumber: number | null, confirmPaste: (message: string) => Promise<boolean> = async () => false, scrollback = 3000, picture?: (file: File) => void) {
   const terminal = new Terminal({
     cursorBlink: true, cursorInactiveStyle: 'outline', scrollback, allowProposedApi: false,
     fontFamily: '"MesloLGL Nerd Font Mono", "CaskaydiaCove Nerd Font Mono", "Cascadia Mono", Consolas, "Liberation Mono", monospace', fontSize: 13.5, lineHeight: 1.15,
@@ -49,7 +49,7 @@ export function createTerminal(parent: HTMLElement, notice: (message: string) =>
   parent.addEventListener('paste', async event => {
     event.preventDefault(); event.stopImmediatePropagation();
     const text = plainText(event.clipboardData?.getData('text/plain') ?? '');
-    if (!text) return;
+    if (!text) { const file=[...event.clipboardData?.files??[]].find(f=>f.type.startsWith('image/')); if(file)picture?.(file); return; }
     if (text.length > 256 * 1024) { notice('Paste exceeds the 256 KiB input limit.'); return; }
     await new Promise<void>(resolve=>terminal.write('',resolve));
     const revision=outputRevision;

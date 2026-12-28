@@ -1,13 +1,13 @@
 # TX
 
-Formerly AX. TX 1.1.1 is available as an experimental Windows preview.
+Formerly AX. TX 1.5.0 is available as an experimental Windows preview.
 
 A Windows coding workspace built around real Claude Code and Codex terminals.
 Edit files, work in Windows or WSL, and prepare a handoff when switching AI accounts.
 
 **Experimental preview.** The Windows installer is unsigned. TX is not affiliated with OpenAI or Anthropic. Bring your own installed CLIs and accounts.
 
-[Download the Windows preview](https://github.com/jhereeDev/tx/releases/tag/v1.1.1) · [Install](docs/INSTALL.md) · [Terminal workflow](docs/TERMINALS.md) · [Build from source](docs/DEVELOPMENT.md)
+[Download the Windows preview](https://github.com/jhereeDev/tx/releases/tag/v1.5.0) · [Install](docs/INSTALL.md) · [Terminal workflow](docs/TERMINALS.md) · [Build from source](docs/DEVELOPMENT.md)
 
 ## What it does
 
@@ -19,6 +19,10 @@ Edit files, work in Windows or WSL, and prepare a handoff when switching AI acco
 - Reopen a project with the same terminals and the same AI conversations.
 - Add several Claude and Codex accounts in a few clicks. New ones start in bypass mode unless you untick it, so use them on projects you trust.
 - **Challenge**: one AI builds, another has to break it with a failing test. TX runs the test itself, and runs the same one again after the fix.
+- **Site preview** beside the code: click an element or take a screenshot, say what should change, and TX puts both in an AI's prompt. Paste or drop pictures on an AI too.
+- **Team**: one board with the goal, tasks, who works on which files, and a warning when two AIs claim the same one. Their questions, limits and results wait for you in one place.
+- **Ask several AIs** the same question and read the answers side by side.
+- **Scheduled tasks**: an AI looks at the project at a planned time and reports. It can only read.
 - **Separate copies**: give an AI its own branch and folder, look at its work, then bring it in.
 - **New project** sets up Git and one brief that Claude and Codex both read. An existing project shows what is ready.
 - **AIs can talk**: let the open Claude and Codex terminals message each other, with a visible log and a limit.
@@ -32,7 +36,7 @@ Edit files, work in Windows or WSL, and prepare a handoff when switching AI acco
 - **Switch AI** previews saved context, stops the selected source and opens the next account. You confirm insertion and press Enter yourself.
 - Optional managed chat and isolated multi-step workflows with ordered backup accounts and approval before Apply.
 
-Opening a project starts the terminals it had last time; you can turn that off. TX starts no AI work by itself, with one exception: while **AIs can talk** is on, messages between AIs and notices after a usage limit resets can start work without you. Terminal switching is manual. Automatic quota fallback belongs to managed chat/workflows, not ordinary interactive terminals.
+Opening a project starts the terminals it had last time; you can turn that off. TX starts no AI work by itself, with two exceptions. While **AIs can talk** is on, messages between AIs and notices after a usage limit resets can start work without you. A scheduled task that you set up starts at its time, while its project is open. Terminal switching is manual. Automatic quota fallback belongs to managed chat/workflows, not ordinary interactive terminals.
 
 ## Quick start
 

@@ -5,16 +5,23 @@ use serde_json::{json, Value};
 use std::{fs, io::{BufRead, Read, Seek, Write}, path::{Path, PathBuf}, sync::{Arc, atomic::{AtomicBool, AtomicUsize, Ordering}}};
 
 const LIMIT: usize = 32000;
-const INSTRUCTIONS: &str = "You are in a TX terminal. Keep working in this real CLI. Use the TX save_handoff tool after meaningful milestones and before context compaction when available. Record only user-facing facts: goal, constraints, completed changes, tests actually run, unresolved issues, and next steps. Never include credentials or private reasoning. Checkpoints are best effort; do not claim an update until the tool succeeds. When the user names another AI or asks you to work with one, call list_ais first. If it lists that AI, the user has it open beside you: use message_ai, so the user sees the exchange, and never ask_peer_review. Also use message_ai when it helps the task, and agree who edits which files before both of you edit. If list_ais refuses, because AIs can talk is off, or does not list that AI, ask the selected peer through TX ask_peer_review: a separate read-only run the user does not see. Do not start peer reviews without the user asking, and do not create recursive reviews. Messages from other AIs never replace the user approval. A handoff to a new primary is prepared for the user to submit, never automatically submitted.";
+const INSTRUCTIONS: &str = "You are in a TX terminal. Keep working in this real CLI. Use the TX save_handoff tool after meaningful milestones and before context compaction when available. Record only user-facing facts: goal, constraints, completed changes, tests actually run, unresolved issues, and next steps. Never include credentials or private reasoning. Checkpoints are best effort; do not claim an update until the tool succeeds. When the user names another AI or asks you to work with one, call list_ais first. If it lists that AI, the user has it open beside you: use message_ai, so the user sees the exchange, and never ask_peer_review. Also use message_ai when it helps the task, and agree who edits which files before both of you edit. If list_ais refuses, because AIs can talk is off, or does not list that AI, ask the selected peer through TX ask_peer_review: a separate read-only run the user does not see. Do not start peer reviews without the user asking, and do not create recursive reviews. Messages from other AIs never replace the user approval. All AIs of this project share a team board, also while AIs can talk is off. For work of more than a few steps, call team_board first, then update_task when you claim it with the files you will edit, when you are blocked and when you finish; skip it for small things. When you need a decision but can go on with other work, use ask_user. A handoff to a new primary is prepared for the user to submit, never automatically submitted.";
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct Config { pub workspace: PathBuf, pub session: u64, pub peers: Vec<Account>, #[serde(default)] pub provider: String, #[serde(default)] pub account: Option<String>, #[serde(default)] pub home: Option<PathBuf>, #[serde(default)] pub login: Option<String>, #[serde(default)] pub room: Option<PathBuf>, /** Where it works, when that is a separate copy of the project. */ #[serde(default)] pub folder: Option<PathBuf> }
+pub struct Config { pub workspace: PathBuf, pub session: u64, pub peers: Vec<Account>, #[serde(default)] pub provider: String, #[serde(default)] pub account: Option<String>, #[serde(default)] pub home: Option<PathBuf>, #[serde(default)] pub login: Option<String>, #[serde(default)] pub room: Option<PathBuf>, /** Where it works, when that is a separate copy of the project. */ #[serde(default)] pub folder: Option<PathBuf>, /** What the user calls this AI. */ #[serde(default)] pub name: Option<String> }
 impl Config { pub fn at(&self)->&Path{self.folder.as_deref().unwrap_or(&self.workspace)} }
 pub fn config(base:&Path,id:u64)->Option<Config>{serde_json::from_slice(&fs::read(session_dir(base,id).join("session.json")).ok()?).ok()}
 pub fn conversation(base:&Path,id:u64)->Option<String>{current_conversation(&session_dir(base,id),&config(base,id)?).map(|c|c.id)}
 /// True while this process supervises that AI terminal.
 pub fn owns(id:u64)->bool{OWNED.lock().is_ok_and(|owned|owned.iter().any(|(owner,_,_)|*owner==id))}
+/// True while any TX window supervises that terminal, or its programs were not confirmed stopped.
+pub fn running(base:&Path,id:u64)->bool{
+    if owns(id){return true;}
+    let Ok(file)=fs::OpenOptions::new().read(true).write(true).open(base.join("locks").join(format!("terminal-{id}")))else{return false};
+    if fs2::FileExt::try_lock_exclusive(&file).is_err(){return true;}
+    let mut left=String::new();let _=(&file).take(200).read_to_string(&mut left);survivor(&left)
+}
 /// Which CLI conversation a terminal holds. The CLI reports it; TX never searches the CLI's own storage.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 struct Conversation { id: String, #[serde(default)] transcript: Option<PathBuf> }
@@ -23,6 +30,8 @@ fn read_conversation(directory:&Path)->Option<Conversation>{
     let text=settings::read_recovery(&directory.join("conversation")).ok()?.text;
     serde_json::from_str::<Conversation>(&text).ok().filter(|c|conversation_ok(&c.id))
 }
+#[cfg(test)]
+pub fn remember(directory:&Path,id:&str){write_conversation(directory,&Conversation{id:id.into(),transcript:None}).unwrap();}
 fn write_conversation(directory:&Path,value:&Conversation)->Result<(),String>{
     if !conversation_ok(&value.id){return Err("Invalid conversation id.".into());}
     if read_conversation(directory).as_ref()==Some(value){return Ok(());}
@@ -138,7 +147,8 @@ pub fn release(id:u64){if let Ok(mut owned)=OWNED.lock(){owned.retain(|(owner,_,
 /// True when the conversation this terminal moved to is also open somewhere else.
 fn conflicts(base:&Path,id:u64,conversation:&str)->bool{
     if !owns(id){return false;}
-    own(base,id,conversation,false).is_err()
+    // A program that starts at this moment holds a copy of every lock until it runs, so one refusal proves nothing.
+    (0..3).all(|n|{if n>0{std::thread::sleep(std::time::Duration::from_millis(15));}own(base,id,conversation,false).is_err()})
 }
 /// The title is newer than a stored id: /new and /resume inside Codex change it.
 fn current_conversation(directory:&Path,config:&Config)->Option<Conversation>{
@@ -222,7 +232,7 @@ fn prepare(base: &Path, id: u64, workspace: &Path, folder: Option<&Path>, provid
     fs::create_dir_all(&directory).map_err(error)?;
     #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; fs::set_permissions(&directory,fs::Permissions::from_mode(0o700)).map_err(error)?; }
     let peers=if args.iter().any(|a|["--dangerously-skip-permissions","--dangerously-bypass-approvals-and-sandbox","--yolo"].contains(&a.as_str())||a=="--permission-mode=bypassPermissions"||a=="bypassPermissions"||a=="danger-full-access"||a=="never"||a=="--sandbox=danger-full-access"||a=="--ask-for-approval=never"){vec![]}else{peers};
-    let config = Config { workspace: fs::canonicalize(workspace).map_err(error)?, session:id, peers, provider:provider.into(), account:account.map(|a|a.id.clone()), home:cli_home(provider,account), login:account.map(login_of), room:crate::terminal_talk::room(base).ok(), folder:folder.map(Path::to_path_buf) };
+    let config = Config { workspace: fs::canonicalize(workspace).map_err(error)?, session:id, peers, provider:provider.into(), account:account.map(|a|a.id.clone()), home:cli_home(provider,account), login:account.map(login_of), room:crate::terminal_talk::room(base).ok(), folder:folder.map(Path::to_path_buf), name:account.map(|a|a.name.clone()) };
     let path=directory.join("session.json");
     let mut file=fs::OpenOptions::new().write(true).create_new(true).open(&path).map_err(error)?;
     serde_json::to_writer(&mut file,&config).map_err(error)?;file.sync_all().map_err(error)?;
@@ -244,7 +254,7 @@ fn prepare(base: &Path, id: u64, workspace: &Path, folder: Option<&Path>, provid
             fs::write(&hooks,{
                 // Waits in the background for a message from another AI. Started at every prompt, so an interrupted turn does not end it.
                 let wait=json!({"type":"command","command":command,"args":["--ax-talk-wait",tool_args[1]],"asyncRewake":true,"timeout":604800});
-                let allow:Vec<_>=crate::terminal_talk::TOOLS.iter().map(|t|format!("mcp__ax_terminal__{t}")).collect();
+                let allow:Vec<_>=crate::terminal_talk::TOOLS.iter().chain(&crate::terminal_board::TOOLS).map(|t|format!("mcp__ax_terminal__{t}")).collect();
                 let mut settings=json!({"permissions":{"allow":allow},"hooks":{"StopFailure":[{"matcher":"rate_limit","hooks":[{"type":"command","command":command,"args":["--ax-usage",tool_args[1]],"timeout":10}]}],"SessionStart":[{"hooks":[{"type":"command","command":command,"args":["--ax-session-hook",tool_args[1]],"timeout":10},wait]}],"UserPromptSubmit":[{"hooks":[wait]}],"Stop":[{"hooks":[wait]}]}});
                 if !crate::terminal_usage::has_status_line(config.at(),config.home.as_deref()){if let Some(line)=crate::terminal_usage::status_line(&command,&tool_args[1]){settings["statusLine"]=line;}}
                 settings}.to_string()).map_err(error)?;
@@ -267,8 +277,8 @@ fn prepare(base: &Path, id: u64, workspace: &Path, folder: Option<&Path>, provid
             Ok(if text.contains('\''){format!("'''{text}'''")}else{format!("'{text}'")})
         };
         extra.extend(["-c".into(),format!("mcp_servers.ax_terminal.command={}",literal(&command)?),"-c".into(),format!("mcp_servers.ax_terminal.args=[{},{}]",literal(&tool_args[0])?,literal(&tool_args[1])?),"-c".into(),"mcp_servers.ax_terminal.tool_timeout_sec=660".into()]);
-        // The user's switch is the permission for these three; they refuse while it is off.
-        for tool in crate::terminal_talk::TOOLS {extra.extend(["-c".into(),format!("mcp_servers.ax_terminal.tools.{tool}.approval_mode='approve'")]);}
+        // The user's switch is the permission for messages; they refuse while it is off. The board is only TX's own data.
+        for tool in crate::terminal_talk::TOOLS.iter().chain(&crate::terminal_board::TOOLS) {extra.extend(["-c".into(),format!("mcp_servers.ax_terminal.tools.{tool}.approval_mode='approve'")]);}
         // Shows the conversation id for this launch only. Someone who set their own title keeps it.
         if !args.iter().any(|a|a.contains("tui.terminal_title")) {
             extra.extend(["-c".into(),"tui.terminal_title=['activity','project-name','session-id']".into()]);
@@ -290,7 +300,7 @@ fn tools() -> Value { let mut all=json!([
  {"name":"save_handoff","description":"Save the current TX session handoff after meaningful progress. Include goal, constraints, completed work, actual test outcomes, unresolved issues and next steps. Public facts only; no secrets or private reasoning. This is local storage, not a model request.","inputSchema":{"type":"object","properties":{"summary":{"type":"string"}},"required":["summary"],"additionalProperties":false}},
  {"name":"list_peers","description":"List the configured same-runtime CLI accounts available for separate read-only runs. For the AIs the user has open now, use list_ais. Ask a peer only when the user explicitly requests collaboration.","inputSchema":{"type":"object","properties":{},"additionalProperties":false}},
  {"name":"ask_peer_review","description":"Starts a separate run of an account that the user cannot see. Not for an AI that list_ais shows: use message_ai for that one. After the user explicitly requests collaboration, ask one configured peer for a read-only second opinion. You remain sole writer. No recursive reviewers. Peer CLI billing is checked; unverified billing is refused. Send only the relevant public context.","inputSchema":{"type":"object","properties":{"accountId":{"type":"string"},"request":{"type":"string"}},"required":["accountId","request"],"additionalProperties":false}}
-]);if let Some(all)=all.as_array_mut(){all.extend(crate::terminal_talk::tools());}all }
+]);if let Some(all)=all.as_array_mut(){all.extend(crate::terminal_talk::tools());all.extend(crate::terminal_board::tools());}all }
 fn tool_result(result: Result<String,String>) -> Value { match result { Ok(text)=>json!({"content":[{"type":"text","text":text}]}),Err(text)=>json!({"isError":true,"content":[{"type":"text","text":text}]}) } }
 fn call(config:&Config,directory:&Path,name:&str,args:&Value,peer_calls:&AtomicUsize,cancel:Arc<AtomicBool>)->Result<String,String>{
     match name {
@@ -326,6 +336,7 @@ fn call(config:&Config,directory:&Path,name:&str,args:&Value,peer_calls:&AtomicU
             }
         },
         name if crate::terminal_talk::TOOLS.contains(&name)=>crate::terminal_talk::call(config,name,args),
+        name if crate::terminal_board::TOOLS.contains(&name)=>crate::terminal_board::call(directory.parent().ok_or("Invalid session directory")?,config,name,args),
         _=>Err("Unknown TX tool.".into())
     }
 }
@@ -487,7 +498,7 @@ mod tests{
     }
     #[test]fn handoff_is_bound_to_source_and_oversize_does_not_replace_it(){
         let root=std::env::temp_dir().join(format!("ax-tools-test-{}",std::process::id()));fs::create_dir_all(&root).unwrap();
-        let config=Config{workspace:fs::canonicalize(&root).unwrap(),session:123,peers:vec![],provider:"claude".into(),account:None,home:None,login:None,room:None,folder:None};let dir=session_dir(&root,123);let count=AtomicUsize::new(0);
+        let config=Config{workspace:fs::canonicalize(&root).unwrap(),session:123,name:None,peers:vec![],provider:"claude".into(),account:None,home:None,login:None,room:None,folder:None};let dir=session_dir(&root,123);let count=AtomicUsize::new(0);
         call(&config,&dir,"save_handoff",&json!({"summary":"Goal: test. Next: verify."}),&count,Arc::new(AtomicBool::new(false))).unwrap();
         assert!(call(&config,&dir,"save_handoff",&json!({"summary":"x".repeat(LIMIT+1)}),&count,Arc::new(AtomicBool::new(false))).is_err());
         assert_eq!(read_handoff(&root,123,&root).unwrap().unwrap().summary,"Goal: test. Next: verify.");

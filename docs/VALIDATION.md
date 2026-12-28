@@ -2,6 +2,24 @@
 
 TX (formerly AX) is an experimental preview, not a production assurance claim.
 
+## TX 1.5.0
+
+Contains the work planned as 1.3, 1.4 and 1.5.
+
+- 261 browser tests with mocked IPC. Linux Rust: 279 core and one integration, seven ignored. Windows Rust: 239 core and six desktop, four ignored.
+- Site preview on native Windows with a small test page: the page was refused every TX command it tried, made room for menus, and a picked element with its picture reached the prompt without being submitted. WebView2 private memory in one run: 346 MB before, 437 MB with the page open, 388 MB after closing it.
+- Pictures in the native app on a WSL project: open Claude Code 2.1.358 and Codex 0.179.0 terminals both named the shape and colour of a pasted picture.
+- Team board on native Windows with fake CLIs: shared tasks, one owner each, a named clash, an answered question, and the same board after a restart. Real Claude Code used the board, asked and received its answer in the app. Real Codex used it only in a one-shot check outside the app.
+- Ask several AIs in the native app on a WSL project: both real CLIs answered from the project, in 6 and 8 seconds.
+- Scheduled tasks and Stop on native Windows with fake CLIs: one run at the planned minute; no CLI or child process was left after Stop, after closing TX or after killing it; nothing ran twice. An account with unverified billing was refused.
+- While minimized, the page kept its size, so terminals did not shrink. An earlier build of this version did shrink them.
+- The 0.8 to 1.2 native checks passed again with fake CLIs, except the large-project memory check of 1.1.1, which was not repeated.
+- The page matched the window when restored and maximized, on one screen at 100% scaling.
+- Limits: a scheduled run in WSL that is delayed for minutes inside WSL itself can start late. Whether an AI keeps the board current is its own choice.
+- The author installed 1.5.0 on his own PC and went through the main features by hand. No details were recorded.
+- Known issue: with one project open in two windows, the Team count in a window without running AIs can be old until Team is opened.
+- Not tested: installing on other computers, a real limit followed by continuing in another account, scheduled tasks with real accounts over several days, screens with different scaling, and how well Windows dictation understands anyone.
+
 ## TX 1.2.0
 
 - 244 browser tests with mocked IPC. Linux Rust: 268 core and one integration, seven ignored. Windows Rust: 228 core and four desktop, four ignored.

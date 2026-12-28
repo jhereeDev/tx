@@ -22,7 +22,10 @@ mod agent_terminal_tests;
 
 pub mod terminal_bridge;
 pub mod terminal_talk;
+pub mod asks;
+pub mod terminal_board;
 pub mod terminal_usage;
 pub mod challenge;
+pub mod images;
 pub mod project;
 pub mod copies;

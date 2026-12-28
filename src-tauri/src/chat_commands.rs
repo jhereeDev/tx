@@ -26,7 +26,7 @@ impl Drop for Slot {
 pub fn chat_stop(
     id: String,
     app: tauri::AppHandle,
-    window: tauri::WebviewWindow,
+    window: tauri::Webview,
 ) -> Result<bool, String> {
     main_only(&window)?;
     Ok(stop(&app, Some(&id)))
@@ -39,7 +39,7 @@ pub async fn chat_turn(
     revision: u64,
     turn: ChatTurn,
     app: tauri::AppHandle,
-    window: tauri::WebviewWindow,
+    window: tauri::Webview,
 ) -> Result<ChatAnswer, String> {
     main_only(&window)?;
     let cancel = Arc::new(AtomicBool::new(false));

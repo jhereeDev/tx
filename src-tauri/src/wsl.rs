@@ -72,8 +72,7 @@ fn read_line(input: &mut impl BufRead) -> io::Result<Option<Vec<u8>>> {
 
 const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
-#[cfg(any(target_os = "linux", test))]
-fn encode(bytes: &[u8]) -> String {
+pub fn encode(bytes: &[u8]) -> String {
     let mut text = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
         let word = (u32::from(chunk[0]) << 16)
@@ -90,7 +89,7 @@ fn encode(bytes: &[u8]) -> String {
     text
 }
 
-fn decode(text: &str) -> Option<Vec<u8>> {
+pub fn decode(text: &str) -> Option<Vec<u8>> {
     let mut table = [255_u8; 256];
     for (value, letter) in ALPHABET.iter().enumerate() {
         table[usize::from(*letter)] = value as u8;
@@ -1489,6 +1488,12 @@ pub mod helper {
                     if given["action"] == "adopt" { return self.change(given, |ws| crate::challenge::adopt(base, ws, given)); }
                     crate::challenge::run(base, &self.open_workspace(&Value::Null)?, given)
                 }
+                "asks" => {
+                    if ["ask", "now", "due"].iter().any(|a| given["action"] == *a) { use_login_path(); }
+                    let base = crate::terminal_bridge::linux_base()?;
+                    crate::asks::run(base.parent().ok_or("Data folder unavailable.")?, &self.open_workspace(&Value::Null)?, given)
+                }
+                "terminal_board" => crate::terminal_board::user(&crate::terminal_bridge::linux_base()?,self.open_workspace(&Value::Null)?.root(),given),
                 "terminal_usage" => crate::terminal_usage::view(&crate::terminal_bridge::linux_base()?,self.open_workspace(&Value::Null)?.root(),&args::<Vec<u64>>(&given["ids"])?,crate::terminal_talk::now()),
                 "terminal_talk" => crate::terminal_talk::sync(&crate::terminal_bridge::linux_base()?,self.open_workspace(&Value::Null)?.root(),args(given)?),
                 "terminal_peer_authorize" => {
@@ -1515,6 +1520,11 @@ pub mod helper {
                     let a: PathArgs = args(given)?;
                     let (path, text) = self.open_workspace(given)?.document(&a.path)?;
                     reply(json!({ "path": path, "text": text }))
+                }
+                "save_picture" => {
+                    let bytes = decode(given["data"].as_str().unwrap_or("")).ok_or("This picture is damaged.")?;
+                    let base = crate::terminal_bridge::linux_base()?;
+                    reply(crate::images::save(&base.parent().ok_or("Data folder unavailable.")?.join("pictures"), &bytes)?)
                 }
                 "read_image" => {
                     let a: PathArgs = args(given)?;
@@ -1801,6 +1811,9 @@ pub mod helper {
                 return Err(e);
             }
             *lock(&terminal.master) = find_master(&terminal.mark);
+            if let Some(from) = a.resume.filter(|_| !a.login) {
+                if let Err(e) = crate::terminal_bridge::linux_base().and_then(|base| crate::terminal_board::resumed(&base, from, id)) { tools_warning = tools_warning.or(Some(e)); }
+            }
             Ok(tools_warning.map(Value::String).unwrap_or(Value::Null))
         }
 
