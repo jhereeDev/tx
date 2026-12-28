@@ -21,7 +21,7 @@ export function createCopies(hooks:Hooks){
   /** Shows the work first; the button below it then approves what is shown. */
   const ask=(what:string,name:string)=>async()=>{losing=undefined;await look(name);asking=`${what}:${name}`;paint();body.querySelector<HTMLElement>('.copy-confirm input,.copy-confirm button')?.focus();};
   const picker=(id:string)=>{const pick=node('select');pick.id=id;pick.setAttribute('aria-label','AI for this copy');pick.append(...ais.map(p=>new Option(p.label,p.id)));return pick;};
-  const start=async(id:string,copy:string)=>{const profile=ais.find(p=>p.id===id);if(!profile)throw Error('Add a Claude or Codex account first.');dialog.setPending(false);dialog.close();await hooks.open(profile,copy);};
+  const start=async(id:string,copy:string)=>{const profile=ais.find(p=>p.id===id);if(!profile)throw Error('Add an AI account first.');dialog.setPending(false);dialog.close();await hooks.open(profile,copy);};
   function paint(){
    const form=node('div','','copy-new'),name=node('input'),pick=picker('copy-ai');name.id='copy-name';name.placeholder='Task, for example: fix checkout';name.setAttribute('aria-label','Task name');
    form.append(name,pick,button('copy-create','Create and open',async()=>{const copy=await call<string>({action:'create',name:name.value});await start(pick.value,copy);},true));body.replaceChildren(form);

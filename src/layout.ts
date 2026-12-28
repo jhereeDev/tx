@@ -4,6 +4,8 @@
 const STORAGE_KEY = 'lean-ide.layout.v1';
 const SIDEBAR = { initial: 240, min: 160, reserve: 360 };
 const TERMINAL = { initial: 260, min: 100, reserve: 160 };
+/** The terminal panel beside the editor, where its size is a width. */
+const TERMINAL_SIDE = { initial: 520, min: 240, reserve: 240 };
 const STEP = 16;
 const LARGE_STEP = 64;
 const MAX_STORED = 10_000;
@@ -22,7 +24,13 @@ export type LayoutOptions = {
   onResizeEnd?: () => void;
 };
 
+export type PanelPosition = 'bottom' | 'left' | 'right';
+/** At the bottom: only under the editor, or under the sidebar too. */
+export type PanelAlignment = 'center' | 'justify';
 export type Layout = {
+  panel(): { position: PanelPosition; alignment: PanelAlignment };
+  movePanel(position: PanelPosition): void;
+  alignPanel(alignment: PanelAlignment): void;
   makeGridRoom(): void;
   toggleTerminalMaximized(force?: boolean): boolean;
   toggleSidebar(force?: boolean): boolean;
@@ -30,15 +38,15 @@ export type Layout = {
   dispose(): void;
 };
 
-type Saved = { sidebar: number; terminal: number; sidebarVisible: boolean; terminalVisible: boolean };
+type Saved = { sidebar: number; terminal: number; terminalWidth: number; position: PanelPosition; alignment: PanelAlignment; sidebarVisible: boolean; terminalVisible: boolean };
 
 function load(): Saved {
-  const saved: Saved = { sidebar: SIDEBAR.initial, terminal: TERMINAL.initial, sidebarVisible: true, terminalVisible: true };
+  const saved: Saved = { sidebar: SIDEBAR.initial, terminal: TERMINAL.initial, terminalWidth: TERMINAL_SIDE.initial, position: 'bottom', alignment: 'center', sidebarVisible: true, terminalVisible: true };
   try {
     const value: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null');
     if (typeof value !== 'object' || value === null) return saved;
     const record = value as Record<string, unknown>;
-    for (const key of ['sidebar', 'terminal'] as const) {
+    for (const key of ['sidebar', 'terminal', 'terminalWidth'] as const) {
       const size = record[key];
       if (typeof size === 'number' && Number.isFinite(size) && size > 0 && size <= MAX_STORED) saved[key] = size;
     }
@@ -46,6 +54,8 @@ function load(): Saved {
       const visible = record[key];
       if (typeof visible === 'boolean') saved[key] = visible;
     }
+    if (record.position === 'left' || record.position === 'right') saved.position = record.position;
+    if (record.alignment === 'justify') saved.alignment = record.alignment;
   } catch { /* Unreadable or malformed storage falls back to the defaults. */ }
   return saved;
 }
@@ -63,15 +73,21 @@ export function initLayout(options: LayoutOptions): Layout {
   };
   const thickness = (handle: HTMLElement, vertical: boolean) => vertical ? handle.offsetWidth : handle.offsetHeight;
 
-  function panel(key: 'sidebar' | 'terminal', element: HTMLElement, handle: HTMLElement) {
-    const vertical = key === 'sidebar';
-    const limits = vertical ? SIDEBAR : TERMINAL;
-    const visibleKey = vertical ? 'sidebarVisible' as const : 'terminalVisible' as const;
-    const space = vertical ? container : column!;
+  function panel(which: 'sidebar' | 'terminal', element: HTMLElement, handle: HTMLElement) {
+    // The terminal panel can move, so all of this is asked for each time.
+    const beside = () => which === 'terminal' && saved.position !== 'bottom';
+    const isVertical = () => which === 'sidebar' || beside();
+    const sizeKey = () => which === 'sidebar' ? 'sidebar' as const : beside() ? 'terminalWidth' as const : 'terminal' as const;
+    const limitsNow = () => which === 'sidebar' ? SIDEBAR : beside() ? TERMINAL_SIDE : TERMINAL;
+    /** 1 when the panel grows as the pointer moves right or down. */
+    const direction = () => which === 'sidebar' || saved.position === 'left' ? 1 : -1;
+    const visibleKey = which === 'sidebar' ? 'sidebarVisible' as const : 'terminalVisible' as const;
+    const spaceNow = () => which === 'sidebar' || container.classList.contains('panel-justify') ? container : column!;
     let applied = 0;
     let temporarySize: number | undefined;
 
     const range = () => {
+      const vertical = isVertical(), limits = limitsNow(), space = spaceNow();
       const available = (vertical ? space.clientWidth : space.clientHeight) - thickness(handle, vertical);
       if (available <= 0) return null;
       // When the window cannot satisfy both sides, neither side may take more than half.
@@ -80,11 +96,13 @@ export function initLayout(options: LayoutOptions): Layout {
     };
     /** Applies the preferred size. Returns whether the rendered size changed. */
     const apply = () => {
+      const vertical = isVertical(), key = sizeKey();
       element.hidden = handle.hidden = !saved[visibleKey];
       if (!saved[visibleKey]) return false;
       const bounds = range();
       if (!bounds) return false;
       const size = Math.round(Math.min(bounds.max, Math.max(bounds.min, temporarySize ?? saved[key])));
+      handle.setAttribute('aria-orientation', vertical ? 'vertical' : 'horizontal');
       handle.setAttribute('aria-valuemin', String(bounds.min));
       handle.setAttribute('aria-valuemax', String(bounds.max));
       handle.setAttribute('aria-valuenow', String(size));
@@ -99,7 +117,7 @@ export function initLayout(options: LayoutOptions): Layout {
       const bounds = range();
       if (!bounds) return;
       temporarySize = undefined;
-      saved[key] = Math.min(bounds.max, Math.max(bounds.min, size));
+      saved[sizeKey()] = Math.min(bounds.max, Math.max(bounds.min, size));
       if (apply()) options.onResize?.();
     };
     const finish = () => { persist(); options.onResizeEnd?.(); };
@@ -108,12 +126,11 @@ export function initLayout(options: LayoutOptions): Layout {
     handle.style.touchAction = 'none';
     handle.tabIndex = 0;
     handle.setAttribute('role', 'separator');
-    handle.setAttribute('aria-orientation', vertical ? 'vertical' : 'horizontal');
     if (element.id) handle.setAttribute('aria-controls', element.id);
-    if (!handle.hasAttribute('aria-label')) handle.setAttribute('aria-label', vertical ? 'Resize sidebar' : 'Resize terminal');
+    if (!handle.hasAttribute('aria-label')) handle.setAttribute('aria-label', which === 'sidebar' ? 'Resize sidebar' : 'Resize terminal');
 
     let drag: { pointer: number; start: number; size: number; preferred: number; temporary: number | undefined; moved: boolean } | undefined;
-    const position = (event: PointerEvent) => vertical ? event.clientX : event.clientY;
+    const position = (event: PointerEvent) => isVertical() ? event.clientX : event.clientY;
     const endDrag = (cancelled: boolean) => {
       if (!drag) return;
       const { pointer, preferred, temporary, moved } = drag;
@@ -124,7 +141,7 @@ export function initLayout(options: LayoutOptions): Layout {
       if (handle.hasPointerCapture(pointer)) handle.releasePointerCapture(pointer);
       if (!moved) return;
       if (cancelled) {
-        saved[key] = preferred;
+        saved[sizeKey()] = preferred;
         temporarySize = temporary;
         if (apply()) options.onResize?.();
       }
@@ -135,9 +152,9 @@ export function initLayout(options: LayoutOptions): Layout {
       event.preventDefault();
       handle.focus({ preventScroll: true });
       handle.setPointerCapture(event.pointerId);
-      drag = { pointer: event.pointerId, start: position(event), size: applied, preferred: saved[key], temporary: temporarySize, moved: false };
+      drag = { pointer: event.pointerId, start: position(event), size: applied, preferred: saved[sizeKey()], temporary: temporarySize, moved: false };
       handle.dataset.dragging = 'true';
-      document.body.style.cursor = vertical ? 'col-resize' : 'row-resize';
+      document.body.style.cursor = isVertical() ? 'col-resize' : 'row-resize';
       document.body.style.userSelect = 'none';
     }, { signal });
     handle.addEventListener('pointermove', event => {
@@ -145,12 +162,12 @@ export function initLayout(options: LayoutOptions): Layout {
       const delta = position(event) - drag.start;
       if (!delta && !drag.moved) return;
       drag.moved = true;
-      resize(drag.size + (vertical ? delta : -delta));
+      resize(drag.size + delta * direction());
     }, { signal });
     handle.addEventListener('pointerup', event => { if (event.pointerId === drag?.pointer) endDrag(false); }, { signal });
     handle.addEventListener('pointercancel', event => { if (event.pointerId === drag?.pointer) endDrag(true); }, { signal });
     handle.addEventListener('lostpointercapture', event => { if (event.pointerId === drag?.pointer) endDrag(false); }, { signal });
-    handle.addEventListener('dblclick', () => { resize(limits.initial); finish(); }, { signal });
+    handle.addEventListener('dblclick', () => { resize(limitsNow().initial); finish(); }, { signal });
     handle.addEventListener('keydown', event => {
       if (event.ctrlKey || event.altKey || event.metaKey) return;
       if (event.key === 'Escape' && drag) { event.preventDefault(); endDrag(true); return; }
@@ -158,8 +175,8 @@ export function initLayout(options: LayoutOptions): Layout {
       const bounds = range();
       if (!bounds) return;
       const step = event.shiftKey ? LARGE_STEP : STEP;
-      const grow = vertical ? 'ArrowRight' : 'ArrowUp';
-      const shrink = vertical ? 'ArrowLeft' : 'ArrowDown';
+      const keys = isVertical() ? ['ArrowLeft', 'ArrowRight'] : ['ArrowUp', 'ArrowDown'];
+      const [shrink, grow] = direction() > 0 ? keys : [keys[1], keys[0]];
       let size: number;
       if (event.key === grow) size = applied + step;
       else if (event.key === shrink) size = applied - step;
@@ -173,9 +190,11 @@ export function initLayout(options: LayoutOptions): Layout {
 
     return {
       apply,
-      makeRoom: (height:number)=>{
-        if(applied<height){
-          temporarySize=height;
+      /** After a move the old size has no meaning. */
+      moved() { applied = 0; temporarySize = undefined; element.style.removeProperty('width'); element.style.removeProperty('height'); apply(); },
+      makeRoom: (size:number)=>{
+        if(applied<size){
+          temporarySize=size;
           if(apply())options.onResize?.();
           options.onResizeEnd?.();
         }
@@ -196,6 +215,16 @@ export function initLayout(options: LayoutOptions): Layout {
 
   const side = panel('sidebar', options.sidebar, options.sidebarHandle);
   const bottom = panel('terminal', terminal, options.terminalHandle);
+  /** Shows where the panel is. Maximized, it takes the whole workbench wherever it was. */
+  const place = () => {
+    const maximized = column.classList.contains('terminal-maximized');
+    column.dataset.panel = saved.position;
+    container.classList.toggle('panel-justify', saved.position === 'bottom' && saved.alignment === 'justify' && saved.terminalVisible && !maximized);
+    options.terminalHandle.classList.toggle('vertical', saved.position !== 'bottom');
+    options.terminalHandle.classList.toggle('horizontal', saved.position === 'bottom');
+  };
+  const rearrange = (change: () => void) => { bottom.cancel(); change(); place(); bottom.moved(); side.apply(); persist(); options.onResize?.(); options.onResizeEnd?.(); };
+  place();
   side.apply();
   bottom.apply();
 
@@ -220,6 +249,7 @@ export function initLayout(options: LayoutOptions): Layout {
     bottom.cancel();
     if (maximized) bottom.toggle(true);
     column.classList.toggle('terminal-maximized', maximized);
+    place();
     bottom.apply();
     options.onResize?.();
     options.onResizeEnd?.();
@@ -227,11 +257,18 @@ export function initLayout(options: LayoutOptions): Layout {
   };
   return {
     toggleTerminalMaximized,
-    makeGridRoom:()=>bottom.makeRoom(Math.round(column.clientHeight*0.7)),
+    panel: () => ({ position: saved.position, alignment: saved.alignment }),
+    movePanel: position => rearrange(() => { saved.position = position; saved.terminalVisible = true; }),
+    // Alignment only means something at the bottom, so choosing one brings the panel there.
+    alignPanel: alignment => rearrange(() => { saved.alignment = alignment; saved.position = 'bottom'; saved.terminalVisible = true; }),
+    makeGridRoom:()=>bottom.makeRoom(Math.round(saved.position==='bottom'?container.clientHeight*0.7:column.clientWidth*0.6)),
     toggleSidebar: side.toggle,
     toggleTerminal(force?: boolean) {
       if (force === false || (force === undefined && saved.terminalVisible)) toggleTerminalMaximized(false);
-      return bottom.toggle(force);
+      const visible = bottom.toggle(force);
+      place();
+      bottom.apply();
+      return visible;
     },
     dispose() {
       side.cancel();

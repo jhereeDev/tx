@@ -120,11 +120,13 @@ fn command(r: &Request) -> Result<Command, String> {
 }
 /// Resolve only these trusted CLIs. Relative PATH entries and workspace-local executables are skipped.
 pub fn resolve_builtin(name: &str, workspace: &Path) -> Result<PathBuf, String> {
-    if !matches!(name, "claude" | "codex") {
+    if !crate::agent_cli::is_cli(name) {
         return Err("Unsupported agent executable.".into());
     }
     let root = std::fs::canonicalize(workspace).map_err(|_| "Workspace is unavailable.")?;
-    for directory in std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()) {
+    // Grok's installer changes the PATH of new programs only, so a TX that was already open would not find it.
+    let own = crate::agent_cli::default_config(name).filter(|_| name == "grok").map(|home| home.join("bin"));
+    for directory in std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).chain(own) {
         if !directory.is_absolute() {
             continue;
         }

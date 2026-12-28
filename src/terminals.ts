@@ -1,5 +1,7 @@
+import {bindContextMenu,type ContextEntry} from './context-menu';
+import {createDialog,labelledInput} from './ui';
 import {uiIcon} from './ui-icons';
-import {bypasses} from './launch';
+import {bypasses,isAiCommand} from './launch';
 import {plainText} from './paste';
 import {acceptsMessage,classify,statusLabel,type AgentStatus} from './agent-status';
 import {invoke,Channel} from '@tauri-apps/api/core';
@@ -8,8 +10,8 @@ import type {Terminal} from '@xterm/xterm';import type {FitAddon} from '@xterm/a
  * launching: start_terminal was called and has not answered, so the backend may or may not know this id.
  * launched: it answered with success. closing: remove the tab once nothing is left running.
  */
-export type Item={id:number;profile:Profile;host:HTMLElement;term?:Terminal;fit?:FitAddon;starting:boolean;running:boolean;cancelled:boolean;launching?:boolean;launched?:boolean;closing?:boolean;removed?:boolean;workspace:string;stopWarning?:string;cleanupConfirmed?:boolean;cleanupIncomplete?:boolean;stopping?:Promise<boolean>;pending:number;input:Promise<void>;resize:Promise<void>;closed?:string;error?:boolean;status:AgentStatus;title:string;progress?:boolean;used?:boolean;entered?:boolean;resumed?:number;exitCode?:number;conversation?:string};
-type Hooks={workspace?:()=>string;checkpoint?:(item:Item,text:string)=>void;gridOpened?:()=>void;notice:(message:unknown,error?:boolean)=>void;changed:()=>void;activity:()=>void;confirm:(message:string)=>Promise<boolean>;openFile:(path:string,line?:number)=>void;status?:(item:Item,previous:AgentStatus)=>void;exited?:(item:Item)=>void;reopen?:(item:Item)=>void;conversation?:(item:Item)=>void;picture?:(item:Item,file:File)=>void;openSite?:(url:string)=>void;/** The user pressed Enter in this terminal, outside a question. */asked?:(item:Item)=>Promise<void>|undefined};
+export type Item={displayName?:string;pasteText?:(text:string)=>Promise<boolean>;id:number;profile:Profile;host:HTMLElement;term?:Terminal;fit?:FitAddon;starting:boolean;running:boolean;cancelled:boolean;launching?:boolean;launched?:boolean;closing?:boolean;removed?:boolean;workspace:string;stopWarning?:string;cleanupConfirmed?:boolean;cleanupIncomplete?:boolean;stopping?:Promise<boolean>;pending:number;input:Promise<void>;resize:Promise<void>;closed?:string;error?:boolean;status:AgentStatus;title:string;progress?:boolean;used?:boolean;entered?:boolean;resumed?:number;exitCode?:number;conversation?:string};
+type Hooks={onNewTerminal?:()=>void|Promise<void>;canStart?:()=>boolean;onSplitAccount?:(item:Item)=>Promise<void>;canSplitAccount?:(item:Item)=>boolean;onToggleMaximized?:()=>void;isMaximized?:()=>boolean;panel?:()=>{position:'left'|'right'|'bottom';alignment:'center'|'justify'};onMovePanel?:(position:'left'|'right'|'bottom')=>void;onAlignPanel?:(alignment:'center'|'justify')=>void;onHidePanel?:()=>void;workspace?:()=>string;checkpoint?:(item:Item,text:string)=>void;gridOpened?:()=>void;notice:(message:unknown,error?:boolean)=>void;changed:()=>void;activity:()=>void;confirm:(message:string)=>Promise<boolean>;openFile:(path:string,line?:number)=>void;status?:(item:Item,previous:AgentStatus)=>void;exited?:(item:Item)=>void;reopen?:(item:Item)=>void;conversation?:(item:Item)=>void;picture?:(item:Item,file:File)=>void;openSite?:(url:string)=>void;/** The user pressed Enter in this terminal, outside a question. */asked?:(item:Item)=>Promise<void>|undefined};
 const MAX_INPUT=256*1024;
 /** Drop everything a terminal could act on; an embedded ESC [ 201 ~ would end the paste early. Tabs and line breaks stay. */
 /** Why context cannot be inserted now, or undefined. Without bracketed paste a shell would run each line. */
@@ -20,11 +22,55 @@ function refusal(item?:Item){
 }
 export function createTerminals(host:HTMLElement,tabs:HTMLElement,hooks:Hooks,settings:()=>Settings){
  const items:Item[]=[];let active:number|undefined;let split:'none'|'columns'|'rows'|'grid'='none';let zoom=false;let build:Promise<number|null>|undefined;let serial=Date.now()*1000+Math.floor(Math.random()*1000);
+ const name=(item:Item)=>item.displayName??item.profile.label;
+ function restore(item:Item,tab=false){
+  if(!item.removed&&items.includes(item)){if(tab){const button=tabs.querySelector<HTMLButtonElement>(`[data-terminal="${item.id}"]`);if(button){button.focus();return;}}item.term?.focus();}
+  else{const next=current();if(next)next.term?.focus();else{tabs.tabIndex=0;tabs.focus();}}
+ }
+ function rename(item:Item){
+  const field=labelledInput('Terminal name',{value:name(item)});field.input.maxLength=100;
+  const dialog=createDialog({title:'Rename Terminal',body:field.field,actions:[{id:'terminal-rename-cancel',label:'Cancel',cancel:true},{id:'terminal-rename-save',label:'Rename',run:()=>{
+   if(item.removed||!items.includes(item))throw Error('This terminal has closed.');
+   const value=field.input.value.trim();if(!value||/[\x00-\x1f\x7f]/.test(value))throw Error('Enter a terminal name without control characters.');
+   item.displayName=value;render();
+  }}],onClose:()=>{field.destroy();dialog.destroy();restore(item,true);}});dialog.open(field.input);
+ }
+ function menuItems(item?:Item,tab=false):ContextEntry[]{
+  const exists=()=>!!item&&!item.removed&&items.includes(item);
+  const ready=()=>exists()&&!!item!.term;
+  const live=()=>ready()&&!!item!.running&&!item!.starting&&!item!.closing&&!item!.cancelled;
+  const canStart=()=>hooks.canStart?.()!==false&&items.length<settings().terminal.maxSessions;
+  const entries:ContextEntry[]=[];
+  if(item)entries.push({id:'terminal-split',label:'Split',enabled:()=>exists()&&canStart()&&(isAgent(item)||item.profile.accountId?hooks.canSplitAccount?.(item)===true:!item.profile.login),run:async()=>{
+   if(isAgent(item)||item.profile.accountId){await hooks.onSplitAccount?.(item);return;}
+   const fresh=await spawn(structuredClone(item.profile));if(fresh?.running&&!fresh.removed)arrange('columns');
+  }});
+  if(hooks.onNewTerminal)entries.push({id:'terminal-new',label:'New Terminal',enabled:canStart,run:()=>hooks.onNewTerminal?.()});
+  if(item){
+   entries.push({separator:true});
+   const selected=item.term?.getSelection()??'';
+   entries.push({id:'terminal-copy',label:'Copy',shortcut:'Ctrl+C',enabled:()=>ready()&&!!selected,run:()=>navigator.clipboard.writeText(selected)},
+    {id:'terminal-paste',label:'Paste',shortcut:'Ctrl+V',enabled:live,run:async()=>{const text=await navigator.clipboard.readText();if(live())await item.pasteText?.(text);}},
+    {id:'terminal-select-all',label:'Select All',enabled:ready,run:()=>item.term?.selectAll()});
+   if(tab)entries.push({id:'terminal-rename',label:'Rename...',enabled:exists,run:()=>rename(item)});
+   entries.push({separator:true},{id:'terminal-clear',label:'Clear',enabled:ready,run:()=>item.term?.clear()},
+    {separator:true},{id:'terminal-kill',label:'Kill Terminal',enabled:()=>exists()&&!item.closing,run:()=>remove(item)});
+  }
+  if(hooks.onToggleMaximized)entries.push({separator:true},{id:'terminal-maximize',label:hooks.isMaximized?.()?'Restore Panel Size':'Maximize Panel Size',run:()=>hooks.onToggleMaximized?.()});
+  if(hooks.onMovePanel)entries.push({id:'terminal-position',label:'Panel Position',children:()=>(['left','right','bottom'] as const).map(position=>({id:'panel-'+position,label:position[0].toUpperCase()+position.slice(1),checked:hooks.panel?.().position===position,run:()=>hooks.onMovePanel?.(position)}))});
+  if(hooks.onAlignPanel)entries.push({id:'terminal-align',label:'Align Panel',children:()=>([['center','Center (under the editor)'],['justify','Justify (full width)']] as const).map(([alignment,label])=>({id:'align-'+alignment,label,checked:hooks.panel?.().position==='bottom'&&hooks.panel().alignment===alignment,run:()=>hooks.onAlignPanel?.(alignment)}))});
+  if(hooks.onHidePanel)entries.push({id:'terminal-hide',label:'Hide Panel',shortcut:'Ctrl+J',run:()=>hooks.onHidePanel?.()});
+  return entries;
+ }
+ bindContextMenu(tabs,event=>{if((event.target as HTMLElement).closest('[data-terminal]'))return;return{items:menuItems(),label:'Terminal actions',notice:error=>hooks.notice(error,true),restoreFocus:()=>{tabs.tabIndex=0;tabs.focus();}};});
+ // The bar above the tabs belongs to the panel too. Its own buttons keep their keyboard behavior.
+ const bar=tabs.parentElement?.querySelector<HTMLElement>(':scope>.terminal-toolbar');
+ if(bar)bindContextMenu(bar,event=>event instanceof KeyboardEvent?undefined:{items:menuItems(),label:'Terminal actions',notice:error=>hooks.notice(error,true),restoreFocus:()=>{const item=current();if(item)restore(item);}});
  const current=()=>items.find(t=>t.id===active);const alive=()=>items.filter(t=>t.running||t.starting);
  const fitOne=(item:Item)=>{if(!item.term||!item.host.clientWidth||!item.host.clientHeight)return;item.fit?.fit();if(item.running&&!item.starting){const rows=item.term.rows,cols=item.term.cols;item.resize=item.resize.then(()=>item.running?invoke<void>('terminal_resize',{id:item.id,rows,cols}):undefined).catch(e=>hooks.notice(e,true));}};
  let frame=0;const fit=()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(()=>items.forEach(fitOne));};
  new ResizeObserver(fit).observe(host);
- const isAgent=(item:Item)=>['claude','codex'].includes(item.profile.command);
+ const isAgent=(item:Item)=>isAiCommand(item.profile.command);
  function paintStatus(item:Item){
   item.host.dataset.status=item.status;
   const chip=item.host.querySelector<HTMLElement>('.pane-status');
@@ -56,8 +102,8 @@ export function createTerminals(host:HTMLElement,tabs:HTMLElement,hooks:Hooks,se
  focus.hidden=split==='none'||items.length<2;
  item.host.querySelector<HTMLElement>('.pane-reopen')!.hidden=!isAgent(item)||!!item.profile.login||item.running||item.starting||item.cleanupConfirmed===false;
  focus.textContent=zoom?'Restore':'Expand';
- focus.title=(zoom?'Restore layout':'Expand '+item.profile.label);
- const tab=document.createElement('button');tab.className='terminal-tab'+(item.id===active?' selected':'');tab.textContent=`${item.profile.label} ${item.starting?'◌':item.running?'●':'○'}`;tab.title=item.profile.command+' '+item.profile.args.join(' ');tab.dataset.terminal=String(item.id);tab.onclick=()=>{active=item.id;render();item.term?.focus();};const close=document.createElement('button');close.append(uiIcon('close'));close.setAttribute('aria-label',`Close terminal ${item.profile.label}`);close.onclick=()=>void remove(item);const wrapper=document.createElement('span');wrapper.append(tab,close);tabs.append(wrapper);}if(visible==='columns'||visible==='rows')for(let i=0;i<items.length-1;i++){
+ focus.title=(zoom?'Restore layout':'Expand '+name(item));item.host.querySelector<HTMLElement>('.pane-label')!.textContent=name(item);
+ const tab=document.createElement('button');tab.className='terminal-tab'+(item.id===active?' selected':'');tab.textContent=`${name(item)} ${item.starting?'◌':item.running?'●':'○'}`;tab.title=item.profile.command+' '+item.profile.args.join(' ');tab.dataset.terminal=String(item.id);bindContextMenu(tab,()=>({items:menuItems(item,true),label:'Terminal actions',notice:error=>hooks.notice(error,true),restoreFocus:()=>restore(item,true)}));tab.onclick=()=>{active=item.id;render();item.term?.focus();};const close=document.createElement('button');close.append(uiIcon('close'));close.setAttribute('aria-label',`Close terminal ${name(item)}`);close.onclick=()=>void remove(item);const wrapper=document.createElement('span');wrapper.append(tab,close);tabs.append(wrapper);}if(visible==='columns'||visible==='rows')for(let i=0;i<items.length-1;i++){
  const left=items[i].host,right=items[i+1].host,divider=document.createElement('div');divider.className='terminal-divider';divider.tabIndex=0;divider.setAttribute('role','separator');divider.setAttribute('aria-label','Resize terminal split');divider.setAttribute('aria-orientation',split==='columns'?'vertical':'horizontal');left.after(divider);
  const resize=(delta:number)=>{const horizontal=split==='columns',a=horizontal?left.clientWidth:left.clientHeight,b=horizontal?right.clientWidth:right.clientHeight,total=a+b,min=horizontal?140:80,next=Math.max(min,Math.min(total-min,a+delta));left.style.flex=`${next} 1 0px`;right.style.flex=`${total-next} 1 0px`;fit();};
  divider.onkeydown=e=>{if(['ArrowLeft','ArrowUp','ArrowRight','ArrowDown'].includes(e.key)){e.preventDefault();resize(['ArrowLeft','ArrowUp'].includes(e.key)?-16:16);}};
@@ -94,9 +140,14 @@ export function createTerminals(host:HTMLElement,tabs:HTMLElement,hooks:Hooks,se
   render();
  }
  async function remove(item:Item){
-  if((item.running||item.starting)&&!(await hooks.confirm(`Stop ${item.profile.label} and close this terminal?`)))return;
-  item.closing=true;await stopItem(item);
-  if(!item.running&&!item.starting)discard(item);
+  // Already stopped, but not confirmed clean. Asking the backend again changes nothing, so the user decides.
+  if(!item.running&&!item.starting&&item.cleanupConfirmed===false){
+   if(await hooks.confirm(`${item.stopWarning??'Process cleanup could not be confirmed.'}\n\nProcesses of ${name(item)} may still be running. Close this terminal anyway?`)&&!item.running&&!item.starting)discard(item);
+   return;
+  }
+  if((item.running||item.starting)&&!(await hooks.confirm(`Stop ${name(item)} and close this terminal?`)))return;
+  if(item.removed||!items.includes(item))return;item.closing=true;const stopped=await stopItem(item);
+  if(stopped&&!item.running&&!item.starting)discard(item);
   else if(!item.launching)item.closing=false; // Stopping failed: keep the tab so it can be retried.
  }
  function input(item:Item,data:string){if(!item.running&&!item.starting)return;let before:Promise<void>|undefined;/* The user's own Enter, not an answer to a question: it starts a new exchange between AIs. */if(data==='\r'&&item.status!=='waiting'){item.entered=true;before=hooks.asked?.(item);}if(!item.used&&data.includes('\r')){item.used=true;hooks.changed();}if(item.pending+data.length>MAX_INPUT){hooks.notice('Input queue full; paste a smaller block.',true);return;}item.pending+=data.length;item.input=item.input.then(async()=>{await before;if(item.cancelled)return;for(const chunk of data.match(/.{1,4096}/gsu)??[]){if(item.cancelled)return;await invoke('terminal_write',{id:item.id,data:chunk});}}).catch(e=>hooks.notice(e,true)).finally(()=>{item.pending-=data.length;});}
@@ -106,18 +157,20 @@ export function createTerminals(host:HTMLElement,tabs:HTMLElement,hooks:Hooks,se
   const expand=()=>{if(items.length<2||split==='none')return;active=item.id;zoom=!zoom;render();item.term?.focus();};
   focus.onclick=expand;label.ondblclick=e=>{if(e.target!==focus)expand();};label.append(focus);
   const reopen=document.createElement('button');reopen.className='pane-reopen';reopen.type='button';reopen.hidden=true;reopen.textContent='Reopen';reopen.title='Start this AI again in the same conversation';reopen.onclick=()=>hooks.reopen?.(item);focus.before(reopen);
+  bindContextMenu(body,()=>({items:menuItems(item),label:'Terminal actions',notice:error=>hooks.notice(error,true),restoreFocus:()=>restore(item)}));
+  bindContextMenu(label,()=>({items:menuItems(item,true),label:'Terminal actions',notice:error=>hooks.notice(error,true),restoreFocus:()=>restore(item,true)}));
   items.push(item);active=item.id;zoom=false;
   if(items.length===4&&profile.command!=='lazygit'){split='grid';hooks.gridOpened?.();}
   panel.addEventListener('focusin',()=>{if(active!==item.id){active=item.id;render();}});render();
   let timeout:ReturnType<typeof setTimeout>|undefined;let toolsWarning:string|null=null,exitedEarly=false;
-  try{const {createTerminal}=await import('./terminal-view');build??=invoke<number|null>('windows_build_number').catch(e=>{build=undefined;throw e;});const number=await build;if(item.removed)return;const made=createTerminal(body,m=>hooks.notice(m,true),number,hooks.confirm,settings().terminal.scrollback,isAgent(item)?file=>hooks.picture?.(item,file):undefined);item.term=made.terminal;item.fit=made.fit;item.term.onData(data=>input(item,data));
+  try{const {createTerminal}=await import('./terminal-view');build??=invoke<number|null>('windows_build_number').catch(e=>{build=undefined;throw e;});const number=await build;if(item.removed)return;const made=createTerminal(body,m=>hooks.notice(m,true),number,hooks.confirm,settings().terminal.scrollback,isAgent(item)?file=>hooks.picture?.(item,file):undefined,()=>!item.removed&&item.running&&!item.starting&&!item.closing&&!item.cancelled);item.term=made.terminal;item.fit=made.fit;item.pasteText=made.pasteText;item.term.onData(data=>input(item,data));
    item.term.onTitleChange(title=>{item.title=title.slice(0,200);
     // TX asks Codex to show its conversation id, so the same conversation can be reopened. Claude reports it through its own hook.
     const id=item.profile.command==='codex'&&!item.profile.login?/\b[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{1,12}/.exec(title)?.[0]:undefined;
     if(id&&id!==item.conversation){item.conversation=id;hooks.conversation?.(item);}});
    item.term.parser.registerOscHandler(9,data=>{const m=/^4;(\d)/.exec(data);if(m)item.progress=m[1]!=='0';return true;});
    let captureTimer:ReturnType<typeof setTimeout>|undefined;
-   item.term.onWriteParsed(()=>{if(!hooks.checkpoint||captureTimer||!['claude','codex'].includes(item.profile.command)||item.profile.login)return;
+   item.term.onWriteParsed(()=>{if(!hooks.checkpoint||captureTimer||!isAiCommand(item.profile.command)||item.profile.login)return;
      captureTimer=setTimeout(()=>{captureTimer=undefined;if(!item.removed)hooks.checkpoint?.(item,snapshot(item));},10000);
    });
    item.term.registerLinkProvider({provideLinks:(line,callback)=>{const text=item.term!.buffer.active.getLine(line-1)?.translateToString(true)??'';const links=[];const re=/((?:[A-Za-z]:[\\/])?[\w./\\-]+\.[\w]+):(\d+)(?::(\d+))?/g;let m;while((m=re.exec(text))!==null){const path=m[1],ln=Number(m[2]);links.push({range:{start:{x:m.index+1,y:line},end:{x:m.index+m[0].length,y:line}},text:m[0],activate:()=>hooks.openFile(path,ln)});}
@@ -136,10 +189,10 @@ export function createTerminals(host:HTMLElement,tabs:HTMLElement,hooks:Hooks,se
    const lifecycle=new Channel<{kind:string;exit_code?:number;message?:string}>();lifecycle.onmessage=e=>{item.closed=e.kind==='closed'?`Session exited with code ${e.exit_code}.`:`Terminal error: ${e.message}`;item.error=e.kind!=='closed';item.exitCode=e.exit_code;if(!item.starting)void stopItem(item,e.kind==='closed').then(clean=>{if(clean&&!item.removed&&!item.closing)hooks.exited?.(item);});};
    timeout=setTimeout(()=>void stopItem(item),15000);
    item.launching=true;
-   try{toolsWarning=await invoke<string|null>('start_terminal',{id:item.id,profile:profile.command,args:profile.args,accountId:profile.accountId,login:profile.login,resume:resume??null,copy:profile.copy??null,rows:item.term.rows,cols:item.term.cols,output,lifecycle});item.launched=true;}finally{item.launching=false;}
+   try{toolsWarning=await invoke<string|null>('start_terminal',{id:item.id,profile:profile.command,args:profile.args,accountId:profile.accountId,login:profile.login,resume:resume??null,copy:profile.copy??null,at:profile.at??null,rows:item.term.rows,cols:item.term.cols,output,lifecycle});item.launched=true;}finally{item.launching=false;}
    item.starting=false;item.running=true;
    if(item.cancelled){if(!(await stopItem(item))&&item.running&&!item.stopWarning)await stopItem(item);}else if(item.closed){if(await stopItem(item,!item.error)&&!item.removed&&!item.closing)exitedEarly=true;}else{fitOne(item);item.term.focus();hooks.notice(toolsWarning??`Started ${profile.label}`,!!toolsWarning);}
-  }catch(e){item.running=false;item.starting=false;if(item.cancelled){item.cleanupConfirmed=false;item.stopWarning=String(e);hooks.checkpoint?.(item,snapshot(item));}hooks.notice(e,true);}finally{clearTimeout(timeout);if(item.closing){if(item.running)item.closing=false;else discard(item);}render();}
+  }catch(e){item.running=false;item.starting=false;if(item.cancelled){item.cleanupConfirmed=false;item.stopWarning=String(e);hooks.checkpoint?.(item,snapshot(item));}hooks.notice(e,true);}finally{clearTimeout(timeout);if(item.closing){if(item.running||item.cleanupIncomplete)item.closing=false;else discard(item);}render();}
   // It ended before its start was confirmed, such as a sign-in that was already complete.
   if(exitedEarly&&!item.removed)hooks.exited?.(item);
   return item;

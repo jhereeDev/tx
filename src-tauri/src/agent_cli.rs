@@ -183,10 +183,25 @@ pub fn runtime_environment() -> BTreeMap<String, String> {
         .filter(|(key, _)| runtime_key(key))
         .collect()
 }
-/// The folder of the login already on this computer. Account terminals never inherit CODEX_HOME or CLAUDE_CONFIG_DIR.
+/// The CLIs TX can open as a terminal. Workflows, chats and peer reviews take only the ones `build_request` knows.
+pub const CLIS: [&str; 3] = ["claude", "codex", "grok"];
+pub fn is_cli(provider: &str) -> bool { CLIS.contains(&provider) }
+/// The variable that points a CLI at another login folder.
+pub fn home_variable(provider: &str) -> &'static str {
+    match provider {
+        "codex" => "CODEX_HOME",
+        "grok" => "GROK_HOME",
+        _ => "CLAUDE_CONFIG_DIR",
+    }
+}
+/// What signs in to a CLI account.
+pub fn login_args(provider: &str) -> Vec<String> {
+    if provider == "claude" { vec!["auth".into(), "login".into()] } else { vec!["login".into()] }
+}
+/// The folder of the login already on this computer. Account terminals never inherit the variables above.
 pub fn default_config(provider: &str) -> Option<std::path::PathBuf> {
     std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
-        .map(|home| Path::new(&home).join(if provider == "codex" { ".codex" } else { ".claude" }))
+        .map(|home| Path::new(&home).join(format!(".{provider}")))
 }
 /// Signing in to a separate account must never replace the login already on this computer.
 /// `folders` belong to separate accounts that exist beside an account using that login.
@@ -199,14 +214,9 @@ pub fn separate_logins(provider: &str, folders: &[String]) -> Result<(), String>
         None => Ok(()),
     }
 }
-pub fn build_request(
-    account: &Account,
-    workspace: &Path,
-    prompt: &str,
-    write: bool,
-    timeout: u64,
-) -> Result<Request, String> {
-    if !matches!(account.provider.as_str(), "codex" | "claude")
+/// The program, folder and environment an account's terminal starts with. No arguments.
+pub fn terminal_request(account: &Account, workspace: &Path) -> Result<Request, String> {
+    if !is_cli(&account.provider)
         || !matches!(account.auth_mode.as_str(), "cli-current" | "cli-isolated")
     {
         return Err("This account is not a CLI login.".into());
@@ -231,12 +241,7 @@ pub fn build_request(
             return Err("CLI config directory must be outside the workspace.".into());
         }
         env.insert(
-            if account.provider == "codex" {
-                "CODEX_HOME"
-            } else {
-                "CLAUDE_CONFIG_DIR"
-            }
-            .into(),
+            home_variable(&account.provider).into(),
             dunce::simplified(&config)
                 .to_str()
                 .ok_or("CLI config path must be Unicode.")?
@@ -245,6 +250,44 @@ pub fn build_request(
     } else if account.config_dir.is_some() {
         return Err("Current CLI login cannot specify a config directory.".into());
     }
+    Ok(Request {
+        program: resolve_builtin(&account.provider, &cwd)?,
+        args: vec![],
+        cwd,
+        env,
+        remove_env: vec![
+            "ANTHROPIC_API_KEY",
+            "ANTHROPIC_AUTH_TOKEN",
+            "CLAUDE_CODE_OAUTH_TOKEN",
+            "CODEX_API_KEY",
+            "CODEX_ACCESS_TOKEN",
+            "OPENAI_API_KEY",
+            "OPENAI_BASE_URL",
+            "ANTHROPIC_BASE_URL",
+            "CLAUDE_CODE_USE_BEDROCK",
+            "CLAUDE_CODE_USE_VERTEX",
+            "CLAUDE_CODE_USE_FOUNDRY",
+            "XAI_API_KEY",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect(),
+        stdin: String::new(),
+        timeout_seconds: 60,
+    })
+}
+/// A managed run. Grok is refused: TX has not verified a read-only mode or its billing.
+pub fn build_request(
+    account: &Account,
+    workspace: &Path,
+    prompt: &str,
+    write: bool,
+    timeout: u64,
+) -> Result<Request, String> {
+    if !matches!(account.provider.as_str(), "codex" | "claude") {
+        return Err("This account is not a CLI login that TX can run by itself.".into());
+    }
+    let request = terminal_request(account, workspace)?;
     let mut args: Vec<String> = if account.provider == "codex" {
         [
             "exec",
@@ -301,30 +344,7 @@ pub fn build_request(
     if account.provider == "codex" {
         args.push("-".into());
     }
-    Ok(Request {
-        program: resolve_builtin(&account.provider, &cwd)?,
-        args,
-        cwd,
-        env,
-        remove_env: vec![
-            "ANTHROPIC_API_KEY",
-            "ANTHROPIC_AUTH_TOKEN",
-            "CLAUDE_CODE_OAUTH_TOKEN",
-            "CODEX_API_KEY",
-            "CODEX_ACCESS_TOKEN",
-            "OPENAI_API_KEY",
-            "OPENAI_BASE_URL",
-            "ANTHROPIC_BASE_URL",
-            "CLAUDE_CODE_USE_BEDROCK",
-            "CLAUDE_CODE_USE_VERTEX",
-            "CLAUDE_CODE_USE_FOUNDRY",
-        ]
-        .into_iter()
-        .map(str::to_owned)
-        .collect(),
-        stdin: prompt.into(),
-        timeout_seconds: timeout,
-    })
+    Ok(Request { args, stdin: prompt.into(), timeout_seconds: timeout, ..request })
 }
 /// Retains only public result fields, regardless of the amount of tool/reasoning traffic.
 /// Failures are sticky: a later completion cannot turn an earlier failure into success.

@@ -4,7 +4,7 @@ Use **Maximize terminals** to hide the upper editor/workflow area while retainin
 
 ## Launch, status and sending code
 
-**Launch AIs** (F10) starts each chosen account that is not already open and arranges the panes. Without accounts it starts one Claude and one Codex terminal. Use the command palette to choose which accounts it opens; a new account joins that list.
+**Launch AIs** (F10) starts each chosen account that is not already open and arranges the panes. Without accounts it starts one terminal for each CLI in your settings. Use the command palette to choose which accounts it opens; a new account joins that list.
 
 Each pane shows **Working**, **Ready**, **Needs you**, or **Unknown** when TX does not recognise the screen. TX reads this from the terminal title, progress signals and the prompts on screen, so a CLI update can make it wrong; the terminal itself is always the truth. F8 moves to the next AI that needs you.
 
@@ -12,22 +12,25 @@ Ctrl+L pastes the selected code, with its file and line numbers, into an AI term
 
 ## Adding accounts
 
-Choose **Add an AI account** in the command palette (Ctrl+Shift+P), the terminal profile menu, the launch list or Agents. Pick Claude or Codex, name it, and choose **New sign-in** for another account or **Use my existing login** for the one already on the computer. TX fills in the rest; model, folder, runtime and API providers are under **Advanced**. When a sign-in finishes, TX opens that account.
+Choose **Add an AI account** in the command palette (Ctrl+Shift+P), the terminal profile menu, the launch list or Agents. Pick Claude, Codex or Grok, name it, and choose **New sign-in** for another account or **Use my existing login** for the one already on the computer. TX fills in the rest; model, folder, runtime and API providers are under **Advanced**. When a sign-in finishes, TX opens that account.
 
-New accounts start in **bypass mode**: Claude runs with `--dangerously-skip-permissions` and Codex with `--yolo`, so they edit files and run commands without asking. Such panes are marked **Bypass**. Untick the box, or edit the account later, to be asked. Accounts saved before 0.8 keep asking. Terminals in bypass mode are not offered peer review, but can take part when you switch on **AIs can talk**. Managed chat, workflows and peer reviews never use bypass mode.
+Each account has one choice, in the **Accounts** list under Agents: **Asks first** or **Works without asking**. TX passes the matching option of that CLI (`--dangerously-skip-permissions`, `--yolo` or `--always-approve`), so you never type it. It counts for new terminals. New accounts start without asking unless you untick that; such panes are marked **Bypass** and edit files and run commands on their own. TX never changes the choice of an account you already have.
+
+**Settings → Terminal profiles** is something else: those terminals use the login already on this computer, not an account. They have the same choice. **Custom** means that other options under **Advanced** decide. Terminals in bypass mode are not offered peer review, but can take part when you switch on **AIs can talk**. Managed chat, workflows and peer reviews never use bypass mode.
 
 ## Reopening where you left off
 
 Opening a project starts the terminals it had, with the same arrangement, and each AI continues the same conversation. Nothing is sent to an AI. An answer that was still being written when TX closed is lost. **Reopen** on a stopped AI pane does the same for one terminal. Turn it off with **Reopen terminals with a project** in the command palette.
 
-Claude reports its conversation through a hook that TX passes for that launch only. Codex shows a shortened id in its terminal title, which TX also sets for that launch only, and TX matches it to a Codex session file of the same project. If that is not possible, Codex shows its own list. A conversation belongs to its project and login, and one that is open in another TX terminal or window is not opened twice. TX can only warn, not prevent, when you switch to an open conversation inside a CLI, and it does not know about CLIs running outside TX.
+Claude reports its conversation through a hook that TX passes for that launch only. Grok does the same through a hook folder for that launch. Codex shows a shortened id in its terminal title, which TX also sets for that launch only, and TX matches it to a Codex session file of the same project. If that is not possible, Codex shows its own list. A conversation belongs to its project and login, and one that is open in another TX terminal or window is not opened twice. TX can only warn, not prevent, when you switch to an open conversation inside a CLI, and it does not know about CLIs running outside TX.
 
 ## AIs that talk to each other
 
-**AIs can talk**, in the terminal toolbar, lets the Claude and Codex terminals of this project window message each other. It starts off and ends when you switch it off, close the project or close TX. Ask an AI in your own words, for example “ask Codex to check this”. **Messages** shows everything they sent.
+**AIs can talk**, in the terminal toolbar, lets the AI terminals of this project window message each other. It starts off and ends when you switch it off, close the project or close TX. Ask an AI in your own words, for example “ask Codex to check this”. **Messages** shows everything they sent.
 
 - One exchange ends after six messages in total. Pressing Enter in a terminal starts a new one.
 - TX never types into a terminal. Claude is woken by a hook that TX passes for that launch; Codex receives messages through `codex queue`.
+- **Grok cannot be woken.** It reads its messages at the end of its next answer, so ask it something to pass them on. TX tells the sender and shows it under **Messages**.
 - A message waits while the receiver is asking you something, and for Codex also while it is working. Codex accepts messages only after you have sent that conversation a first one. A message not delivered within 30 minutes is dropped.
 - Switching off cancels waiting messages. It does not stop an AI that is already working, and a message Codex was taking at that moment may still arrive.
 - AIs in bypass mode take part. A message from one AI can then make another edit files or run commands without asking you.
@@ -93,6 +96,27 @@ One AI at a time works in a copy. Challenge works on the project itself, so brin
 
 Copies separate source files only. They share the Git repository, installed packages, ports and databases.
 
+## Right-click menus and the panel position
+
+The menus work as in VS Code. Shift+F10 or the menu key opens them too.
+
+- **A terminal, its tab or the bar above it:** Split, New Terminal, Copy, Paste, Select All, Clear, Kill Terminal, Maximize Panel Size, Hide Panel. The tab also has Rename, which lasts until the terminal closes. A paste goes through the same check as Ctrl+V.
+- **Panel Position** puts the terminals at the bottom, left or right of the editor. **Align Panel** keeps them under the editor (Center) or gives them the full width under the explorer as well (Justify). TX remembers both.
+- **Split** on a shell starts another shell. On an AI it asks for another account, because one account runs in one terminal.
+- **Explorer:** New File, New Folder, Open, Reveal in File Explorer (Shift+Alt+R), Open in Integrated Terminal, Cut, Copy, Paste (Ctrl+X, C, V), Copy Path (Shift+Alt+C), Copy Relative Path, Rename (F2) and Delete (Del).
+- **Editor tabs:** Close, Close Others, Close to the Right, Close All, Copy Path.
+
+Cut, Copy and Paste work inside the open project, not with File Explorer. A copy never replaces a file: it becomes `name copy.ts`. TX does not copy links, a `.git` folder, or more than 20,000 entries or 1 GB at once. Delete moves to the project's `.lean-ide-trash` folder. Rename, Cut and Delete need saved files. There is no Open to the Side yet, because TX has one editor.
+
+## Grok
+
+TX opens the Grok CLI like the other two: accounts, the grid, status, reopening, checkpoints, the team board, separate copies, handoffs and messages. Install it from x.ai and sign in once, or add an account with its own sign-in.
+
+- Grok 2.0.25 takes no tool server for a single launch. TX gives it its tools as one shell command and allows only that command, for that terminal. Nothing is written to Grok's settings or to your project.
+- Grok also reads your Claude Code setup by itself: instructions, permission rules, plugins and tool servers. That is Grok's own behaviour. `[compat.claude]` in its `config.toml` turns it off.
+- Not available for Grok: managed chat, workflows, peer review, Challenge, **Ask several AIs**, scheduled tasks and usage numbers. TX has not verified a read-only mode or its billing.
+- `grok usage` shows your plan, and whether pay-as-you-go is on. If it is, work can go on past the plan's limit at a price.
+
 ## Usage and limits
 
 The status bar shows how much of each subscription is used, for the Claude and Codex terminals open in this window. Click it for every limit and its reset time. TX tells you at 90%, when a limit is reached and when it resets.
@@ -145,7 +169,7 @@ F7 opens the changed files against the last commit. **Accept** stages the file i
 
 ## Session tools
 
-Each Claude/Codex terminal receives session-local TX tools. No global provider settings are installed. Start a new terminal after adding peer accounts or updating TX.
+Each AI terminal receives session-local TX tools; Grok gets them as a command and without the two for peer reviews. No global provider settings are installed. Start a new terminal after adding peer accounts or updating TX.
 
 - `save_handoff`: save public task progress, constraints, completed work, actual test results and next steps.
 - `list_peers`: list up to eight configured CLI accounts for the current runtime.

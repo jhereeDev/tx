@@ -4,6 +4,8 @@ TX is an experimental local coding tool. Opening a terminal or enabling direct e
 
 Peer reviews use read-only adapters, but natural-language collaboration instructions and local consent files are not an adversarial security boundary. Keep one primary writer and inspect proposed changes. Unknown billing requires explicit consent; do not assume an account has no extra-usage charges.
 
+TX allows a Grok terminal to run one shell command without asking: TX itself, with the session file of that terminal. It reaches the same tools the other AIs have, and nothing else.
+
 Agent account credentials remain in provider CLI profiles or the native credential storage. Keep those directories outside projects. Do not commit app data, recovery records, API keys, CLI profiles, `.env` files or terminal transcripts. Check screenshots and handoffs before sharing them.
 
 Local snapshots may include sensitive terminal content and may lag output by about ten seconds. Author-created session files currently have no automatic pruning. Review the terminal guide for their behavior.

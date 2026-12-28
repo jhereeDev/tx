@@ -69,11 +69,11 @@ test('S6 failed Save As can be retried to the same name', async ({ page }) => {
 });
 test('S7 Explorer viewer tells the user an unsaved version exists', async ({ page }) => {
   await boot(page); await action(page,'open-workspace'); await page.locator('#file-list button[title="n.md"]').click(); await edit(page, '# Draft\n\n');
-  await page.locator('#file-list button[title="n.md"]').click({ button: 'right' }); await page.locator('#file-viewer').click(); await expect(page.locator('#viewer-frame')).toBeVisible();
+  await page.locator('#file-list button[title="n.md"]').click({ button: 'right' }); await page.locator('[data-command=entry-viewer]').click(); await expect(page.locator('#viewer-frame')).toBeVisible();
   const h = await page.frameLocator('#viewer-frame').locator('h1').allTextContents(); const t = await page.locator('#media-title').textContent(); console.log('S7', h, t); expect(h.includes('Draft') || /unsaved|disk/i.test(t!)).toBe(true);
 });
 test('S8 viewer and close leave no source tab', async ({ page }) => {
-  await boot(page); await action(page,'open-workspace'); await page.locator('#file-list button[title="n.md"]').click({ button: 'right' }); await page.locator('#file-viewer').click();
+  await boot(page); await action(page,'open-workspace'); await page.locator('#file-list button[title="n.md"]').click({ button: 'right' }); await page.locator('[data-command=entry-viewer]').click();
   await expect(page.frameLocator('#viewer-frame').locator('h1')).toHaveText('Disk'); await expect(page.locator('.editor-tab')).toHaveCount(0); await page.keyboard.press('Escape'); await expect(page.locator('#media-dialog')).toBeHidden(); await expect(page.locator('#viewer-frame')).toHaveCount(0);
 });
 test('S9 normal close saves and exits (control)', async ({ page }) => {

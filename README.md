@@ -2,10 +2,10 @@
 
 Formerly AX. TX 1.5.0 is available as an experimental Windows preview.
 
-A Windows coding workspace built around real Claude Code and Codex terminals.
+A Windows coding workspace built around real Claude Code, Codex and Grok terminals.
 Edit files, work in Windows or WSL, and prepare a handoff when switching AI accounts.
 
-**Experimental preview.** The Windows installer is unsigned. TX is not affiliated with OpenAI or Anthropic. Bring your own installed CLIs and accounts.
+**Experimental preview.** The Windows installer is unsigned. TX is not affiliated with OpenAI, Anthropic or xAI. Bring your own installed CLIs and accounts.
 
 [Download the Windows preview](https://github.com/jhereeDev/tx/releases/tag/v1.5.0) · [Install](docs/INSTALL.md) · [Terminal workflow](docs/TERMINALS.md) · [Build from source](docs/DEVELOPMENT.md)
 
@@ -17,7 +17,8 @@ Edit files, work in Windows or WSL, and prepare a handoff when switching AI acco
 - **Launch AIs** (F10) opens every AI account you choose in one grid. Each pane shows whether that AI is working, ready or needs your answer.
 - Send selected code to an AI (Ctrl+L), then review its changes side by side and accept or revert each file.
 - Reopen a project with the same terminals and the same AI conversations.
-- Add several Claude and Codex accounts in a few clicks. New ones start in bypass mode unless you untick it, so use them on projects you trust.
+- Right-click menus as in VS Code, for files, tabs and terminals. Put the terminals at the bottom, left or right.
+- Add several Claude, Codex and Grok accounts in a few clicks. Each has one plain choice: **Asks first** or **Works without asking**. New ones work without asking unless you untick it, so use them on projects you trust.
 - **Challenge**: one AI builds, another has to break it with a failing test. TX runs the test itself, and runs the same one again after the fix.
 - **Site preview** beside the code: click an element or take a screenshot, say what should change, and TX puts both in an AI's prompt. Paste or drop pictures on an AI too.
 - **Team**: one board with the goal, tasks, who works on which files, and a warning when two AIs claim the same one. Their questions, limits and results wait for you in one place.
@@ -25,7 +26,7 @@ Edit files, work in Windows or WSL, and prepare a handoff when switching AI acco
 - **Scheduled tasks**: an AI looks at the project at a planned time and reports. It can only read.
 - **Separate copies**: give an AI its own branch and folder, look at its work, then bring it in.
 - **New project** sets up Git and one brief that Claude and Codex both read. An existing project shows what is ready.
-- **AIs can talk**: let the open Claude and Codex terminals message each other, with a visible log and a limit.
+- **AIs can talk**: let the open AI terminals message each other, with a visible log and a limit. Grok reads its messages at the end of its next answer.
 - **Usage**: see what each subscription has used and when it resets. After a reset TX can wake Codex and tell the AI that is waiting for it.
 - **Keep running**: close the window and your AIs carry on. Open TX again to come back to them.
 - **Checkpoints**: see what changed since you last asked an AI, and put single files back.
@@ -42,7 +43,7 @@ Opening a project starts the terminals it had last time; you can turn that off. 
 
 1. Install the Windows preview from Releases. Read [the install notes](docs/INSTALL.md).
 2. Open a small Windows or WSL project. Install your chosen CLI in that same runtime.
-3. Press Ctrl+Shift+P and choose **Add an AI account**. Pick Claude or Codex, name it and sign in. Repeat for each account.
+3. Press Ctrl+Shift+P and choose **Add an AI account**. Pick Claude, Codex or Grok, name it and sign in. Repeat for each account.
 4. Open a terminal. Ask the agent to save a TX handoff after a useful milestone.
 5. Use **Switch AI** when you want to continue with another account. Check the preview and finish any CLI trust/login prompts before inserting it.
 

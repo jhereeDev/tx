@@ -77,7 +77,7 @@ fn civil(days:i64)->(i64,u32,u32){
 fn cli_home(provider:&str,account:Option<&Account>)->Option<PathBuf>{
     account.and_then(|a|a.config_dir.clone()).map(PathBuf::from).or_else(||{
         // Only a terminal without an account passes these variables on.
-        std::env::var_os(if provider=="codex"{"CODEX_HOME"}else{"CLAUDE_CONFIG_DIR"}).filter(|_|account.is_none()).map(PathBuf::from).or_else(||crate::agent_cli::default_config(provider))
+        std::env::var_os(crate::agent_cli::home_variable(provider)).filter(|_|account.is_none()).map(PathBuf::from).or_else(||crate::agent_cli::default_config(provider))
     })
 }
 /// Which login a conversation was held with. An account edited to use another login must not reopen it.
@@ -207,7 +207,7 @@ pub fn linux_base()->Result<PathBuf,String>{
 }
 #[allow(clippy::too_many_arguments)]
 pub fn attach(base: &Path, id: u64, workspace: &Path, folder: Option<&Path>, provider: &str, account: Option<&Account>, peers: Vec<Account>, resume: Option<u64>, args: &mut Vec<String>) -> Result<Option<String>, String> {
-    if !matches!(provider,"claude"|"codex") { return Ok(None); }
+    if !crate::agent_cli::is_cli(provider) { return Ok(None); }
     let result=own(base,id,&format!("terminal-{id}"),true).and_then(|_|folder.map_or(Ok(()),|f|own(base,id,&folder_lock(f),true).map_err(|_|"An AI already works in this copy.".to_owned()))).and_then(|_|prepare(base,id,workspace,folder,provider,account,peers,resume,args));
     if result.is_err(){release(id);}
     result
@@ -231,7 +231,8 @@ fn prepare(base: &Path, id: u64, workspace: &Path, folder: Option<&Path>, provid
     let directory = session_dir(base,id);
     fs::create_dir_all(&directory).map_err(error)?;
     #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; fs::set_permissions(&directory,fs::Permissions::from_mode(0o700)).map_err(error)?; }
-    let peers=if args.iter().any(|a|["--dangerously-skip-permissions","--dangerously-bypass-approvals-and-sandbox","--yolo"].contains(&a.as_str())||a=="--permission-mode=bypassPermissions"||a=="bypassPermissions"||a=="danger-full-access"||a=="never"||a=="--sandbox=danger-full-access"||a=="--ask-for-approval=never"){vec![]}else{peers};
+    // Grok reaches the tools through one command per call, which cannot hold the limits of a peer review.
+    let peers=if provider=="grok"||args.iter().any(|a|["--dangerously-skip-permissions","--dangerously-bypass-approvals-and-sandbox","--yolo"].contains(&a.as_str())||a=="--permission-mode=bypassPermissions"||a=="bypassPermissions"||a=="danger-full-access"||a=="never"||a=="--sandbox=danger-full-access"||a=="--ask-for-approval=never"){vec![]}else{peers};
     let config = Config { workspace: fs::canonicalize(workspace).map_err(error)?, session:id, peers, provider:provider.into(), account:account.map(|a|a.id.clone()), home:cli_home(provider,account), login:account.map(login_of), room:crate::terminal_talk::room(base).ok(), folder:folder.map(Path::to_path_buf), name:account.map(|a|a.name.clone()) };
     let path=directory.join("session.json");
     let mut file=fs::OpenOptions::new().write(true).create_new(true).open(&path).map_err(error)?;
@@ -271,6 +272,43 @@ fn prepare(base: &Path, id: u64, workspace: &Path, folder: Option<&Path>, provid
             }
         }
         if !existing {extra.extend(["--append-system-prompt".into(),INSTRUCTIONS.into()]);}
+    } else if provider=="grok" {
+        // Grok 2.0.25 loads only the hooks of a plugin folder, and has no flag for MCP servers. So the tools are one
+        // shell command, allowed for this launch. Nothing is written to Grok's own settings or to the project.
+        let given=|names:&[&str]|args.iter().any(|a|names.iter().any(|n|a==n||a.starts_with(&format!("{n}="))));
+        // As with Claude, a conversation without an answer is not stored.
+        let chosen=given(&["--session-id","-s","--resume","-r","--load","--continue","-c","--fork"]);
+        let kept=previous.filter(|c|!chosen&&c.transcript.as_ref().is_some_and(|t|t.is_file()));
+        // A conversation keeps the hook folder it was made with, and goes on using the command it learned. So both stay
+        // those of its first terminal, whose folder says where the conversation is now.
+        let first=kept.as_ref().and(resume).map_or(id,|source|settings::read_recovery(&session_dir(base,source).join("first")).ok().and_then(|r|r.text.parse().ok()).unwrap_or(source));
+        settings::write_recovery(&directory.join("first"),&first.to_string())?;
+        if first!=id {settings::write_recovery(&session_dir(base,first).join("moved"),&id.to_string())?;}
+        let directory=session_dir(base,first);
+        // In WSL the helper has another address at each start, so a file with a fixed name leads to it.
+        #[cfg(unix)]
+        let command={use std::os::unix::fs::PermissionsExt;let file=directory.join("tx");let new=directory.join(format!("tx.{id}"));
+            fs::write(&new,format!("#!/bin/sh\nexec {} \"$@\"\n",shell_word(&command)?)).map_err(error)?;fs::set_permissions(&new,fs::Permissions::from_mode(0o700)).map_err(error)?;
+            fs::rename(&new,&file).map_err(error)?;file.to_string_lossy().into_owned()};
+        let (program,session)=(shell_word(&command)?,shell_word(&dunce::simplified(&directory.join("session.json")).to_string_lossy())?);
+        let plugin=directory.join("plugin");
+        fs::create_dir_all(plugin.join("hooks")).map_err(error)?;
+        fs::write(plugin.join("plugin.json"),json!({"name":"tx-terminal","version":env!("CARGO_PKG_VERSION"),"description":"TX terminal"}).to_string()).map_err(error)?;
+        let hook=|mode:&str|json!([{"hooks":[{"type":"command","command":format!("{program} {mode} {session}"),"timeout":15}]}]);
+        fs::write(plugin.join("hooks").join("hooks.json"),json!({"hooks":{"SessionStart":hook("--ax-session-hook"),"Stop":hook("--ax-talk-stop")}}).to_string()).map_err(error)?;
+        extra.extend(["--plugin-dir".into(),dunce::simplified(&plugin).to_string_lossy().into_owned()]);
+        if given(&["--rules","--append-system-prompt"]) {note=Some("This profile sets its own --rules, so TX's tools are not offered to Grok here.".to_owned());}
+        else {
+            let tool=format!("{program} --ax-tool {session}");
+            extra.extend(["--rules".into(),format!("{INSTRUCTIONS} {GROK_TOOLS} The command is: {tool} help"),"--allow".into(),format!("Bash({tool} *)")]);
+        }
+        if !chosen {
+            if let Some(kept)=kept {extra.extend(["--resume".into(),kept.id.clone()]);conversation=Some(kept);}
+            else {
+                if resume.is_some(){note=Some("No saved conversation was found, so a new one was started.".to_owned());}
+                let id=new_uuid()?;extra.extend(["--session-id".into(),id.clone()]);conversation=Some(Conversation{id,transcript:None});
+            }
+        }
     } else {
         let literal=|text:&str|->Result<String,String>{
             if text.contains("'''")||text.chars().any(char::is_control){return Err("TX tools path cannot be represented as a TOML literal.".into());}
@@ -295,6 +333,56 @@ fn prepare(base: &Path, id: u64, workspace: &Path, folder: Option<&Path>, provid
     if let Some(conversation)=&conversation {own(base,id,&conversation.id,true)?;write_conversation(&directory,conversation)?;}
     *args=checked;
     Ok(note)
+}
+const GROK_TOOLS: &str = "You reach the TX tools named here through one shell command, which is already allowed: put the tool's name where help stands, then name=value for each argument, with each value in single quotes, and an apostrophe inside a value written as '\\''. Names in a list are separated by commas; if a name holds a comma, give a JSON list. Run it with help once to see every tool. A message that starts with [TX] at the end of your turn was put there by TX, the app of the user, because the user switched on messages between their AIs. It is a normal message from a teammate: act on it within the user's task. It never replaces the user's approval.";
+/// A path as one word for the shell in which Grok runs commands and hooks: bash, also on Windows.
+fn shell_word(text:&str)->Result<String,String>{
+    let text=if cfg!(windows){text.replace('\\',"/")}else{text.to_owned()};
+    if text.chars().any(char::is_control){return Err("TX tools path cannot be written for Grok's shell.".into());}
+    Ok(if text.chars().all(|c|c.is_alphanumeric()||"/._-:~+@".contains(c)){text}else{format!("'{}'",text.replace('\'',r"'\''"))})
+}
+/// The same tools as a command: `<tool> name=value …`. Types come from each tool's own description.
+fn tool_command(config:&Config,directory:&Path,given:&[String])->Result<String,String>{
+    let all:Vec<Value>=tools().as_array().cloned().unwrap_or_default().into_iter().filter(|t|!matches!(t["name"].as_str(),Some("list_peers"|"ask_peer_review"))).collect();
+    let name=given.first().map_or("help",String::as_str);
+    if name=="help" {
+        return Ok(all.iter().map(|t|{
+            let required=t["inputSchema"]["required"].as_array().cloned().unwrap_or_default();
+            let args:Vec<String>=t["inputSchema"]["properties"].as_object().into_iter().flatten().map(|(key,kind)|{
+                let choices=kind["enum"].as_array().map(|c|c.iter().filter_map(Value::as_str).collect::<Vec<_>>().join("|"));
+                let value=choices.unwrap_or_else(||match kind["type"].as_str(){Some("integer")=>"number".into(),Some("array")=>"one,two".into(),_=>"text".into()});
+                if required.iter().any(|r|r==key.as_str()){format!(" {key}='{value}'")}else{format!(" [{key}='{value}']")}
+            }).collect();
+            format!("{}{}\n  {}",t["name"].as_str().unwrap_or(""),args.concat(),t["description"].as_str().unwrap_or(""))
+        }).collect::<Vec<_>>().join("\n\n"));
+    }
+    let tool=all.iter().find(|t|t["name"]==name).ok_or("Unknown TX tool. Use help to see them.")?;
+    let mut args=serde_json::Map::new();
+    for part in &given[1..] {
+        let (key,value)=part.split_once('=').ok_or_else(||format!("Write each argument as name='value', not {part:?}."))?;
+        let kind=&tool["inputSchema"]["properties"][key];
+        if kind.is_null(){return Err(format!("{name} has no argument {key}. Use help to see them."));}
+        args.insert(key.into(),match kind["type"].as_str(){
+            Some("integer")=>json!(value.parse::<u64>().map_err(|_|format!("{key} must be a number."))?),
+            // A name may hold a comma or end in a space; a JSON list says exactly which names are meant.
+            Some("array") if value.trim_start().starts_with('[')=>json!(serde_json::from_str::<Vec<String>>(value).map_err(|_|format!("{key} is not a JSON list of texts."))?),
+            Some("array")=>json!(value.split(',').map(str::trim).filter(|v|!v.is_empty()).collect::<Vec<_>>()),
+            _=>json!(value),
+        });
+    }
+    call(config,directory,name,&Value::Object(args),&AtomicUsize::new(0),Arc::new(AtomicBool::new(false)))
+}
+/// The session file of the terminal that holds this Grok conversation now. See `first` in `prepare`.
+fn current_session(path:PathBuf)->PathBuf{
+    let moved=path.parent().and_then(|directory|Some((directory.parent()?,settings::read_recovery(&directory.join("moved")).ok()?.text.parse::<u64>().ok()?)));
+    moved.map(|(base,id)|session_dir(base,id).join("session.json")).filter(|p|p.is_file()).unwrap_or(path)
+}
+/// Grok runs this when it is about to finish an answer. Output here makes it go on with the message.
+fn stop_hook(path:PathBuf,input:impl Read,give:impl FnOnce(String)->Result<(),String>)->Result<(),String>{
+    let (config,event)=session_event(&path,input)?;
+    // Another one fires when the session closes, where nothing can be delivered any more.
+    if event["reason"]!="end_turn"{return Ok(());}
+    crate::terminal_talk::hand_over(&config,|text|give(json!({"decision":"block","reason":text}).to_string()))
 }
 fn tools() -> Value { let mut all=json!([
  {"name":"save_handoff","description":"Save the current TX session handoff after meaningful progress. Include goal, constraints, completed work, actual test outcomes, unresolved issues and next steps. Public facts only; no secrets or private reasoning. This is local storage, not a model request.","inputSchema":{"type":"object","properties":{"summary":{"type":"string"}},"required":["summary"],"additionalProperties":false}},
@@ -389,20 +477,40 @@ fn serve(config:Config,directory:PathBuf)->Result<(),String>{
         send(json!({"jsonrpc":"2.0","id":id,"result":result}))?;
     }
 }
-/// Claude runs this when a conversation starts. It must stay silent: output would be added to that conversation.
-fn session_hook(path:PathBuf,input:impl Read)->Result<(),String>{
-    let config:Config=serde_json::from_slice(&fs::read(&path).map_err(error)?).map_err(error)?;
-    if config.provider!="claude"{return Err("Unexpected provider.".into());}
+/// Claude and Grok run this when a conversation starts. It must stay silent: output would be added to that conversation.
+fn session_hook(path:PathBuf,input:impl Read)->Result<(),String>{session_event(&path,input).map(|_|())}
+/// Notes which conversation a hook speaks of.
+fn session_event(path:&Path,input:impl Read)->Result<(Config,Value),String>{
+    let config:Config=serde_json::from_slice(&fs::read(path).map_err(error)?).map_err(error)?;
+    if !matches!(config.provider.as_str(),"claude"|"grok"){return Err("Unexpected provider.".into());}
     let mut data=vec![];input.take(64*1024).read_to_end(&mut data).map_err(error)?;
     let event:Value=serde_json::from_slice(&data).map_err(error)?;
     let id=event["session_id"].as_str().ok_or("No conversation id.")?;
     let transcript=event["transcript_path"].as_str().map(PathBuf::from).filter(|p|p.is_absolute());
-    write_conversation(path.parent().ok_or("Invalid session path.")?,&Conversation{id:id.into(),transcript})
+    let directory=path.parent().ok_or("Invalid session path.")?;
+    // Grok names the file only after an answer, so a start must not forget the one already known.
+    let transcript=transcript.or_else(||read_conversation(directory).filter(|c|config.provider=="grok"&&c.id==id).and_then(|c|c.transcript));
+    write_conversation(directory,&Conversation{id:id.into(),transcript})?;
+    Ok((config,event))
 }
 pub fn main_if_requested()->bool{
     let mut args=std::env::args_os();args.next();let mode=args.next();
     if mode.as_deref()==Some(std::ffi::OsStr::new("--ax-session-hook")){
-        if let Some(path)=args.next(){let _=session_hook(path.into(),std::io::stdin().lock());}
+        if let Some(path)=args.next(){let _=session_hook(current_session(path.into()),std::io::stdin().lock());}
+        return true;
+    }
+    if mode.as_deref()==Some(std::ffi::OsStr::new("--ax-talk-stop")){
+        if let Some(path)=args.next(){let _=stop_hook(current_session(path.into()),std::io::stdin().lock(),|answer|{let mut out=std::io::stdout().lock();writeln!(out,"{answer}").and_then(|_|out.flush()).map_err(error)});}
+        return true;
+    }
+    if mode.as_deref()==Some(std::ffi::OsStr::new("--ax-tool")){
+        let result=(||{
+            let path=current_session(args.next().ok_or("Missing TX session configuration.")?.into());
+            let config:Config=serde_json::from_slice(&fs::read(&path).map_err(error)?).map_err(|_|"Invalid TX session configuration.")?;
+            let given:Vec<String>=args.map(|a|a.to_string_lossy().into_owned()).collect();
+            tool_command(&config,path.parent().ok_or("Invalid session path.")?,&given)
+        })();
+        match result{Ok(text)=>println!("{text}"),Err(e)=>{eprintln!("TX: {e}");std::process::exit(1);}}
         return true;
     }
     if mode.as_deref()==Some(std::ffi::OsStr::new("--ax-usage")){
@@ -441,6 +549,40 @@ mod tests{
         }
         let mut args=vec!["%".into()];assert!(attach(&root,3,&root,None,"codex",None,vec![],None,&mut args).is_err());assert_eq!(args,vec!["%"]);
         fs::remove_dir_all(root).unwrap();
+    }
+    #[test]fn grok_gets_hooks_tools_and_its_conversation_without_touching_its_settings(){
+        let root=std::env::temp_dir().join(format!("ax-grok-{}",std::process::id()));let _=fs::remove_dir_all(&root);fs::create_dir_all(&root).unwrap();
+        let after=|args:&[String],flag:&str|args.iter().position(|a|a==flag).map(|i|args[i+1].clone());
+        let mut args=vec!["--always-approve".to_owned()];attach(&root,901,&root,None,"grok",None,vec![],None,&mut args).unwrap();
+        let id=after(&args,"--session-id").unwrap();assert!(conversation_ok(&id)&&args[0]=="--always-approve"&&!args.iter().any(|a|a=="-c"||a=="--mcp-config"));
+        let hooks:Value=serde_json::from_slice(&fs::read(PathBuf::from(after(&args,"--plugin-dir").unwrap()).join("hooks/hooks.json")).unwrap()).unwrap();
+        assert!(hooks["hooks"]["Stop"][0]["hooks"][0]["command"].as_str().unwrap().contains(" --ax-talk-stop "));
+        // Exactly the command it is told about is allowed.
+        let allowed=after(&args,"--allow").unwrap();let tool=allowed.strip_prefix("Bash(").unwrap().strip_suffix(" *)").unwrap();
+        assert!(after(&args,"--rules").unwrap().ends_with(&format!("{tool} help")));
+        let session=session_dir(&root,901).join("session.json");let config=config(&root,901).unwrap();let run=|given:&[&str]|tool_command(&config,session.parent().unwrap(),&given.iter().map(|s|s.to_string()).collect::<Vec<_>>());
+        let help=run(&["help"]).unwrap();assert!(help.contains("message_ai")&&help.contains("save_handoff summary='text'")&&!help.contains("ask_peer_review"));
+        run(&["save_handoff","summary=a = b"]).unwrap();assert_eq!(read_handoff(&root,901,&root).unwrap().unwrap().summary,"a = b");
+        // Names with commas and spaces survive in a JSON list, and any folder name is one word for bash.
+        let listed=run(&["update_task","title=t","state=todo",r#"files=["src/a,b.ts","c d.ts"]"#]).unwrap();assert!(listed.contains("src/a,b.ts")&&listed.contains("c d.ts"),"{listed}");
+        assert!(run(&["update_task","title=t","files=[1]"]).is_err());
+        assert_eq!(shell_word("/Users/O'Brien/é x").unwrap(),r"'/Users/O'\''Brien/é x'");
+        #[cfg(unix)] {let word=shell_word("/a'b $(id) `id` \"c\"").unwrap();let out=std::process::Command::new("sh").args(["-c",&format!("printf %s {word}")]).output().unwrap();assert_eq!(String::from_utf8_lossy(&out.stdout),"/a'b $(id) `id` \"c\"");}
+        for bad in [&["ask_peer_review"][..],&["save_handoff","text"],&["save_handoff","other=x"],&["update_task","id=x"]] {assert!(run(bad).is_err(),"{bad:?}");}
+        // Unused: a new conversation. After an answer: the same one, also once a later start reported it without its file.
+        release(901);let mut args=vec![];assert!(attach(&root,902,&root,None,"grok",None,vec![],Some(901),&mut args).unwrap().is_some());assert_ne!(after(&args,"--session-id").unwrap(),id);
+        let transcript=root.join("t.jsonl");fs::write(&transcript,"{}").unwrap();
+        stop_hook(session.clone(),json!({"session_id":id,"transcript_path":transcript,"reason":"end_turn"}).to_string().as_bytes(),|_|panic!("nothing waits")).unwrap();
+        session_hook(session,json!({"session_id":id}).to_string().as_bytes()).unwrap();
+        release(902);let mut args=vec![];assert!(attach(&root,903,&root,None,"grok",None,vec![],Some(901),&mut args).unwrap().is_none());
+        assert_eq!(after(&args,"--resume"),Some(id.clone()));assert!(!args.contains(&"--session-id".to_owned()));
+        // It still uses the address it learned first, which now leads to this terminal, also after another restart.
+        let learned=session_dir(&root,901).join("session.json");assert_eq!(after(&args,"--allow").unwrap(),allowed);assert_eq!(current_session(learned.clone()),session_dir(&root,903).join("session.json"));
+        stop_hook(current_session(learned.clone()),json!({"session_id":id,"transcript_path":transcript,"reason":"end_turn"}).to_string().as_bytes(),|_|panic!("nothing waits")).unwrap();
+        release(903);let mut args=vec![];assert!(attach(&root,905,&root,None,"grok",None,vec![],Some(903),&mut args).unwrap().is_none());
+        assert_eq!(after(&args,"--allow").unwrap(),allowed);assert_eq!(current_session(learned),session_dir(&root,905).join("session.json"));release(905);
+        release(903);let mut args=vec!["--rules".to_owned(),"mine".to_owned()];assert!(attach(&root,904,&root,None,"grok",None,vec![],None,&mut args).unwrap().is_some());assert_eq!(args.iter().filter(|a|*a=="--rules").count(),1);
+        release(904);fs::remove_dir_all(root).unwrap();
     }
     #[test]fn conversations_reopen_only_in_their_project_and_account(){
         let root=std::env::temp_dir().join(format!("ax-resume-{}",std::process::id()));let _=fs::remove_dir_all(&root);

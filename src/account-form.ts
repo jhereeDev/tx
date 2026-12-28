@@ -1,10 +1,11 @@
 import {invoke} from '@tauri-apps/api/core';
 import {attachSuggestions,createDialog} from './ui';
+import {isAiCommand} from './launch';
 export type Account={id:string;name:string;provider:string;model:string;authMode:string;endpoint?:string;envKey?:string;configDir?:string;runtime:string;permissions?:string;hasSecret?:boolean};
 export type AccountList={revision:number;accounts:Account[]};
 type Options={old?:Account;list:AccountList;workspace:string;saved:(account:Account,isNew:boolean)=>void|Promise<void>;signIn:(id:string)=>void;closed?:()=>void};
-export const providerName:Record<string,string>={claude:'Claude',codex:'Codex',openai:'OpenAI API',anthropic:'Anthropic API','openai-compatible':'Compatible API'};
-const isCli=(provider:string)=>provider==='claude'||provider==='codex';
+export const providerName:Record<string,string>={claude:'Claude',codex:'Codex',grok:'Grok',openai:'OpenAI API',anthropic:'Anthropic API','openai-compatible':'Compatible API'};
+const isCli=isAiCommand;
 const slug=(name:string)=>name.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'').slice(0,48)||'account';
 const unique=(wanted:string,taken:(value:string)=>boolean,join:string)=>{if(!taken(wanted))return wanted;let n=2;while(taken(`${wanted}${join}${n}`))n++;return `${wanted}${join}${n}`;};
 export const runtimeOf=(workspace:string)=>{const distro=/^wsl:\/\/([^/]+)/.exec(workspace)?.[1];return distro?'wsl:'+distro:'native';};
@@ -18,7 +19,7 @@ export function openAccountForm(options:Options){
  const choice=(parent:HTMLElement,name:string,title:string,detail:string,run:()=>void)=>{const label=document.createElement('label'),input=document.createElement('input'),text=document.createElement('strong'),small=document.createElement('small');input.type='radio';input.name=name;text.textContent=title;small.textContent=detail;label.append(input,text,small);parent.append(label);input.onchange=run;return {input,small};};
 
  const ais=group('AI');
- const claude=choice(ais,'account-ai','Claude','Claude Code',()=>pick('claude')),codex=choice(ais,'account-ai','Codex','Codex CLI',()=>pick('codex'));
+ const claude=choice(ais,'account-ai','Claude','Claude Code',()=>pick('claude')),codex=choice(ais,'account-ai','Codex','Codex CLI',()=>pick('codex')),grok=choice(ais,'account-ai','Grok','Grok CLI',()=>pick('grok'));
  const name=field(body,'Account name',old?.name??'');name.maxLength=128;
  const logins=group('Sign-in');
  const fresh=choice(logins,'account-login','New sign-in','For another account. It stays separate from the others.',()=>{auth.value='cli-isolated';update();});
@@ -52,10 +53,10 @@ export function openAccountForm(options:Options){
   for(const o of auth.options)o.disabled=cli?!o.value.startsWith('cli-'):o.value.startsWith('cli-');
   if(auth.selectedOptions[0]?.disabled)auth.value=cli?'cli-isolated':'api-key';
   if(!old&&auth.value==='cli-current'&&hasCurrent())auth.value='cli-isolated';
-  claude.input.checked=provider.value==='claude';codex.input.checked=provider.value==='codex';
+  claude.input.checked=provider.value==='claude';codex.input.checked=provider.value==='codex';grok.input.checked=provider.value==='grok';
   logins.hidden=bypassRow.hidden=!cli;fresh.input.checked=auth.value==='cli-isolated';current.input.checked=auth.value==='cli-current';
   current.input.disabled=hasCurrent();current.small.textContent=hasCurrent()?'Already added.':'The login already on this computer.';
-  bypassText.textContent=`Work without asking for permission (${provider.value==='codex'?'--yolo':'--dangerously-skip-permissions'})`;
+  bypassText.textContent='Works without asking for permission';
   endpoint.parentElement!.hidden=cli;config.parentElement!.hidden=!cli||auth.value!=='cli-isolated';secret.parentElement!.hidden=cli||auth.value!=='api-key';env.parentElement!.hidden=cli||auth.value!=='env';
   hint.textContent=!cli?'API calls may incur provider charges. Keys go to the native vault, never to this form or workflow history.'
    :bypass.checked?'It can edit files and run commands without asking, so use it on projects you trust. TX peer review is not offered from a terminal in this mode.'
@@ -84,6 +85,6 @@ export function openAccountForm(options:Options){
   {id:'agents-account-signin',label:'Save and sign in',variant:'primary',run:async()=>{const account=await store();setTimeout(()=>options.signIn(account.id));}}]});
  name.oninput=()=>{namedByUser=!!name.value.trim();if(!idByUser&&namedByUser)id.value=unique(slug(name.value),v=>accounts.some(a=>a.id.toLowerCase()===v),'-');};
  id.oninput=()=>{idByUser=!!id.value.trim();};provider.onchange=()=>{chooseLogin();update();};auth.onchange=update;bypass.onchange=update;runtime.oninput=()=>{chooseLogin();update();};
- if(!old)chooseLogin();update();dialog.open(old?name:provider.value==='codex'?codex.input:claude.input);
+ if(!old)chooseLogin();update();dialog.open(old?name:provider.value==='codex'?codex.input:provider.value==='grok'?grok.input:claude.input);
  return dialog;
 }

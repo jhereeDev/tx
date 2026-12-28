@@ -464,6 +464,123 @@ pub fn rename(ws: &Workspace, from: &str, to: &str) -> Result<(), String> {
     Ok(())
 }
 
+const MAX_COPY_ENTRIES: usize = 20_000;
+const MAX_COPY_BYTES: u64 = 1024 * 1024 * 1024;
+
+/// An existing folder of the workspace, reached without links. Empty means the workspace itself.
+pub fn folder(ws: &Workspace, path: &str) -> Result<PathBuf, String> {
+    let (path, metadata) = entry(ws, path)?;
+    if !metadata.is_dir() {
+        return Err("This is not a folder.".into());
+    }
+    Ok(path)
+}
+/// An existing entry of the workspace, reached without links. Empty means the workspace itself.
+pub fn entry(ws: &Workspace, path: &str) -> Result<(PathBuf, fs::Metadata), String> {
+    let parts = if path.is_empty() { vec![] } else { components(path)? };
+    locate(ws.root(), &parts)
+}
+/// The names VS Code gives: `a.txt`, `a copy.txt`, `a copy 2.txt`.
+fn next_name(name: &str, directory: bool) -> String {
+    let (stem, extension) = match name.rfind('.').filter(|at| *at > 0 && !directory) {
+        Some(at) => name.split_at(at),
+        None => (name, ""),
+    };
+    if let Some(stem) = stem.strip_suffix(" copy") {
+        return format!("{stem} copy 2{extension}");
+    }
+    let numbered = stem.rsplit_once(" copy ").and_then(|(stem, n)| Some((stem, n.parse::<u32>().ok()?.checked_add(1)?)));
+    match numbered {
+        Some((stem, n)) => format!("{stem} copy {n}{extension}"),
+        None => format!("{stem} copy{extension}"),
+    }
+}
+/// Copy a file or folder into a folder of the workspace, under a free name. Returns the new relative path.
+/// The copy is finished in the workspace trash first, so nobody ever sees half of it at its new place.
+pub fn copy(ws: &Workspace, from: &str, to_folder: &str) -> Result<String, String> {
+    copy_within(ws, from, to_folder, MAX_COPY_ENTRIES, MAX_COPY_BYTES)
+}
+fn copy_within(ws: &Workspace, from: &str, to_folder: &str, entries: usize, bytes: u64) -> Result<String, String> {
+    let source = components(from)?;
+    refuse_trash(&source)?;
+    let parent = if to_folder.is_empty() { vec![] } else { components(to_folder)? };
+    refuse_trash(&parent)?;
+    let (source_path, metadata) = locate(ws.root(), &source)?;
+    refuse_special(&metadata)?;
+    let target = folder(ws, to_folder)?;
+    let same = |a: &str, b: &str| a == b || (cfg!(windows) && a.to_lowercase() == b.to_lowercase());
+    if metadata.is_dir() && parent.len() >= source.len() && source.iter().zip(&parent).all(|(a, b)| same(a, b)) {
+        return Err("A folder cannot be copied into itself.".into());
+    }
+    let unused = fs::symlink_metadata(ws.root().join(TRASH)).is_err();
+    let bin = trash_directory(ws.root())?;
+    let slot = bin.join(unique_name());
+    fs::create_dir(&slot).map_err(|e| describe("Could not prepare the copy", e))?;
+    let staged = slot.join("copy");
+    let result = (|| {
+        copy_tree(&source_path, &staged, &mut (entries, bytes))?;
+        let mut name = source.last().ok_or("Choose a file or folder.")?.to_string();
+        for _ in 0..1000 {
+            match move_new(&staged, &target.join(&name)) {
+                Ok(()) => {
+                    // Moving a folder needs write access to it, so its own mode comes after that.
+                    #[cfg(unix)]
+                    if metadata.is_dir() { fs::set_permissions(target.join(&name), metadata.permissions()).map_err(|e| describe("The copy is there, but its permissions could not be set", e))?; }
+                    return Ok(parent.iter().copied().chain([name.as_str()]).collect::<Vec<_>>().join("/"));
+                }
+                Err(_) if fs::symlink_metadata(target.join(&name)).is_ok() => name = next_name(&name, metadata.is_dir()),
+                Err(e) => return Err(describe("Could not put the copy in place", e)),
+            }
+        }
+        Err("There are too many copies with this name.".into())
+    })();
+    // Only TX's own unfinished copy can be in here.
+    let _ = fs::remove_dir_all(&slot);
+    // A copy alone should not leave a trash folder in the project. One with anything in it stays.
+    if unused && fs::read_dir(&bin).is_ok_and(|items| items.flatten().all(|i| i.file_name() == ".gitignore")) {
+        let _ = fs::remove_file(bin.join(".gitignore"));
+        if fs::remove_dir(&bin).is_err() {
+            // Another window began to use it.
+            let _ = trash_directory(ws.root());
+        }
+    }
+    result
+}
+fn copy_tree(from: &Path, to: &Path, left: &mut (usize, u64)) -> Result<(), String> {
+    let failed = |e| describe("Could not copy this entry", e);
+    let mut pending = vec![(from.to_path_buf(), to.to_path_buf())];
+    let mut folders = vec![];
+    while let Some((from, to)) = pending.pop() {
+        let metadata = fs::symlink_metadata(&from).map_err(failed)?;
+        let name = || from.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        if is_link(&metadata) {
+            return Err(format!("This folder contains a link ({}), which TX does not copy.", name()));
+        }
+        refuse_special(&metadata)?;
+        refuse_git(&name())?;
+        left.0 = left.0.checked_sub(1).ok_or("This folder has too many files to copy here.")?;
+        if metadata.is_dir() {
+            fs::create_dir(&to).map_err(failed)?;
+            folders.push((to.clone(), metadata.permissions()));
+            for item in fs::read_dir(&from).map_err(failed)? {
+                let item = item.map_err(failed)?;
+                pending.push((item.path(), to.join(item.file_name())));
+            }
+        } else {
+            left.1 = left.1.checked_sub(metadata.len()).ok_or("This is too large to copy here.")?;
+            fs::copy(&from, &to).map_err(failed)?;
+        }
+    }
+    // Last, and inner ones first: a folder may not allow writing. Windows folders inherit theirs.
+    #[cfg(unix)]
+    for (folder, permissions) in folders.into_iter().skip(1).rev() {
+        fs::set_permissions(folder, permissions).map_err(failed)?;
+    }
+    #[cfg(not(unix))]
+    drop(folders);
+    Ok(())
+}
+
 /// Move an entry to `.lean-ide-trash/<unique>/<original name>` and return that relative path.
 /// Nothing is deleted; pass the result to `rename` to recover the item.
 pub fn trash(ws: &Workspace, path: &str) -> Result<String, String> {
@@ -1359,6 +1476,54 @@ mod tests {
         link_new(&f.path("a"), &f.path("c")).unwrap();
         assert_eq!(f.text("c"), "a");
         assert!(!f.path("a").exists());
+    }
+
+    #[test]
+    fn copies_get_free_names_and_leave_nothing_unfinished() {
+        let f = Fixture::new();
+        f.write("a.txt", "one");
+        f.write("src/deep/b.rs", "two");
+        assert_eq!(copy(&f.ws, "a.txt", "src").unwrap(), "src/a.txt");
+        for name in ["a copy.txt", "a copy 2.txt", "a copy 3.txt"] {
+            assert_eq!(copy(&f.ws, "a.txt", "").unwrap(), name);
+            assert_eq!(f.text(name), "one");
+        }
+        assert_eq!(copy(&f.ws, "a copy.txt", "").unwrap(), "a copy 4.txt");
+        assert_eq!(copy(&f.ws, "src", "").unwrap(), "src copy");
+        assert_eq!(f.text("src copy/deep/b.rs"), "two");
+        assert_eq!((next_name(".env", false), next_name("v1.2", true)), (".env copy".into(), "v1.2 copy".into()));
+        for into in ["src", "src/deep"] {
+            assert!(copy(&f.ws, "src", into).unwrap_err().contains("into itself"));
+        }
+        assert!(copy(&f.ws, "a.txt", "a.txt").is_err() && copy(&f.ws, "gone", "").is_err());
+        for bad in BAD {
+            assert!(copy(&f.ws, bad, "src").is_err(), "{bad}");
+            assert!(bad.is_empty() || copy(&f.ws, "a.txt", bad).is_err(), "{bad}");
+        }
+        f.write("repo/.git/config", "x");
+        assert!(copy(&f.ws, "repo", "src").is_err());
+        assert!(copy_within(&f.ws, "src", "", 2, 100).is_err() && copy_within(&f.ws, "a.txt", "", 9, 2).is_err());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            f.write("private/in/x", "x");
+            for (name, mode) in [("private/in", 0o500), ("private", 0o700)] { fs::set_permissions(f.path(name), fs::Permissions::from_mode(mode)).unwrap(); }
+            assert_eq!(copy(&f.ws, "private", "").unwrap(), "private copy");
+            for (name, mode) in [("private copy", 0o700), ("private copy/in", 0o500)] { assert_eq!(fs::metadata(f.path(name)).unwrap().permissions().mode() & 0o777, mode, "{name}"); }
+            for name in ["private/in", "private copy/in"] { fs::set_permissions(f.path(name), fs::Permissions::from_mode(0o700)).unwrap(); }
+            f.write("linked/x", "x");
+            std::os::unix::fs::symlink("/etc", f.path("linked/etc")).unwrap();
+            assert!(copy(&f.ws, "linked", "src").unwrap_err().contains("link"));
+            assert!(copy(&f.ws, "a.txt", "linked/etc").is_err() && folder(&f.ws, "linked/etc").is_err());
+        }
+        assert!(!f.path("src/repo").exists() && !f.path("src/linked").exists());
+        assert!(!f.path(TRASH).exists());
+        // A trash the user already has keeps what is in it.
+        let kept = trash(&f.ws, "a copy.txt").unwrap();
+        copy(&f.ws, "a.txt", "src").unwrap();
+        assert_eq!(f.text(&kept), "one");
+        assert_eq!(fs::read_dir(f.path(TRASH)).unwrap().count(), 2);
+        assert!(folder(&f.ws, "src").is_ok() && folder(&f.ws, "").is_ok() && folder(&f.ws, "a.txt").is_err());
     }
 
     #[test]

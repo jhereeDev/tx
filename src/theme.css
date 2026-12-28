@@ -162,3 +162,22 @@ dialog[open]{animation:rise .14s ease-out}@keyframes rise{from{opacity:0;transfo
 .ask-who{display:flex;flex-wrap:wrap;gap:8px 18px;border:0;margin:0;padding:0}.ask-who legend{padding:0 0 8px;font-size:12px;color:var(--muted)}.asks input[type=checkbox]{width:16px;height:16px;flex:none}.ask-who label,.plan-days label{display:inline-flex;flex-direction:row;align-items:center;gap:7px;margin:0}.asks article{display:grid;gap:10px;padding:10px 12px;background:var(--raised)}.asks article header{display:flex;gap:12px;justify-content:space-between;align-items:baseline}.asks article header strong{overflow-wrap:anywhere}.asks article header span{color:var(--muted);flex-shrink:0}.asks article p{margin:0}.asks article[data-on=false]>header{opacity:.7}
 .ask-answers{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:10px}.ask-answers section{display:flex;flex-direction:column;gap:8px;min-width:0;padding:10px;background:var(--bg)}.ask-answers pre{margin:0;max-height:320px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-family:inherit;font-size:13px;line-height:1.55;padding:0}.ask-answers section .team-actions{margin-top:auto}.ask-answers [data-state=failed] small,.ask-answers [data-state=missed] small,.ask-answers [data-state=interrupted] small{color:var(--yellow)}.ask-run select{max-width:220px}
 .plan-form{display:grid;gap:12px;padding-top:12px;border-top:1px solid var(--border)}.plan-when{display:flex;flex-wrap:wrap;gap:14px;align-items:end}.plan-days{display:flex;flex-wrap:wrap;gap:6px 14px;padding-bottom:9px}
+.agents-account-permission{min-width:0;margin:0}
+.agents-account-permission select{max-width:100%}
+.profile-advanced{grid-column:1/-1;min-width:0}
+.profile-advanced>summary{cursor:pointer}
+.profile-advanced[open]>summary{margin-bottom:8px}
+/* The terminal panel beside the editor, or under the sidebar as well. */
+.workbench[data-panel=right]{flex-direction:row}.workbench[data-panel=left]{flex-direction:row-reverse}
+.workbench:is([data-panel=left],[data-panel=right])>:not(.splitter,#terminal-panel){flex:1 1 0;min-width:0}
+.workbench:is([data-panel=left],[data-panel=right])>#terminal-panel{height:auto}
+.workbench.terminal-maximized>#terminal-panel{width:100%!important}
+.layout.panel-justify{display:grid;grid-template-columns:auto auto minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto auto}
+.layout.panel-justify>.workbench{display:contents}
+.layout.panel-justify>.workbench>*{grid-column:3;grid-row:1;min-width:0;min-height:0}
+.layout.panel-justify>.workbench>#terminal-resize{grid-column:1/-1;grid-row:2}
+.layout.panel-justify>.workbench>#terminal-panel{grid-column:1/-1;grid-row:3}
+/* Beside the editor there is too little width for tabs and buttons in one row. */
+.workbench:is([data-panel=left],[data-panel=right]):not(.terminal-maximized) .terminal-toolbar{height:auto;flex-wrap:wrap;gap:0 10px}
+.workbench:is([data-panel=left],[data-panel=right]):not(.terminal-maximized) .terminal-toolbar>.terminal-tabs{flex:1 0 100%}
+.workbench:is([data-panel=left],[data-panel=right]):not(.terminal-maximized) .terminal-toolbar>.terminal-actions{height:35px;margin-left:auto;max-width:100%}

@@ -17,6 +17,9 @@ test('AI status follows markers the CLIs really show',()=>{
  // Permission question of an MCP tool, both CLIs.
  expect(at(' Do you want to proceed?\n ❯ 1. Yes\n   3. No\n tab to amend · esc to cancel')).toBe('waiting');
  expect(at('  Allow the spike MCP server to run tool "ping"?\n  › 1. Allow\n    4. Cancel\n  enter to submit | esc to cancel')).toBe('waiting');
+ // Captured from Grok 2.0.25: the title while it works, its first question, and its message box.
+ for(const title of ['| - Waiting for response… - grok','/ - Thinking - grok','- - Thinking - grok','\\ - Running user_prompt_submit hook… - grok'])expect(at('',title)).toBe('working');
+ expect(at('Do you trust the contents of this directory?\n Yes, proceed y\n No, quit n','grok')).toBe('waiting');expect(at('Worked for 17s\n│ > │','grok')).toBe('ready');expect(at(' | Resuming session…\n│ > │','grok')).toBe('working');
  // Nothing recognised is not the same as ready.
  expect(at('* a plain list item\n• another one')).toBe('unknown');expect(at('')).toBe('unknown');
 });

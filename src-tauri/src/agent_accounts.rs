@@ -44,10 +44,10 @@ impl Account {
         };
         if self.permissions == "bypass" {
             args.push(
-                if self.provider == "claude" {
-                    "--dangerously-skip-permissions"
-                } else {
-                    "--yolo"
+                match self.provider.as_str() {
+                    "claude" => "--dangerously-skip-permissions",
+                    "grok" => "--always-approve",
+                    _ => "--yolo",
                 }
                 .into(),
             );
@@ -124,7 +124,7 @@ fn cli_path(a: &Account) -> Option<String> {
     Some(normalized)
 }
 fn check_aliases(accounts: &[Account], a: &Account) -> Result<(), String> {
-    if !matches!(a.provider.as_str(), "codex" | "claude") {
+    if !crate::agent_cli::is_cli(&a.provider) {
         return Ok(());
     }
     for b in accounts.iter().filter(|b| {
@@ -194,7 +194,7 @@ fn validate(a: &Account) -> Result<(), String> {
     if a.name.trim().is_empty() || a.name.len() > 128 || a.name.chars().any(char::is_control) {
         return Err("Invalid account name".into());
     }
-    let cli = matches!(a.provider.as_str(), "codex" | "claude");
+    let cli = crate::agent_cli::is_cli(&a.provider);
     if !cli
         && !matches!(
             a.provider.as_str(),

@@ -1,3 +1,4 @@
+import {isAiCommand} from './launch';
 import {invoke} from '@tauri-apps/api/core';
 import {createDialog} from './ui';
 import type {Item} from './terminals';
@@ -30,7 +31,7 @@ export function createUsage(button:HTMLButtonElement,hooks:{sessions:()=>Item[];
   }
  }
  async function update(){
-  if(busy)return;const open=hooks.sessions().filter(t=>t.running&&t.launched&&!t.profile.login&&['claude','codex'].includes(t.profile.command));
+  if(busy)return;const open=hooks.sessions().filter(t=>t.running&&t.launched&&!t.profile.login&&isAiCommand(t.profile.command));
   if(!open.length){if(accounts.length){accounts=[];paint();}return;}
   busy=true;
   try{
@@ -43,7 +44,7 @@ export function createUsage(button:HTMLButtonElement,hooks:{sessions:()=>Item[];
  function show(){
   const body=document.createElement('div');body.className='usage';
   repaint=()=>{
-   body.replaceChildren();if(!accounts.length)body.textContent='No numbers yet. They appear after the first answer of an open Claude or Codex terminal. If you made your own Claude status line, TX leaves it alone and shows nothing for Claude.';
+   body.replaceChildren();if(!accounts.length)body.textContent='No numbers yet. They appear after the first answer of an open AI terminal. If you made your own Claude status line, TX leaves it alone and shows nothing for Claude.';
    for(const a of accounts){
     const card=document.createElement('section'),head=document.createElement('header'),name=document.createElement('strong'),age=document.createElement('span');name.textContent=a.names.join(', ');
     const minutes=Math.max(0,Math.round((Date.now()/1000-a.at)/60));age.textContent=a.until?`Limit reached · resets ${clock(a.until)}`:minutes?`Reported ${minutes<120?`${minutes} min`:`${Math.round(minutes/60)} h`} ago`:'Reported just now';head.append(name,age);card.append(head);

@@ -1,3 +1,4 @@
+import {isAiCommand} from './launch';
 import {invoke} from '@tauri-apps/api/core';
 import {createDialog} from './ui';
 import type {Item,createTerminals} from './terminals';
@@ -21,7 +22,7 @@ export function createTerminalContinuity(terminals:ReturnType<typeof createTermi
   // Once stored these are no longer ours to send: another window may have deleted or replaced them since.
   sent.forEach(id=>touched.delete(id));gone.forEach(id=>removed.delete(id));}
  function capture(item:Item,screen:string,force=false){
-  if(!force&&disabled.has(item.id)||item.profile.login||!['claude','codex'].includes(item.profile.command)||!item.workspace)return Promise.resolve();
+  if(!force&&disabled.has(item.id)||item.profile.login||!isAiCommand(item.profile.command)||!item.workspace)return Promise.resolve();
   const run=async()=>{
    if(!force&&disabled.has(item.id))return;
    await ensure();const old=records.find(r=>r.id===item.id&&r.workspace===item.workspace);
@@ -49,9 +50,9 @@ export function createTerminalContinuity(terminals:ReturnType<typeof createTermi
   await chain.catch(()=>{}).then(async()=>{const own=records.filter(r=>touched.has(r.id));loaded=undefined;await ensure();const has=new Set(own.map(r=>r.id));records=[...own,...records.filter(r=>!has.has(r.id)&&!removed.has(r.id))].sort((a,b)=>b.updated-a.updated).slice(0,LIMIT);});
   const named=from===undefined?undefined:terminals.sessions().find(t=>t.id===from&&t.workspace===hooks.workspace());
   if(from!==undefined&&!named){hooks.notice('That terminal is no longer open. Use Switch AI to continue from its saved handoff.',true);return;}
-  const active=named??terminals.active(),initial=active&&!active.profile.login&&['claude','codex'].includes(active.profile.command)?active:undefined,workspace=hooks.workspace();
+  const active=named??terminals.active(),initial=active&&!active.profile.login&&isAiCommand(active.profile.command)?active:undefined,workspace=hooks.workspace();
   if(initial)await capture(initial,terminals.snapshot(initial.id),true);
-  const matching=records.filter(r=>r.workspace===workspace);if(!matching.length){hooks.notice('Start Claude or Codex in a terminal first. TX saves local recovery checkpoints as output arrives.');return;}
+  const matching=records.filter(r=>r.workspace===workspace);if(!matching.length){hooks.notice('Start an AI in a terminal first. TX saves local recovery checkpoints as output arrives.');return;}
   const body=document.createElement('div');body.className='terminal-continuity';
   const history=document.createElement('select');history.setAttribute('aria-label','Saved handoff');
   for(const record of matching){const option=document.createElement('option');option.value=String(record.id);option.textContent=`${record.label} · ${new Date(record.updated).toLocaleString()} · ${record.summary?'agent handoff + recovery':'recovery only'}`;history.append(option);}
@@ -64,7 +65,7 @@ export function createTerminalContinuity(terminals:ReturnType<typeof createTermi
   const text=document.createElement('textarea');text.setAttribute('aria-label','Handoff preview');text.rows=13;text.maxLength=64000;text.value=prompt(record).slice(0,64000);let originalPreview=text.value;body.append(text);
   history.onchange=()=>{record=matching.find(r=>r.id===Number(history.value))!;text.value=prompt(record).slice(0,64000);originalPreview=text.value;explainCheckpoint();text.setSelectionRange(0,0);text.scrollTop=0;source=selectedSource();const switchButton=document.getElementById('handoff-switch');if(switchButton)switchButton.textContent=source?'Stop source & open selected AI':'Open selected AI';};
   if(initial){const auto=document.createElement('label'),check=document.createElement('input');check.type='checkbox';check.checked=!disabled.has(initial.id);check.onchange=()=>{if(check.checked)disabled.delete(initial.id);else disabled.add(initial.id);};auto.append(check,' Keep local recovery snapshots for this terminal');body.append(auto);}
-  const profiles=(await hooks.profiles()).filter(p=>['claude','codex'].includes(p.command)&&!p.login);
+  const profiles=(await hooks.profiles()).filter(p=>isAiCommand(p.command)&&!p.login);
   const target=document.createElement('select');target.setAttribute('aria-label','Continue with AI');
   for(const p of profiles){const option=document.createElement('option');option.value=p.id;const taken=!!p.accountId&&terminals.sessions().some(t=>t.id!==initial?.id&&(t.running||t.starting)&&t.profile.accountId===p.accountId);option.textContent=[p.label,taken?'already open':'',hooks.usage?.(p.label)||(p.accountId?'usage not known':'')].filter(Boolean).join(' · ');target.append(option);}
   if(from===undefined)target.value=(profiles.find(p=>p.command!==record.provider)??profiles[0])?.id??'';

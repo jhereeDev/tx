@@ -1,3 +1,4 @@
+import {bindContextMenu,openContextMenu,contextMenuOpen,type ContextEntry} from './context-menu';
 import { invoke, Channel, isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { open } from '@tauri-apps/plugin-dialog';
@@ -16,7 +17,7 @@ import {createDialog} from './ui';
 import {createPalette,type Command} from './palette';
 import {createToasts} from './toasts';
 import {recentProjects,rememberProject,forgetProject,projectName,projectPlace} from './projects';
-import {isAi,launchSet,chooseLaunch,includeInLaunch} from './launch';
+import {isAi,launchSet,chooseLaunch,includeInLaunch,isAiCommand} from './launch';
 import {loadSession,saveSession,reopens,setReopens,sameTerminal,type SavedTerminal} from './session';
 import {createTalk} from './talk';
 import {createSince} from './since';
@@ -119,7 +120,7 @@ function forgetSaved(project:string,entries:SavedTerminal[]){
  notReopened=notReopened.filter(k=>!entries.some(e=>sameTerminal(e,k)));rememberTerminals();
 }
 let agents:ReturnType<typeof import('./agents-view').createAgentsView>|undefined;let accountProfiles:import('./settings').Profile[]=[];
-const explorer=createExplorer($('file-list'),{list:path=>invoke('list_directory',{path}),open:entry=>void showFile(entry.path,false),menu:(entry,target)=>void fileMenu(entry,target),select:path=>{directory=path;}});
+const explorer=createExplorer($('file-list'),{list:path=>invoke('list_directory',{path}),open:entry=>void showFile(entry.path,false),menu:(entry,target,event)=>void fileMenu(entry,target,event),key:(entry,event)=>fileKey(entry,event),select:path=>{directory=path;}});
 const filePathSuggestions=attachSuggestions($<HTMLInputElement>('file-path-input'),[]);
 let mode: 'files' | 'changes' = 'files';
 let session: number | null = null;
@@ -174,11 +175,11 @@ function editorChanged() {
   if(active)explorer.setActive(active.path);
   $('editor-tabs').replaceChildren();
   for (const tab of tabs) {
-    const holder = document.createElement('div'); holder.className = `editor-tab${tab === active ? ' active' : ''}`;
+    const holder = document.createElement('div'); holder.className = `editor-tab${tab === active ? ' active' : ''}`;holder.dataset.editorKey=tab.key;
     const select = document.createElement('button'); select.setAttribute('role', 'tab'); select.setAttribute('aria-selected', String(tab === active));
     select.title = tab.path; select.textContent = `${tab.path.split('/').pop()}${tab.diff ? ' (diff)' : ''}${tab.dirty ? ' ●' : ''}${saves.has(tab.key) ? ' …' : ''}`;
     select.prepend(fileIcon(tab.path));
-    select.onclick = () => activateFile(tab.key);
+    select.onclick = () => activateFile(tab.key);bindContextMenu(select,()=>editorTabMenu(tab.key));
     const close = document.createElement('button'); close.className = 'tab-close'; close.append(uiIcon('close')); close.setAttribute('aria-label', `Close ${tab.path}${tab.diff ? ' diff' : ''}`); close.onclick = () => closeTab(tab.key);
     holder.append(select, close); $('editor-tabs').append(holder);
   }
@@ -203,13 +204,42 @@ function confirmDiscard(path: string, action='Discard changes', title='Discard u
   }).finally(() => { discardPrompt = undefined; });
   return discardPrompt;
 }
-async function closeTab(key = editor?.current()) {
-  if (!key || closing || switching) return;
-  if (saves.has(key)) { notice('Wait for this file to finish saving.', true); return; }
-  const snapshot = editor?.snapshot(key); if (!snapshot) return;
-  if (snapshot.dirty && !(await confirmDiscard(snapshot.path))) return;
-  if (closing || switching || saves.has(key) || editor?.snapshot(key)?.version !== snapshot.version) return;
-  sourceRequest++; editor?.close(key);
+async function closeTab(key = editor?.current()) {return key?closeEditorTabs([key]):false;}
+async function closeEditorTabs(keys:string[],openedRoot=root):Promise<boolean>{
+ if(closing||switching||root!==openedRoot)return false;
+ const snapshots=keys.map(key=>editor?.snapshot(key)).filter((s):s is NonNullable<typeof s>=>!!s);
+ if(!snapshots.length)return false;
+ if(snapshots.some(s=>saves.has(s.key))){notice('Wait for these files to finish saving.',true);return false;}
+ const changed=snapshots.filter(s=>s.dirty);
+ if(changed.length&&!(await confirmDiscard(changed.map(s=>s.path).join('\n'))))return false;
+ if(closing||switching||root!==openedRoot||snapshots.some(s=>saves.has(s.key)||editor?.snapshot(s.key)?.version!==s.version))return false;
+ sourceRequest++;for(const snapshot of snapshots)editor?.close(snapshot.key);
+ if(editor?.current())editor.focus();else{$('editor-tabs').tabIndex=0;$('editor-tabs').focus();}
+ return true;
+}
+function filePathText(openedRoot:string,path:string,relative=false){
+ if(relative)return path||'.';
+ const linux=/^wsl:\/\/[^/]+(\/.*)$/.exec(openedRoot);
+ if(linux)return linux[1].replace(/\/+$/,'')+(path?'/'+path:'');
+ const separator=openedRoot.startsWith('/')?'/':'\\';
+ return openedRoot.replace(/[\\/]+$/,'')+(path?separator+path.replaceAll('/',separator):'');
+}
+function editorTabMenu(key:string){
+ const openedRoot=root,ordered=editor?.tabs().map(t=>t.key)??[],index=ordered.indexOf(key),tab=editor?.tabs().find(t=>t.key===key);
+ if(!tab)return;
+ const valid=()=>root===openedRoot&&!switching&&!closing&&!!editor?.snapshot(key);
+ const close=(keys:string[])=>({enabled:()=>valid()&&keys.some(key=>!!editor?.snapshot(key)),run:()=>closeEditorTabs(keys,openedRoot)});
+ return {label:'Editor tab actions',notice:(error:unknown)=>notice(error,true),restoreFocus:()=>{
+  const holder=[...$('editor-tabs').querySelectorAll<HTMLElement>('[data-editor-key]')].find(row=>row.dataset.editorKey===key);
+  if(holder)holder.querySelector<HTMLButtonElement>('[role=tab]')?.focus();else if(editor?.current())editor.focus();else{$('editor-tabs').tabIndex=0;$('editor-tabs').focus();}
+ },items:[
+  {id:'tab-close',label:'Close',shortcut:'Ctrl+W',...close([key])},
+  {id:'tab-close-others',label:'Close Others',...close(ordered.filter(other=>other!==key))},
+  {id:'tab-close-right',label:'Close to the Right',...close(ordered.slice(index+1))},
+  {id:'tab-close-all',label:'Close All',...close(ordered)},
+  {separator:true},
+  {id:'tab-copy-path',label:'Copy Path',enabled:valid,run:()=>navigator.clipboard.writeText(filePathText(openedRoot,tab.path))}
+ ] as ContextEntry[]};
 }
 /** Ask once about everything that leaving this project affects. */
 async function leaveProject(next?: string): Promise<'here'|'window'|false> {
@@ -583,14 +613,21 @@ const appSettings = createSettings(value=>{
 $('vim-mode').onclick=()=>void appSettings.setVimMode(!appSettings.get().editor?.vimMode).catch(e=>notice(e,true));
 let continuity:ReturnType<typeof createTerminalContinuity>|undefined;
 const terminals=createTerminals($('terminal'),$('terminal-tabs'),{
+ onNewTerminal:()=>start(),canStart:()=>!!root&&!switching&&!closing&&!wslDisconnected,
+ onToggleMaximized:()=>{layout.toggleTerminalMaximized();fitTerminal();},isMaximized:()=>$('terminal-panel').parentElement!.classList.contains('terminal-maximized'),
+ panel:()=>layout.panel(),onMovePanel:placePanel,onAlignPanel:alignment=>{unmaximize();layout.alignPanel(alignment);},onHidePanel:()=>$('hide-terminal').click(),
+ canSplitAccount:item=>splitAccountProfiles(item).length>0,onSplitAccount:item=>splitAccount(item),
  openSite:url=>void site.open(url),
  picture:(item,file)=>{if(file.size>10*1024*1024){notice('Pictures can be up to 10 MB.',true);return;}const reader=new FileReader();reader.onload=()=>void givePicture(item.id,{data:String(reader.result).split(',')[1]});reader.readAsDataURL(file);},
   workspace:()=>root,checkpoint:(item,text)=>continuity?.capture(item,text),
-  gridOpened:()=>layout.makeGridRoom(),notice,status:(item,previous)=>aiStatusChanged(item,previous),exited:item=>terminalExited(item),asked:item=>{board.asked(item);if(item.launched&&['claude','codex'].includes(item.profile.command)&&!aiSessions().some(t=>t.status==='working'))return sinceView.automatic(item.profile.label);},reopen:item=>void reopenAi(item),conversation:item=>void noteConversation(item),confirm:message=>confirmDiscard(message,'Continue','Confirm terminal action'),openFile:(path,line)=>{const clean=path.replaceAll('\\','/');const prefix=(root.startsWith('wsl://')?root.slice(root.indexOf('/',6)):root.replace(/^\\\\\?\\/,'')).replaceAll('\\','/');const relative=clean.startsWith(prefix+'/')?clean.slice(prefix.length+1):clean;void showFile(relative,false).then(()=>{if(editor?.snapshot()?.path===relative)editor.goTo(line??1);});},
+  gridOpened:()=>layout.makeGridRoom(),notice,status:(item,previous)=>aiStatusChanged(item,previous),exited:item=>terminalExited(item),asked:item=>{board.asked(item);if(item.launched&&isAiCommand(item.profile.command)&&!aiSessions().some(t=>t.status==='working'))return sinceView.automatic(item.profile.label);},reopen:item=>void reopenAi(item),conversation:item=>void noteConversation(item),confirm:message=>confirmDiscard(message,'Continue','Confirm terminal action'),openFile:(path,line)=>{const clean=path.replaceAll('\\','/');const prefix=(root.startsWith('wsl://')?root.slice(root.indexOf('/',6)):root.replace(/^\\\\\?\\/,'')).replaceAll('\\','/');const relative=clean.startsWith(prefix+'/')?clean.slice(prefix.length+1):clean;void showFile(relative,false).then(()=>{if(editor?.snapshot()?.path===relative)editor.goTo(line??1);});},
   changed:()=>{continuity?.changed();rememberTerminals();const item=terminals.active();session=terminals.anyRunning()?item?.id??-1:null;starting=!!item?.starting;$('terminal-empty').hidden=terminals.count()>0;$('session-detail').textContent=`${terminals.count()} terminal tabs`;buttons();},
   activity:()=>{if(watchAvailable||!root)return;const now=Date.now();clearTimeout(agentRefreshTimer);const refreshNow=()=>{lastAgentRefresh=Date.now();void reloadActive(true);void refresh();};if(now-lastAgentRefresh>3000)refreshNow();else agentRefreshTimer=window.setTimeout(refreshNow,750);},
 },appSettings.get);
 const recovery=createRecovery(()=>root?{version:1,root,active:editor?.current()??'',tabs:editor?.recovery()??[]}:undefined,notice);
+/** Moving a maximized panel shows it at its new place, as in VS Code. */
+function unmaximize(){if($('terminal-panel').parentElement!.classList.contains('terminal-maximized')){layout.toggleTerminalMaximized(false);fitTerminal();}}
+function placePanel(position:'left'|'right'|'bottom'){unmaximize();layout.movePanel(position);}
 function fitTerminal(){
  terminals.fit();
  const button=$('maximize-terminals'),maximized=$('terminal-panel').parentElement!.classList.contains('terminal-maximized');
@@ -599,6 +636,24 @@ function fitTerminal(){
  button.title=maximized?'Restore terminal layout':'Maximize terminals';
 }
 function queueResize(){terminals.fit();rememberTerminals();}
+function splitAccountProfiles(item:import('./terminals').Item){
+ return availableProfiles(appSettings.get()).filter(profile=>profile.accountId&&profile.accountId!==item.profile.accountId&&
+  (item.profile.accountId||profile.command!==item.profile.command)&&!profile.login&&!profile.copy&&
+  !terminals.sessions().some(other=>other.profile.accountId===profile.accountId&&(other.running||other.starting||other.cleanupConfirmed===false)));
+}
+async function splitAccount(item:import('./terminals').Item){
+ if(item.removed||item.workspace!==root||switching||closing)return;
+ const openedRoot=root,choices=splitAccountProfiles(item);if(!choices.length){notice('Choose another available account to split this AI terminal.',true);return;}
+ const field=document.createElement('label');field.className='ax-field';field.textContent='Account for the new terminal';const select=document.createElement('select');field.append(select);
+ for(const profile of choices){const option=document.createElement('option');option.value=profile.id;option.textContent=profile.label;select.append(option);}
+ const dialog=createDialog({title:'Split Terminal',description:'The new terminal uses a different account and starts a new conversation.',body:field,actions:[
+  {id:'terminal-split-cancel',label:'Cancel',cancel:true},
+  {id:'terminal-split-start',label:'Split',run:async()=>{
+   if(root!==openedRoot||switching||closing||item.removed)throw Error('The terminal or project changed.');
+   const profile=splitAccountProfiles(item).find(p=>p.id===select.value);if(!profile)throw Error('That account is no longer available.');
+   const fresh=await terminals.spawn(profile);if(fresh?.running&&!fresh.removed&&root===openedRoot)terminals.arrange('columns');
+  }}],onClose:()=>dialog.destroy()});dialog.open(select);
+}
 async function start(){if(previewGuard()||!root||switching||closing)return;const profile=availableProfiles(appSettings.get()).find(p=>p.id===$<HTMLSelectElement>('profile').value);if(profile)await terminals.spawn(profile);}
 async function stop(){await terminals.stop();}
 const layout = initLayout({ container: $('layout'), sidebar: $('sidebar'), sidebarHandle: $('sidebar-resize'), terminal: $('terminal-panel'), terminalHandle: $('terminal-resize'), onResize: fitTerminal, onResizeEnd: queueResize });
@@ -658,7 +713,7 @@ $('source').addEventListener('focusin', event => { if ((event.relatedTarget as H
 window.addEventListener('focus', () => void reloadActive(true));
 window.addEventListener('beforeunload', event => { if (!allowUnload && (dirty() || saves.size)) { event.preventDefault(); event.returnValue = ''; } });
 window.addEventListener('keydown', event => {
-  if (document.querySelector('dialog[open]')) return;
+  if (document.querySelector('dialog[open]')||contextMenuOpen()) return;
   // These work everywhere, including inside a terminal, like tmux bindings.
   if (!event.isComposing && !event.altKey) {
     const plain = !event.ctrlKey && !event.metaKey && !event.shiftKey, combo = (event.ctrlKey || event.metaKey) && event.shiftKey ? event.key.toLowerCase() : '';
@@ -787,7 +842,7 @@ function closeAffectedTabs(path:string){
   const prefix=pathKey(path);
   for(const tab of editor?.tabs()??[])if(tab.path===prefix||tab.path.startsWith(prefix+'/'))editor?.close(tab.key);
 }
-async function fileOperation(kind:'file'|'folder'|'rename'|'saveas',from=''){
+async function fileOperation(kind:'file'|'folder'|'rename'|'saveas',from='',parent=directory){
  if(!root||switching||closing)return;const openedRoot=root;
  const draft=kind==='saveas'?editor?.snapshot():undefined;
  if(kind==='saveas'&&(!draft||draft.reason||saves.size))return;
@@ -797,7 +852,7 @@ async function fileOperation(kind:'file'|'folder'|'rename'|'saveas',from=''){
  dialog.addEventListener('close',()=>dialog.removeEventListener('cancel',preventCancel),{once:true});
  $('file-dialog-title').textContent=kind==='saveas'?'Save a copy':kind==='rename'?'Rename or move':'Create '+kind;
  $('file-dialog-submit').textContent=kind==='saveas'?'Save copy':kind==='rename'?'Rename':'Create';$('file-dialog-error').textContent='';
- $<HTMLInputElement>('file-path-input').value=from|| (directory?directory+'/':'');
+ $<HTMLInputElement>('file-path-input').value=from|| (parent?parent+'/':'');
  $('file-dialog-cancel').onclick=()=>{if(!busy)dialog.close();};
  $('file-dialog-submit').onclick=async()=>{
   if(busy||switching||closing||root!==openedRoot)return;
@@ -805,7 +860,7 @@ async function fileOperation(kind:'file'|'folder'|'rename'|'saveas',from=''){
   const path=$<HTMLInputElement>('file-path-input').value.trim();busy=true;switching=true;$('source').inert=true;buttons();
   $<HTMLButtonElement>('file-dialog-submit').disabled=true;
   try{
-   if(kind==='rename'){await invoke('rename_entry',{workspaceRoot:openedRoot,from,to:path});languageClient?.filesChanged([from,path]);closeAffectedTabs(from);}
+   if(kind==='rename'){await invoke('rename_entry',{workspaceRoot:openedRoot,from,to:path});unmark(from);languageClient?.filesChanged([from,path]);closeAffectedTabs(from);}
    else {
     if(!draft||!createdCopies.has(path)){await invoke('create_entry',{workspaceRoot:openedRoot,path,directory:kind==='folder'});if(draft)createdCopies.add(path);}
     if(draft){const warning=await invoke<string|null>('save_file',{workspaceRoot:openedRoot,path,expected:'',text:draft.text});if(warning)saveWarning(warning);if(editor?.snapshot(draft.key)?.version===draft.version)editor.close(draft.key);}
@@ -820,38 +875,86 @@ async function fileOperation(kind:'file'|'folder'|'rename'|'saveas',from=''){
  filePathSuggestions.update([...quickPaths,...explorer.paths()]);dialog.showModal();$<HTMLInputElement>('file-path-input').focus();
 }
 $('new-file').onclick=()=>void fileOperation('file');$('new-folder').onclick=()=>void fileOperation('folder');
-const menu=document.createElement('dialog');menu.id='file-menu';menu.setAttribute('role','menu');menu.setAttribute('aria-labelledby','file-menu-name');menu.innerHTML='<h2 id="file-menu-name"></h2><button id="folder-expand">Expand folder</button><button id="folder-focus">Focus this folder</button><button id="folder-root">Open as workspace…</button><button id="entry-open">Open in editor</button><button id="file-viewer">Open viewer</button><button id="file-rename">Rename / move…</button><button id="file-trash">Move to workspace Trash…</button><button id="file-menu-close">Cancel</button>';document.body.append(menu);
-async function fileMenu(entry:Entry,target?:HTMLElement){
- if(switching||closing)return;const openedRoot=root;
- for(const button of menu.querySelectorAll('button'))button.setAttribute('role','menuitem');
- $('file-menu-name').textContent=entry.path;
- for(const id of ['folder-expand','folder-focus','folder-root'])$(id).hidden=!entry.directory;
- $('entry-open').hidden=entry.directory;
- $('entry-open').onclick=()=>{menu.close();void showFile(entry.path,false);};
- $('folder-expand').textContent=explorer.expanded(entry.path)?'Collapse folder':'Expand folder';
- $('folder-expand').onclick=()=>{menu.close();void explorer.toggle(entry.path);};
- $('folder-focus').onclick=()=>{menu.close();explorerBase=entry.path;directory=entry.path;void refresh();};
- $('folder-root').onclick=()=>{menu.close();const separator=root.startsWith('wsl://')||root.startsWith('/')?'/':'\\';void chooseWorkspace(root.replace(/[\\/]+$/,'')+separator+entry.path.replaceAll('/',separator));};
-
- $('file-viewer').hidden=entry.directory||!/\.(md|markdown|html?|svg|json|csv|txt|png|jpe?g|gif|webp|ico|pdf)$/i.test(entry.path);
- $('file-viewer').onclick=()=>{menu.close();void showViewer(entry.path);};$('file-menu-close').onclick=()=>menu.close();
- $('file-rename').onclick=()=>{menu.close();void fileOperation('rename',entry.path);};
- $('file-trash').onclick=async()=>{
-  menu.close();
-  if(dirty()||saves.size){notice('Save or close modified files before moving files to Trash.',true);return;}
-  if(!(await confirmDiscard(`Move ${entry.path} to .lean-ide-trash? It will be retained there for recovery.`,'Move to Trash','Move file to workspace Trash?')))return;
-  if(root!==openedRoot||switching||closing||dirty()||saves.size)return;
-  switching=true;$('source').inert=true;buttons();
-  try{const path=await invoke<string>('trash_entry',{workspaceRoot:openedRoot,path:entry.path});languageClient?.filesChanged([entry.path]);closeAffectedTabs(entry.path);await refresh();notice(`Moved to workspace Trash: ${path}`);}
-  catch(e){notice(e,true);}
-  finally{switching=false;$('source').inert=false;buttons();}
- };
- menu.showModal();
- if(target){const rect=target.getBoundingClientRect();menu.style.margin='0';menu.style.left=Math.max(8,Math.min(rect.left,innerWidth-280))+'px';menu.style.top=Math.max(8,Math.min(rect.bottom+4,innerHeight-menu.offsetHeight-8))+'px';}
- menu.querySelector<HTMLButtonElement>('button:not([hidden])')?.focus();
+async function deleteEntry(entry:Entry,openedRoot:string){
+ if(root!==openedRoot||switching||closing)return;
+ if(dirty()||saves.size){notice('Save or close modified files before moving files to Trash.',true);return;}
+ if(!(await confirmDiscard(`Move ${entry.path} to .lean-ide-trash? It will be retained there for recovery.`,'Move to Trash','Move file to workspace Trash?')))return;
+ if(root!==openedRoot||switching||closing||dirty()||saves.size)return;
+ switching=true;$('source').inert=true;buttons();
+ try{const path=await invoke<string>('trash_entry',{workspaceRoot:openedRoot,path:entry.path});unmark(entry.path);languageClient?.filesChanged([entry.path]);closeAffectedTabs(entry.path);await refresh();notice(`Moved to workspace Trash: ${path}`);}
+ catch(error){notice(error,true);}
+ finally{switching=false;$('source').inert=false;buttons();}
 }
-menu.addEventListener('click',e=>{if(e.target===menu){const r=menu.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)menu.close();}});
-menu.addEventListener('keydown',e=>{if(!['ArrowDown','ArrowUp','Home','End'].includes(e.key))return;e.preventDefault();const items=[...menu.querySelectorAll<HTMLButtonElement>('button:not([hidden]):not(:disabled)')];const index=items.indexOf(document.activeElement as HTMLButtonElement);items[e.key==='Home'?0:e.key==='End'?items.length-1:(index+(e.key==='ArrowDown'?1:-1)+items.length)%items.length]?.focus();});
+/** What Cut or Copy marked, for this project only. The system clipboard keeps its text. */
+let fileClip:{root:string;entry:Entry;cut:boolean}|undefined;
+const parentOf=(path:string)=>path.replace(/\/?[^/]+$/,'');
+/** A renamed or deleted entry is no longer what was marked. */
+function unmark(path:string){if(fileClip&&(fileClip.entry.path===path||fileClip.entry.path.startsWith(path+'/')))fileClip=undefined;}
+function markEntry(entry:Entry,cut:boolean){fileClip={root,entry,cut};notice(`${cut?'Cut':'Copied'} ${entry.path}. Choose Paste on a folder.`);}
+async function pasteEntry(folder:string,openedRoot:string){
+ const clip=fileClip;if(!clip||clip.root!==openedRoot||root!==openedRoot||switching||closing)return;
+ const from=clip.entry.path,to=(folder?folder+'/':'')+from.split('/').pop();
+ if(clip.cut&&to===from){fileClip=undefined;return;}
+ if(clip.cut&&(dirty()||saves.size)){notice('Save or close modified files before moving files.',true);return;}
+ switching=true;$('source').inert=true;buttons();
+ try{
+  if(clip.cut){await invoke('rename_entry',{workspaceRoot:openedRoot,from,to});unmark(from);languageClient?.filesChanged([from,to]);closeAffectedTabs(from);await refresh();notice(`Moved to ${to}`);}
+  else{const made=await invoke<string>('copy_entry',{workspaceRoot:openedRoot,from,to:folder});languageClient?.filesChanged([made]);await refresh();notice(`Copied to ${made}`);}
+ }catch(error){notice(error,true);}
+ finally{switching=false;$('source').inert=false;buttons();}
+}
+/** A shell in this folder: the chosen profile when it is a shell, otherwise the first one. */
+async function openInTerminal(folder:string){
+ const shells=availableProfiles(appSettings.get()).filter(p=>!p.accountId&&!isAiCommand(p.command)),chosen=$<HTMLSelectElement>('profile').value;
+ const profile=shells.find(p=>p.id===chosen)??shells[0];if(!profile){notice('Add a shell profile in Settings first.',true);return;}
+ layout.toggleTerminal(true);await terminals.spawn(folder?inPlace(profile,{at:folder}):profile);
+}
+/** The shortcuts VS Code has on a file or folder. */
+function fileKey(entry:Entry,event:KeyboardEvent):boolean{
+ if(event.isComposing||!root||switching||closing)return false;
+ const openedRoot=root,combo=[event.ctrlKey||event.metaKey?'ctrl':'',event.shiftKey?'shift':'',event.altKey?'alt':'',event.key.toLowerCase()].filter(Boolean).join('+');
+ const actions:Record<string,()=>unknown>={
+  'f2':()=>{if(dirty()||saves.size)notice('Save or close modified files before renaming.',true);else return fileOperation('rename',entry.path);},
+  'delete':()=>deleteEntry(entry,openedRoot),'ctrl+x':()=>markEntry(entry,true),'ctrl+c':()=>markEntry(entry,false),
+  'ctrl+v':()=>pasteEntry(entry.directory?entry.path:parentOf(entry.path),openedRoot),
+  'shift+alt+c':()=>navigator.clipboard.writeText(filePathText(openedRoot,entry.path)),
+  'shift+alt+r':()=>invoke('reveal_entry',{workspaceRoot:openedRoot,path:entry.path})};
+ const action=actions[combo];if(!action)return false;
+ void Promise.resolve().then(action).catch(error=>notice(error,true));return true;
+}
+function fileMenu(entry:Entry|undefined,target:HTMLElement,event?:MouseEvent|KeyboardEvent){
+ if(!root||switching||closing)return;
+ const openedRoot=root,path=entry?.path??explorerBase,parent=entry?(entry.directory?entry.path:parentOf(entry.path)):explorerBase;
+ const valid=()=>root===openedRoot&&!switching&&!closing;
+ const items:ContextEntry[]=[];
+ if(!entry||entry.directory)items.push(
+  {id:'entry-new-file',label:'New File...',enabled:valid,run:()=>fileOperation('file','',parent)},
+  {id:'entry-new-folder',label:'New Folder...',enabled:valid,run:()=>fileOperation('folder','',parent)},
+  {separator:true});
+ if(entry)items.push({id:'entry-open',label:'Open',enabled:valid,run:()=>entry.directory?explorer.toggle(entry.path):showFile(entry.path,false)});
+ if(entry&&!entry.directory&&/\.(md|markdown|html?|svg|json|csv|txt|png|jpe?g|gif|webp|ico|pdf)$/i.test(entry.path))items.push({id:'entry-viewer',label:'Open Viewer',enabled:valid,run:()=>showViewer(entry.path)});
+ if(entry?.directory)items.push(
+  {id:'folder-focus',label:'Focus This Folder',enabled:valid,run:()=>{explorerBase=entry.path;directory=entry.path;return refresh();}},
+  {id:'folder-root',label:'Open as Workspace...',enabled:valid,run:()=>{const separator=root.startsWith('wsl://')||root.startsWith('/')?'/':'\\';return chooseWorkspace(root.replace(/[\\/]+$/,'')+separator+entry.path.replaceAll('/',separator));}});
+ items.push({separator:true},
+  {id:'entry-reveal',label:'Reveal in File Explorer',shortcut:'Shift+Alt+R',enabled:()=>valid()&&desktop,run:()=>invoke('reveal_entry',{workspaceRoot:openedRoot,path})},
+  {id:'entry-terminal',label:'Open in Integrated Terminal',enabled:()=>valid()&&desktop&&!wslDisconnected,run:()=>openInTerminal(parent)},
+  {separator:true});
+ if(entry)items.push(
+  {id:'entry-cut',label:'Cut',shortcut:'Ctrl+X',enabled:()=>valid()&&!dirty()&&!saves.size,run:()=>markEntry(entry,true)},
+  {id:'entry-copy',label:'Copy',shortcut:'Ctrl+C',enabled:valid,run:()=>markEntry(entry,false)});
+ if(!entry||entry.directory)items.push({id:'entry-paste',label:'Paste',shortcut:'Ctrl+V',enabled:()=>valid()&&fileClip?.root===openedRoot&&(!fileClip.cut||!dirty()&&!saves.size),run:()=>pasteEntry(parent,openedRoot)});
+ items.push({separator:true},
+  {id:'entry-copy-path',label:'Copy Path',shortcut:'Shift+Alt+C',enabled:valid,run:()=>navigator.clipboard.writeText(filePathText(openedRoot,path))},
+  {id:'entry-copy-relative',label:'Copy Relative Path',enabled:valid,run:()=>navigator.clipboard.writeText(filePathText(openedRoot,path,true))});
+ if(entry)items.push({separator:true},
+  {id:'entry-rename',label:'Rename...',shortcut:'F2',enabled:()=>valid()&&!dirty()&&!saves.size,run:()=>fileOperation('rename',entry.path)},
+  {id:'entry-delete',label:'Delete',shortcut:'Delete',enabled:()=>valid()&&!dirty()&&!saves.size,run:()=>deleteEntry(entry,openedRoot)});
+ openContextMenu({target,items,label:'Explorer actions',point:event instanceof MouseEvent?{x:event.clientX,y:event.clientY}:undefined,notice:error=>notice(error,true),restoreFocus:()=>{
+  if(root!==openedRoot)return;const row=[...$('file-list').querySelectorAll<HTMLElement>('[data-path]')].find(row=>row.dataset.path===path);
+  if(row)row.querySelector<HTMLButtonElement>('[role=treeitem]')?.focus();else{$('file-list').tabIndex=0;$('file-list').focus();}
+ }});
+}
 
 let comparison:{destroy:()=>void}|undefined;
 $('compare-close').onclick=()=>{$<HTMLDialogElement>('compare-dialog').close();comparison?.destroy();comparison=undefined;};
@@ -1019,7 +1122,7 @@ $('quick-open').title='Go to file (Ctrl+P)';
 const agentsButton=document.createElement('button');agentsButton.id='agents-open';agentsButton.textContent='Agents';topbar.insertBefore(agentsButton,$('workspace-name'));
 const agentsHost=document.createElement('div');agentsHost.className='agents-host';agentsHost.hidden=true;document.querySelector('.source-panel')!.append(agentsHost);
 const closeAgents=document.createElement('button');closeAgents.className='agents-host-close';iconButton(closeAgents,'close','Back to editor');agentsHost.append(closeAgents);closeAgents.onclick=()=>{agentsHost.hidden=true;agents?.close();agentsButton.setAttribute('aria-pressed','false');editor?.focus();};
-async function loadAccountProfiles(){if(!desktop)return;try{const data=await invoke<{accounts:{id:string;name:string;provider:string;runtime:string;permissions?:string}[]}>('agent_accounts_list');const runtime=root.startsWith('wsl://')?'wsl:'+root.slice(6).split('/')[0]:'native';accountProfiles=data.accounts.filter(a=>['claude','codex'].includes(a.provider)&&a.runtime===runtime).map(a=>({id:'account:'+a.id,accountId:a.id,label:a.name,command:a.provider,args:[],permissions:a.permissions}));renderProfiles(appSettings.get());}catch(e){notice(e,true);}}
+async function loadAccountProfiles(){if(!desktop)return;try{const data=await invoke<{accounts:{id:string;name:string;provider:string;runtime:string;permissions?:string}[]}>('agent_accounts_list');const runtime=root.startsWith('wsl://')?'wsl:'+root.slice(6).split('/')[0]:'native';accountProfiles=data.accounts.filter(a=>isAiCommand(a.provider)&&a.runtime===runtime).map(a=>({id:'account:'+a.id,accountId:a.id,label:a.name,command:a.provider,args:[],permissions:a.permissions}));renderProfiles(appSettings.get());}catch(e){notice(e,true);}}
 async function accountTerminal(id:string,login=false){
  if(!root||switching||closing){notice('Open a workspace before starting an account terminal.',true);return;}
  await loadAccountProfiles();const profile=accountProfiles.find(p=>p.accountId===id);if(!profile){notice('Choose an account for this workspace runtime.',true);return;}
@@ -1068,11 +1171,11 @@ function rememberTerminals(){
  if(!root||sessionReady!==root||switching||closing)return;
  const open=terminals.sessions().filter(t=>!t.profile.login&&t.profile.command!=='lazygit'&&t.workspace===root).map(t=>{
   // A terminal that never started still points at the one that held its conversation.
-  const source=t.launched?t.id:t.resumed;return{source:source??t.id,profile:t.profile.id,used:source!==undefined&&!!t.used,...(t.profile.copy?{copy:t.profile.copy}:{}),...(t.cleanupConfirmed===false?{unclean:true}:{})};
+  const source=t.launched?t.id:t.resumed;return{source:source??t.id,profile:t.profile.id,used:source!==undefined&&!!t.used,...(t.profile.copy?{copy:t.profile.copy}:{}),...(t.profile.at?{at:t.profile.at}:{}),...(t.cleanupConfirmed===false?{unclean:true}:{})};
  });
  saveSession(root,terminals.split(),[...open,...notReopened.filter(k=>!open.some(t=>sameTerminal(t,k)))],$('terminal-panel').parentElement!.classList.contains('terminal-maximized'));
 }
-const inCopy=(p:import('./settings').Profile,copy?:string)=>copy?{...p,copy,label:`${p.label} · ${copy}`}:p;
+function inPlace(p:import('./settings').Profile,{copy,at}:{copy?:string;at?:string}){return copy?{...p,copy,label:`${p.label} · ${copy}`}:at?{...p,at,label:`${p.label} · ${at.split('/').pop()}`}:p;}
 async function reopenTerminals(){
  const project=root,saved=reopens()?loadSession(project):undefined;
  notReopened=[];if(!saved||launching||terminals.count()){notReopened=saved?.terminals??[];sessionReady=project;return;}
@@ -1085,7 +1188,7 @@ async function reopenTerminals(){
    if(!profile){skipped.push('an account or profile that is not available');continue;}
    if(t.unclean){skipped.push(`${profile.label}, whose last process may still be running`);continue;}
    if(terminals.count()>=appSettings.get().terminal.maxSessions){skipped.push(`${profile.label}, because the terminal limit is reached`);continue;}
-   const item=await terminals.spawn(inCopy(profile,t.copy),t.used?t.source:undefined);if(!item){skipped.push(profile.label);continue;}
+   const item=await terminals.spawn(inPlace(profile,t),t.used?t.source:undefined);if(!item){skipped.push(profile.label);continue;}
    // From here the terminal itself is saved, and keeps the way back even when its start failed.
    notReopened=notReopened.filter(k=>k!==t);if(item.running)opened++;
    if(terminals.count()>1)terminals.arrange(saved.split);
@@ -1105,7 +1208,7 @@ async function noteConversation(item:Pane){
 }
 async function reopenAi(item:Pane){
  if(switching||closing||launching)return;
- try{await loadAccountProfiles();const found=availableProfiles(appSettings.get()).find(p=>p.id===item.profile.id),profile=found?inCopy(found,item.profile.copy):item.profile;await terminals.replaceStopped(item.id,profile,item.used?(item.launched?item.id:item.resumed):undefined);}catch(e){notice(e,true);}
+ try{await loadAccountProfiles();const found=availableProfiles(appSettings.get()).find(p=>p.id===item.profile.id),profile=found?inPlace(found,item.profile):item.profile;await terminals.replaceStopped(item.id,profile,item.used?(item.launched?item.id:item.resumed):undefined);}catch(e){notice(e,true);}
 }
 function terminalExited(item:Pane){
  if(item.profile.command==='lazygit'){if(item.exitCode===0){terminals.discard(item.id);void refresh();}else notice('Lazygit closed with an error. If it is not installed for this project, install it first.',true);return;}
@@ -1124,7 +1227,7 @@ async function launchAis(){
  if(previewGuard()||launchQueued)return;
  // Pressed while a project is opening: launch in that project once it is ready, however long that takes.
  if(switching){
-  if(document.querySelector('dialog[open]'))return;
+  if(document.querySelector('dialog[open]')||contextMenuOpen())return;
   launchQueued=true;const before=projectsOpened;notice('Your AIs will open when the project is ready.');
   try{while((switching||launching)&&!closing)await new Promise(r=>setTimeout(r,50));}finally{launchQueued=false;}
   // The open failed or was cancelled; its own message explains why.
@@ -1134,7 +1237,7 @@ async function launchAis(){
  if(launching||switching||closing)return;const openedRoot=root;launching=true;launchButton.disabled=true;
  try{
   await loadAccountProfiles();if(root!==openedRoot||switching||closing)return;const wanted=launchSet(availableProfiles(appSettings.get()));
-  if(!wanted.length){notice('Add a Claude or Codex account for this project in Agents first.',true);return;}
+  if(!wanted.length){notice('Add an AI account for this project in Agents first.',true);return;}
   const open=terminals.sessions().filter(t=>t.running||t.starting),missing=wanted.filter(p=>!open.some(t=>!t.profile.copy&&t.profile.id===p.id||!t.profile.copy&&!!p.accountId&&t.profile.accountId===p.accountId));
   layout.toggleTerminal(true);
   if(!missing.length){notice('Your AIs are already open.');terminals.arrange(terminals.count()>2?'grid':terminals.count()>1?'columns':'none');return;}
@@ -1152,7 +1255,7 @@ launchButton.onclick=$('welcome-launch').onclick=()=>void launchAis();
 $('launch-choose').onclick=()=>void (async()=>{if(!root){notice('Open a project first.',true);return;}await loadAccountProfiles();chooseLaunch(availableProfiles(appSettings.get()),()=>void launchAis(),()=>void addAccount());})();
 
 type Terminal=ReturnType<typeof terminals.sessions>[number];
-const aiSessions=()=>terminals.sessions().filter(t=>t.running&&['claude','codex'].includes(t.profile.command));
+const aiSessions=()=>terminals.sessions().filter(t=>t.running&&isAiCommand(t.profile.command));
 const talk=createTalk($<HTMLButtonElement>('talk-toggle'),$<HTMLButtonElement>('talk-log'),{project:()=>root,ready:()=>!switching&&!closing,sessions:()=>terminals.sessions(),notice});
 const sinceView=createSince($('since-bar'),{project:()=>root,visible:()=>mode==='changes',refresh:()=>void refresh(),open:(tree,path)=>void showSince(tree,path),row:(path,status,run)=>fileButton(path,status,run),notice});
 const challenge=createChallenge($<HTMLButtonElement>('challenge-open'),{project:()=>root,sessions:()=>aiSessions().filter(t=>!t.profile.copy),inCopies:()=>aiSessions().some(t=>t.running&&!!t.profile.copy),notice,send:sendTo,refresh:()=>void refresh(),
@@ -1164,7 +1267,7 @@ const setup=createSetup($('project-setup'),{project:()=>root,ais:()=>launchSet(a
  talk:async on=>{setTalksHere(root,on);if(talk.on()!==on)await talk.set(on);}});
 const copies=createCopies({project:()=>root,notice,sessions:()=>terminals.sessions(),refresh:()=>void refresh(),ready:()=>!switching&&!closing&&!dirty()&&!saves.size,
  ais:async()=>{await loadAccountProfiles();const all=availableProfiles(appSettings.get()).filter(isAi),own=all.filter(p=>p.accountId);return own.length?own:all;},
- open:async(profile,copy)=>{layout.toggleTerminal(true);const item=await terminals.spawn(inCopy(profile,copy));if(item)terminals.arrange(terminals.count()>2?'grid':terminals.count()>1?'columns':'none');}});
+ open:async(profile,copy)=>{layout.toggleTerminal(true);const item=await terminals.spawn(inPlace(profile,{copy}));if(item)terminals.arrange(terminals.count()>2?'grid':terminals.count()>1?'columns':'none');}});
 const site=createSite($('layout'),{project:()=>root,sessions:aiSessions,send:sendTo,notice,resized:()=>{fitTerminal();queueResize();}});
 $('web-preview-open').onclick=()=>{if(!previewGuard())void site.toggle();};
 /** A picture pasted or dropped on an AI: it gets the path of a stored copy. */
@@ -1269,6 +1372,7 @@ function commands():Command[]{
   {id:'zoom',label:'Zoom the active terminal',group:'Terminal',icon:'maximize',keys:'F6',run:zoomTerminal},
   {id:'grid',label:'Arrange terminals in a grid',group:'Terminal',icon:'split',run:click('grid-terminal')},
   {id:'maximize',label:'Maximize or restore the terminal area',group:'Terminal',icon:'panel',run:click('maximize-terminals')},
+  ...(['bottom','left','right'] as const).filter(p=>layout.panel().position!==p).map(p=>({id:'panel-'+p,label:`Move the terminal panel to the ${p}`,group:'Terminal',icon:'panel' as const,run:()=>placePanel(p)})),
   {id:'lazygit',label:'Open Lazygit',detail:'Commit, branch and push',group:'Code',icon:'branch',keys:'F4',disabled:noProject,run:openLazygit},
   {id:'checkpoint',label:'Save a checkpoint now',detail:'See later what changed, and take files back',group:'Code',icon:'git',disabled:noProject,run:()=>sinceView.take()},
   {id:'checkpoints-auto',label:`Automatic checkpoints: ${sinceView.auto()?'on':'off'}`,detail:'Before each thing you ask an AI',group:'Code',icon:'git',run:()=>sinceView.toggleAuto()},
