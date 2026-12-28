@@ -482,9 +482,9 @@ async fn close_workspace(app: tauri::AppHandle) -> Result<(), String> {
     .map_err(|e| e.to_string())?
 }
 #[tauri::command]
-async fn announce_project(path: String, app: tauri::AppHandle, window: tauri::WebviewWindow) -> Result<(), String> {
+async fn announce_project(path: String, app: tauri::AppHandle, window: tauri::Webview) -> Result<(), String> {
     #[cfg(windows)]
-    let handle = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
+    let handle = window.window().hwnd().map_err(|e| e.to_string())?.0 as isize;
     #[cfg(not(windows))]
     let handle = { let _ = &window; 0 };
     let base = app.path().app_data_dir().map_err(|e| e.to_string())?;
@@ -502,7 +502,7 @@ async fn focus_project(path: String, app: tauri::AppHandle) -> Result<bool, Stri
 const TRAY: &str = "background";
 /// Hide this window but keep its terminals and AIs running. A tray icon, or starting TX again, brings it back.
 #[tauri::command]
-async fn hide_window(label: String, app: tauri::AppHandle, window: tauri::WebviewWindow) -> Result<(), String> {
+async fn hide_window(label: String, app: tauri::AppHandle, window: tauri::Webview) -> Result<(), String> {
     if window.label() != "main" { return Err("Main window only.".into()); }
     #[cfg(not(windows))]
     { let _ = (label, app); return Err("Keeping TX in the background needs Windows.".into()); }
@@ -528,13 +528,14 @@ async fn hide_window(label: String, app: tauri::AppHandle, window: tauri::Webvie
                 });
             if let Some(icon) = app.default_window_icon() { tray = tray.icon(icon.clone()); }
             tray.build(&app)?;
-            window.hide()?;
+            // The window, not only its page.
+            window.window().hide()?;
             rest(&window, true);
             Ok(())
         };
         if let Err(e) = build() {
             // Hiding is the last step, so the window is normally still there.
-            if show_window(&app, false) || window.is_visible().unwrap_or(false) { let _ = app.remove_tray_by_id(TRAY); }
+            if show_window(&app, false) || window.window().is_visible().unwrap_or(false) { let _ = app.remove_tray_by_id(TRAY); }
             return Err(format!("TX could not move to the background: {e}"));
         }
         let app = app.clone();
@@ -548,7 +549,7 @@ async fn hide_window(label: String, app: tauri::AppHandle, window: tauri::Webvie
 /// While nobody can see the window, WebView2 may give its memory back. The page keeps running, so messages between
 /// AIs, their status and notifications go on. A WebView2 that is too old for this just stays as it is.
 #[cfg(windows)]
-fn rest(window: &tauri::WebviewWindow, unseen: bool) {
+fn rest(window: &tauri::Webview, unseen: bool) {
     use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL};
     use windows_core::Interface;
     static LOW: AtomicBool = AtomicBool::new(false);
@@ -563,15 +564,16 @@ fn rest(window: &tauri::WebviewWindow, unseen: bool) {
 /// Bring a hidden window back. With `close` the page then asks about its running terminals.
 #[cfg(windows)]
 fn show_window(app: &tauri::AppHandle, close: bool) -> bool {
-    if let Some(window) = app.get_webview_window("main") {
+    if let Some(page) = app.get_webview("main") {
+        let window = page.window();
         // Until it is really visible, the tray icon and the request file remain the ways back.
         if window.show().is_err() || !window.is_visible().unwrap_or(false) { return false; }
-        rest(&window, false);
+        rest(&page, false);
         let _ = app.remove_tray_by_id(TRAY);
         if let Ok(base) = data_dir(app) { let _ = app.state::<Slot>().set_hidden(&base, false); }
         let _ = window.unminimize();
         let _ = window.set_focus();
-        let _ = window.emit("tx-shown", ());
+        let _ = page.emit("tx-shown", ());
         if close { let _ = window.close(); }
         return true;
     }
@@ -735,6 +737,16 @@ async fn search_workspace(query: String, state: State<'_, AppState>) -> Result<V
     tauri::async_runtime::spawn_blocking(move || services::search(&ws, &query).map(|v| json!(v)))
         .await
         .map_err(|e| e.to_string())?
+}
+/// In the data folder of the side where the AIs of this very project run. Returns the path as they see it.
+fn store_picture(app: &tauri::AppHandle, project: &str, bytes: &[u8]) -> Result<String, String> {
+    const OTHER: &str = "Another project is open now.";
+    if let Some(r) = remote(&app.state::<AppState>()) {
+        if r.public != project { return Err(OTHER.into()); }
+        return serde_json::from_value(r.client.call("save_picture", json!({"data": wsl::encode(bytes)}))?).map_err(|e| e.to_string());
+    }
+    if workspace(&app.state::<AppState>())?.root().to_string_lossy() != project { return Err(OTHER.into()); }
+    lean_ide::images::save(&data_dir(app)?.join("pictures"), bytes).map(|p| dunce::simplified(&p).to_string_lossy().into_owned())
 }
 #[tauri::command]
 async fn read_image(path: String, state: State<'_, AppState>) -> Result<ImageData, String> {
@@ -1135,7 +1147,7 @@ async fn write_settings(
     .map_err(|e| e.to_string())?
 }
 #[tauri::command]
-async fn archive_terminal_checkpoints(reset:bool,app:tauri::AppHandle,window:tauri::WebviewWindow)->Result<String,String>{
+async fn archive_terminal_checkpoints(reset:bool,app:tauri::AppHandle,window:tauri::Webview)->Result<String,String>{
     if window.label()!="main"{return Err("Main window only.".into());}
     let directory=data_dir(&app)?.join("terminal-checkpoints");
     if reset{return settings::archive(&directory,true).map(|path|path.unwrap_or_else(||"No checkpoint file remained.".into()));}
@@ -1150,17 +1162,17 @@ async fn archive_terminal_checkpoints(reset:bool,app:tauri::AppHandle,window:tau
     Ok(archive.to_string_lossy().into_owned())
 }
 #[tauri::command]
-async fn read_terminal_checkpoints(app:tauri::AppHandle,window:tauri::WebviewWindow)->Result<Recovery,String>{
+async fn read_terminal_checkpoints(app:tauri::AppHandle,window:tauri::Webview)->Result<Recovery,String>{
     if window.label()!="main"{return Err("Main window only.".into());}
     settings::read_recovery(&data_dir(&app)?.join("terminal-checkpoints"))
 }
 #[tauri::command]
-async fn write_terminal_checkpoints(text:String,touched:Vec<u64>,removed:Vec<u64>,app:tauri::AppHandle,window:tauri::WebviewWindow)->Result<(),String>{
+async fn write_terminal_checkpoints(text:String,touched:Vec<u64>,removed:Vec<u64>,app:tauri::AppHandle,window:tauri::Webview)->Result<(),String>{
     if window.label()!="main"||text.len()>2*1024*1024{return Err("Terminal checkpoint exceeds its limit or window scope.".into());}
     tauri::async_runtime::spawn_blocking(move||windows::write_checkpoints(&data_dir(&app)?.join("terminal-checkpoints"),&text,&touched,&removed)).await.map_err(|e|e.to_string())?
 }
 #[tauri::command]
-async fn terminal_tools_state(id:u64,hint:Option<String>,app:tauri::AppHandle,window:tauri::WebviewWindow)->Result<Value,String>{
+async fn terminal_tools_state(id:u64,hint:Option<String>,app:tauri::AppHandle,window:tauri::Webview)->Result<Value,String>{
     if window.label()!="main"{return Err("Main window only.".into());}
     tauri::async_runtime::spawn_blocking(move||{let state=app.state::<AppState>();
     if let Some(r)=remote(&state){return r.client.call("terminal_tools_state",json!({"id":id,"hint":hint}));}
@@ -1168,7 +1180,7 @@ async fn terminal_tools_state(id:u64,hint:Option<String>,app:tauri::AppHandle,wi
 }
 /// The "AIs can talk" switch and what the window knows about its AI terminals. Returns the message log.
 #[tauri::command]
-async fn terminal_talk(given:Value,app:tauri::AppHandle,window:tauri::WebviewWindow)->Result<Value,String>{
+async fn terminal_talk(given:Value,app:tauri::AppHandle,window:tauri::Webview)->Result<Value,String>{
     if window.label()!="main"{return Err("Main window only.".into());}
     tauri::async_runtime::spawn_blocking(move||{let state=app.state::<AppState>();
     if let Some(r)=remote(&state){return r.client.call("terminal_talk",given);}
@@ -1183,7 +1195,7 @@ async fn terminal_usage(ids:Vec<u64>,app:tauri::AppHandle)->Result<Value,String>
     lean_ide::terminal_usage::view(&data_dir(&app)?.join("terminal-sessions"),workspace(&state)?.root(),&ids,lean_ide::terminal_talk::now())}).await.map_err(|e|e.to_string())?
 }
 #[tauri::command]
-async fn terminal_peer_authorize(id:u64,account_id:String,allow:bool,app:tauri::AppHandle,window:tauri::WebviewWindow)->Result<(),String>{
+async fn terminal_peer_authorize(id:u64,account_id:String,allow:bool,app:tauri::AppHandle,window:tauri::Webview)->Result<(),String>{
     if window.label()!="main"{return Err("Main window only.".into());}
     tauri::async_runtime::spawn_blocking(move||{let state=app.state::<AppState>();if let Some(r)=remote(&state){r.client.call("terminal_peer_authorize",json!({"id":id,"accountId":account_id,"allow":allow}))?;return Ok(());}
     lean_ide::terminal_bridge::authorize(&data_dir(&app)?.join("terminal-sessions"),id,workspace(&state)?.root(),&account_id,allow)}).await.map_err(|e|e.to_string())?
@@ -1298,7 +1310,9 @@ fn main() {
             agent_commands::agent_run_start,
             agent_commands::agent_run_control,
             list_wsl_distributions,
-            web_preview::open_local_preview,
+            web_preview::site_preview,
+            web_preview::save_picture,
+            web_preview::dictate,
             start_language,
             language_write,
             stop_language,
@@ -1357,14 +1371,12 @@ fn main() {
             #[cfg(windows)]
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Resized(_)) {
                 // Minimizing and restoring both arrive as a new size.
-                if let Some(view) = window.app_handle().get_webview_window("main") {
+                if let Some(view) = window.app_handle().get_webview("main") {
                     rest(&view, window.is_minimized().unwrap_or(false) || !window.is_visible().unwrap_or(true));
                 }
             }
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
-                if let Some(preview) = window.app_handle().get_webview_window("site-preview") {
-                    let _ = preview.destroy();
-                }
+                web_preview::close(window.app_handle(), None);
                 cleanup(window.app_handle());
             }
         })
@@ -1372,6 +1384,7 @@ fn main() {
             if webview.label() == "main"
                 && payload.event() == tauri::webview::PageLoadEvent::Started
             {
+                web_preview::close(webview.app_handle(), None);
                 cleanup(webview.app_handle());
             }
         })

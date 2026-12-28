@@ -6,7 +6,7 @@ test('F10 opens every AI account once, side by side, and skips those already ope
  await opened(page);await page.keyboard.press('F10');
  await expect(page.locator('.terminal-pane')).toHaveCount(4);await expect(page.locator('#terminal')).toHaveAttribute('data-split','grid');
  expect((await calls(page,'start_terminal')).map(a=>a.accountId)).toEqual(['c1','c2','x1','x2']);
- await page.locator('#launch-ais').click();await expect(page.locator('#notice')).toContainText('already open');expect(await calls(page,'start_terminal')).toHaveLength(4);
+ await page.locator('#launch-ais').click();await expect(page.locator('#notice')).toContainText('already open');await expect.poll(()=>calls(page,'start_terminal')).toHaveLength(4);
 });
 test('launch without accounts starts one Claude and one Codex; the choice can be changed',async({page})=>{
  await opened(page,{accounts:0});await page.keyboard.press('F10');await expect(page.locator('.terminal-pane')).toHaveCount(2);
@@ -120,12 +120,12 @@ test('code is copied, not inserted, when no message box is visible',async({page,
 });
 test('F10 pressed while a project is still loading launches once it is ready',async({page})=>{
  await boot(page);await page.evaluate(()=>{(window as any).slowChanges=true;});await page.locator('#welcome-open').click();await expect(page.locator('#workspace-name')).toContainText('fixture');
- await page.keyboard.press('F10');await page.keyboard.press('F10');await expect(page.locator('.terminal-pane')).toHaveCount(4);expect(await calls(page,'start_terminal')).toHaveLength(4);
+ await page.keyboard.press('F10');await page.keyboard.press('F10');await expect(page.locator('.terminal-pane')).toHaveCount(4);await expect.poll(()=>calls(page,'start_terminal')).toHaveLength(4);
 });
 test('F10 pressed before the folder has opened follows the new project, and does nothing if that fails',async({page})=>{
  await opened(page,{accounts:1});await page.evaluate(()=>{const w=window as any;w.slowOpen=true;w.pick='C:\\other';});
- await action(page,'open-workspace');await page.keyboard.press('F10');await expect(page.locator('#notice')).toContainText('when the project is ready');expect(await calls(page,'start_terminal')).toHaveLength(0);
+ await action(page,'open-workspace');await page.keyboard.press('F10');await expect(page.locator('#notice')).toContainText('when the project is ready');await expect.poll(()=>calls(page,'start_terminal')).toHaveLength(0);
  await expect(page.locator('#workspace-name')).toContainText('other');await expect(page.locator('.terminal-pane')).toHaveCount(1);await expect(page.locator('.pane-status')).toHaveText('Ready');
  await page.evaluate(()=>{(window as any).failOpen=true;(window as any).pick='C:\\gone';});await action(page,'open-workspace');await page.locator('#leave-here').click();await expect(page.locator('#leave-dialog')).toHaveCount(0);await page.keyboard.press('F10');
- await expect(page.locator('#notice')).toContainText('no longer exists');await page.waitForTimeout(300);expect(await calls(page,'start_terminal')).toHaveLength(1);
+ await expect(page.locator('#notice')).toContainText('no longer exists');await page.waitForTimeout(300);await expect.poll(()=>calls(page,'start_terminal')).toHaveLength(1);
 });

@@ -50,7 +50,7 @@ pub fn core(app:&tauri::AppHandle)->Result<Arc<Core>,String>{
  let own=super::window_dir(app)?.join("orchestration");
  let core=Arc::new(Core{registry:Arc::new(Registry::open(directory.join("accounts"))?),engine:Engine::open(own.join("history"))?,directory,own});*slot=Some(core.clone());Ok(core)
 }
-fn main_only(window:&tauri::WebviewWindow)->Result<(),String>{if window.label()=="main"{Ok(())}else{Err("Account and workflow commands belong to the main window.".into())}}
+fn main_only(window:&tauri::Webview)->Result<(),String>{if window.label()=="main"{Ok(())}else{Err("Account and workflow commands belong to the main window.".into())}}
 pub fn active(app:&tauri::AppHandle)->bool {chat::active(app)||workflows_active(app)}
 fn workflows_active(app:&tauri::AppHandle)->bool {app.state::<AgentState>().core.lock().unwrap().as_ref().is_some_and(|c|c.engine.summaries().iter().any(|r|matches!(r.state,RunState::Preparing|RunState::Running|RunState::Pausing|RunState::Cancelling|RunState::Applying|RunState::Recovering|RunState::Deleting)))}
 pub fn stop_all(app:&tauri::AppHandle){chat::stop(app,None);if let Some(core)=app.state::<AgentState>().core.lock().unwrap().as_ref(){if let Err(error)=core.engine.stop_active(){eprintln!("Could not persist stopped workflows: {error}");}}}
@@ -66,16 +66,16 @@ fn runtime(app:&tauri::AppHandle,core:&Core,spec:&StartSpec)->Result<Arc<dyn Run
 
 fn saved_runtime(app:&tauri::AppHandle,core:&Core,spec:&StartSpec)->Result<Arc<dyn Runtime>,String>{Ok(if let Some((distro,_))=wsl::parse_public_root(&spec.workspace){let helper=std::fs::read(app.path().resource_dir().map_err(|e|e.to_string())?.join("lean-ide-bridge")).map_err(|e|e.to_string())?;let client=wsl::Client::launch(&distro,&helper,|_|{})?;Arc::new(lean_ide::agent_runtime::WslRuntime::for_recovery(core.registry.clone(),core.own.join("runs"),&spec,client)?)}else{Arc::new(NativeRuntime::for_recovery(core.registry.clone(),core.own.join("runs"))?)})}
 #[tauri::command]
-pub async fn agent_run_check(id:String,app:tauri::AppHandle,window:tauri::WebviewWindow)->Result<Vec<String>,String>{main_only(&window)?;tauri::async_runtime::spawn_blocking(move||{
+pub async fn agent_run_check(id:String,app:tauri::AppHandle,window:tauri::Webview)->Result<Vec<String>,String>{main_only(&window)?;tauri::async_runtime::spawn_blocking(move||{
  let core=core(&app)?;let state=app.state::<AppState>();let _switch=state.switch.lock().unwrap();let run=core.engine.get(&id)?;
  if root(&app)?!=run.workspace{return Err("Open this run's original workspace to check Apply.".into());}
  let hash=run.review_hash.as_deref().ok_or("Review is not ready.")?;
  let spec=StartSpec{workspace:run.workspace.clone(),task:run.task.clone(),workflow:run.workflow.clone()};saved_runtime(&app,&core,&spec)?.preflight_apply(&run,hash)
  }).await.map_err(|e|e.to_string())?}
 #[tauri::command]
-pub async fn agent_accounts_list(app:tauri::AppHandle,window:tauri::WebviewWindow)->Result<AccountList,String>{main_only(&window)?;tauri::async_runtime::spawn_blocking(move||core(&app)?.registry.list()).await.map_err(|e|e.to_string())?}
+pub async fn agent_accounts_list(app:tauri::AppHandle,window:tauri::Webview)->Result<AccountList,String>{main_only(&window)?;tauri::async_runtime::spawn_blocking(move||core(&app)?.registry.list()).await.map_err(|e|e.to_string())?}
 #[tauri::command]
-pub async fn agent_accounts_save(mut account:Account,revision:u64,app:tauri::AppHandle,window:tauri::WebviewWindow)->Result<AccountList,String>{main_only(&window)?;tauri::async_runtime::spawn_blocking(move||{
+pub async fn agent_accounts_save(mut account:Account,revision:u64,app:tauri::AppHandle,window:tauri::Webview)->Result<AccountList,String>{main_only(&window)?;tauri::async_runtime::spawn_blocking(move||{
  let state=app.state::<AppState>();let _switch=state.switch.lock().unwrap();
  let core=core(&app)?;
  if app.state::<AgentState>().terminals.lock().unwrap().values().any(|id|id==&account.id)||app.state::<AgentState>().peer_refs.lock().unwrap().values().any(|ids|ids.contains(&account.id)){return Err("Close AI terminals that reference this peer before editing its account.".into());}
@@ -92,20 +92,20 @@ pub async fn agent_accounts_save(mut account:Account,revision:u64,app:tauri::App
  let _change=with_uses(&app,|uses|uses.change(&account.id))?;core.registry.save(account,revision)
  }).await.map_err(|e|e.to_string())?}
 #[tauri::command]
-pub async fn agent_accounts_delete(id:String,revision:u64,app:tauri::AppHandle,window:tauri::WebviewWindow)->Result<AccountList,String>{main_only(&window)?;tauri::async_runtime::spawn_blocking(move||{let state=app.state::<AppState>();let _switch=state.switch.lock().unwrap();if active(&app)||app.state::<AgentState>().peer_refs.lock().unwrap().values().any(|ids|ids.contains(&id))||app.state::<AgentState>().terminals.lock().unwrap().values().any(|v|v==&id){return Err("Stop account sessions before deleting an account.".into());}let _change=with_uses(&app,|uses|uses.change(&id))?;core(&app)?.registry.delete(&id,revision)}).await.map_err(|e|e.to_string())?}
+pub async fn agent_accounts_delete(id:String,revision:u64,app:tauri::AppHandle,window:tauri::Webview)->Result<AccountList,String>{main_only(&window)?;tauri::async_runtime::spawn_blocking(move||{let state=app.state::<AppState>();let _switch=state.switch.lock().unwrap();if active(&app)||app.state::<AgentState>().peer_refs.lock().unwrap().values().any(|ids|ids.contains(&id))||app.state::<AgentState>().terminals.lock().unwrap().values().any(|v|v==&id){return Err("Stop account sessions before deleting an account.".into());}let _change=with_uses(&app,|uses|uses.change(&id))?;core(&app)?.registry.delete(&id,revision)}).await.map_err(|e|e.to_string())?}
 #[tauri::command]
-pub async fn agent_secret_put(id:String,secret:String,app:tauri::AppHandle,window:tauri::WebviewWindow)->Result<(),String>{main_only(&window)?;tauri::async_runtime::spawn_blocking(move||core(&app)?.registry.put_secret(&id,&secret)).await.map_err(|e|e.to_string())?}
+pub async fn agent_secret_put(id:String,secret:String,app:tauri::AppHandle,window:tauri::Webview)->Result<(),String>{main_only(&window)?;tauri::async_runtime::spawn_blocking(move||core(&app)?.registry.put_secret(&id,&secret)).await.map_err(|e|e.to_string())?}
 #[tauri::command]
-pub async fn agent_runs_list(app:tauri::AppHandle,window:tauri::WebviewWindow)->Result<Vec<Run>,String>{main_only(&window)?;tauri::async_runtime::spawn_blocking(move||Ok(core(&app)?.engine.summaries())).await.map_err(|e|e.to_string())?}
+pub async fn agent_runs_list(app:tauri::AppHandle,window:tauri::Webview)->Result<Vec<Run>,String>{main_only(&window)?;tauri::async_runtime::spawn_blocking(move||Ok(core(&app)?.engine.summaries())).await.map_err(|e|e.to_string())?}
 #[tauri::command]
-pub async fn agent_run_get(id:String,app:tauri::AppHandle,window:tauri::WebviewWindow)->Result<Run,String>{main_only(&window)?;tauri::async_runtime::spawn_blocking(move||core(&app)?.engine.get(&id)).await.map_err(|e|e.to_string())?}
+pub async fn agent_run_get(id:String,app:tauri::AppHandle,window:tauri::Webview)->Result<Run,String>{main_only(&window)?;tauri::async_runtime::spawn_blocking(move||core(&app)?.engine.get(&id)).await.map_err(|e|e.to_string())?}
 #[tauri::command]
-pub async fn agent_run_start(task:String,workflow:Workflow,app:tauri::AppHandle,window:tauri::WebviewWindow)->Result<Run,String>{main_only(&window)?;tauri::async_runtime::spawn_blocking(move||{
+pub async fn agent_run_start(task:String,workflow:Workflow,app:tauri::AppHandle,window:tauri::Webview)->Result<Run,String>{main_only(&window)?;tauri::async_runtime::spawn_blocking(move||{
  let state=app.state::<AppState>();let _switch=state.switch.lock().unwrap();if chat::active(&app){return Err("Wait for chat to finish.".into());}if state.cleaning.load(Ordering::Acquire){return Err("Workspace is closing.".into());}
  let spec=StartSpec{workspace:root(&app)?,task,workflow};no_terminal_conflict(&app,&spec)?;let core=core(&app)?;let _hold=hold_workflow(&app,&spec.workflow)?;let runtime=runtime(&app,&core,&spec)?;core.engine.start(spec,runtime)
  }).await.map_err(|e|e.to_string())?}
 #[tauri::command]
-pub async fn agent_run_control(id:String,action:String,account_id:Option<String>,allow_paid:Option<bool>,review_hash:Option<String>,app:tauri::AppHandle,window:tauri::WebviewWindow)->Result<(),String>{main_only(&window)?;tauri::async_runtime::spawn_blocking(move||{
+pub async fn agent_run_control(id:String,action:String,account_id:Option<String>,allow_paid:Option<bool>,review_hash:Option<String>,app:tauri::AppHandle,window:tauri::Webview)->Result<(),String>{main_only(&window)?;tauri::async_runtime::spawn_blocking(move||{
  let core=core(&app)?;
  match action.as_str(){"pause"=>core.engine.pause(&id),"cancel"=>core.engine.cancel(&id),"reject"=>core.engine.reject(&id),"resume"|"approve"|"recover"|"revise"|"reviewAnyway"|"continueFindings"|"useFallback"|"reviewAgain"|"delete"=>{
  let state=app.state::<AppState>();let _switch=state.switch.lock().unwrap();if chat::active(&app){return Err("Wait for chat to finish.".into());}if state.cleaning.load(Ordering::Acquire){return Err("Workspace is closing.".into());}

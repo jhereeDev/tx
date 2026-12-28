@@ -9,7 +9,7 @@ import type {Terminal} from '@xterm/xterm';import type {FitAddon} from '@xterm/a
  * launched: it answered with success. closing: remove the tab once nothing is left running.
  */
 export type Item={id:number;profile:Profile;host:HTMLElement;term?:Terminal;fit?:FitAddon;starting:boolean;running:boolean;cancelled:boolean;launching?:boolean;launched?:boolean;closing?:boolean;removed?:boolean;workspace:string;stopWarning?:string;cleanupConfirmed?:boolean;cleanupIncomplete?:boolean;stopping?:Promise<boolean>;pending:number;input:Promise<void>;resize:Promise<void>;closed?:string;error?:boolean;status:AgentStatus;title:string;progress?:boolean;used?:boolean;entered?:boolean;resumed?:number;exitCode?:number;conversation?:string};
-type Hooks={workspace?:()=>string;checkpoint?:(item:Item,text:string)=>void;gridOpened?:()=>void;notice:(message:unknown,error?:boolean)=>void;changed:()=>void;activity:()=>void;confirm:(message:string)=>Promise<boolean>;openFile:(path:string,line?:number)=>void;status?:(item:Item,previous:AgentStatus)=>void;exited?:(item:Item)=>void;reopen?:(item:Item)=>void;conversation?:(item:Item)=>void;/** The user pressed Enter in this terminal, outside a question. */asked?:(item:Item)=>Promise<void>|undefined};
+type Hooks={workspace?:()=>string;checkpoint?:(item:Item,text:string)=>void;gridOpened?:()=>void;notice:(message:unknown,error?:boolean)=>void;changed:()=>void;activity:()=>void;confirm:(message:string)=>Promise<boolean>;openFile:(path:string,line?:number)=>void;status?:(item:Item,previous:AgentStatus)=>void;exited?:(item:Item)=>void;reopen?:(item:Item)=>void;conversation?:(item:Item)=>void;picture?:(item:Item,file:File)=>void;openSite?:(url:string)=>void;/** The user pressed Enter in this terminal, outside a question. */asked?:(item:Item)=>Promise<void>|undefined};
 const MAX_INPUT=256*1024;
 /** Drop everything a terminal could act on; an embedded ESC [ 201 ~ would end the paste early. Tabs and line breaks stay. */
 /** Why context cannot be inserted now, or undefined. Without bracketed paste a shell would run each line. */
@@ -110,7 +110,7 @@ export function createTerminals(host:HTMLElement,tabs:HTMLElement,hooks:Hooks,se
   if(items.length===4&&profile.command!=='lazygit'){split='grid';hooks.gridOpened?.();}
   panel.addEventListener('focusin',()=>{if(active!==item.id){active=item.id;render();}});render();
   let timeout:ReturnType<typeof setTimeout>|undefined;let toolsWarning:string|null=null,exitedEarly=false;
-  try{const {createTerminal}=await import('./terminal-view');build??=invoke<number|null>('windows_build_number').catch(e=>{build=undefined;throw e;});const number=await build;if(item.removed)return;const made=createTerminal(body,m=>hooks.notice(m,true),number,hooks.confirm,settings().terminal.scrollback);item.term=made.terminal;item.fit=made.fit;item.term.onData(data=>input(item,data));
+  try{const {createTerminal}=await import('./terminal-view');build??=invoke<number|null>('windows_build_number').catch(e=>{build=undefined;throw e;});const number=await build;if(item.removed)return;const made=createTerminal(body,m=>hooks.notice(m,true),number,hooks.confirm,settings().terminal.scrollback,isAgent(item)?file=>hooks.picture?.(item,file):undefined);item.term=made.terminal;item.fit=made.fit;item.term.onData(data=>input(item,data));
    item.term.onTitleChange(title=>{item.title=title.slice(0,200);
     // TX asks Codex to show its conversation id, so the same conversation can be reopened. Claude reports it through its own hook.
     const id=item.profile.command==='codex'&&!item.profile.login?/\b[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{1,12}/.exec(title)?.[0]:undefined;
@@ -120,7 +120,9 @@ export function createTerminals(host:HTMLElement,tabs:HTMLElement,hooks:Hooks,se
    item.term.onWriteParsed(()=>{if(!hooks.checkpoint||captureTimer||!['claude','codex'].includes(item.profile.command)||item.profile.login)return;
      captureTimer=setTimeout(()=>{captureTimer=undefined;if(!item.removed)hooks.checkpoint?.(item,snapshot(item));},10000);
    });
-   item.term.registerLinkProvider({provideLinks:(line,callback)=>{const text=item.term!.buffer.active.getLine(line-1)?.translateToString(true)??'';const links=[];const re=/((?:[A-Za-z]:[\\/])?[\w./\\-]+\.[\w]+):(\d+)(?::(\d+))?/g;let m;while((m=re.exec(text))!==null){const path=m[1],ln=Number(m[2]);links.push({range:{start:{x:m.index+1,y:line},end:{x:m.index+m[0].length,y:line}},text:m[0],activate:()=>hooks.openFile(path,ln)});}callback(links);}});
+   item.term.registerLinkProvider({provideLinks:(line,callback)=>{const text=item.term!.buffer.active.getLine(line-1)?.translateToString(true)??'';const links=[];const re=/((?:[A-Za-z]:[\\/])?[\w./\\-]+\.[\w]+):(\d+)(?::(\d+))?/g;let m;while((m=re.exec(text))!==null){const path=m[1],ln=Number(m[2]);links.push({range:{start:{x:m.index+1,y:line},end:{x:m.index+m[0].length,y:line}},text:m[0],activate:()=>hooks.openFile(path,ln)});}
+    for(const site of text.matchAll(/https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]):\d{1,5}(?:\/[^\s"'<>)\]]*)?/g))links.push({range:{start:{x:site.index+1,y:line},end:{x:site.index+site[0].length,y:line}},text:site[0],activate:()=>hooks.openSite?.(site[0])});
+    callback(links);}});
    if(item.cancelled){item.running=false;item.starting=false;render();return;}item.fit.fit();
    // The backend pauses at 64 KiB unacknowledged. Report in groups so small redraws do not cost one call each.
    let parsed=0,ackTimer:ReturnType<typeof setTimeout>|undefined;
