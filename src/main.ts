@@ -21,6 +21,7 @@ import {loadSession,saveSession,reopens,setReopens,sameTerminal,type SavedTermin
 import {createTalk} from './talk';
 import {createSince} from './since';
 import {createUsage} from './usage';
+import {fillLong,resetLong} from './long-list';
 import {openAccountForm,type AccountList} from './account-form';
 import './style.css';
 import './theme.css';
@@ -240,7 +241,7 @@ async function newWindow(path?: string) {
   catch (e) { notice(e, true); }
 }
 function forgetView() {
-  directory = ''; explorerBase = ''; explorer.reset(); sourceRequest++; listRequest++; quickGeneration++; quickPaths = []; editor?.clear();
+  directory = ''; explorerBase = ''; resetLong($('file-list')); explorer.reset(); sourceRequest++; listRequest++; quickGeneration++; quickPaths = []; editor?.clear();
   preview = false; $('preview-pane').hidden = true;
 }
 let projectsOpened = 0;
@@ -344,12 +345,13 @@ async function refresh() {
     sinceView.paint();
     if (mode === 'changes') {
       if (sinceView.tree()) { explorer.cancel(); list.removeAttribute('role'); list.removeAttribute('aria-label'); await sinceView.fill(list, () => request === listRequest); return; }
-      explorer.cancel();list.removeAttribute('role');list.removeAttribute('aria-label');list.replaceChildren();
+      explorer.cancel();list.removeAttribute('role');list.removeAttribute('aria-label');
+      if (!changes?.length) resetLong(list);
       if (!changes) { list.textContent = 'Git unavailable for this folder.'; return; }
       if (!changes.length) { list.textContent = 'Working tree is clean.'; return; }
-      for (const c of changes) {const row=document.createElement('div');row.className='change-row';row.dataset.change=c.status.includes('D')?'deleted':c.status==='??'||c.status.startsWith('A')?'added':'modified';row.append(fileButton(c.path,c.status,()=>void showFile(c.path,true)));const action=document.createElement('button');const staged=c.status[0]!==' '&&c.status[0]!=='?';action.textContent=staged?'−':'+';action.title=staged?'Unstage':'Stage';action.onclick=()=>void invoke('git_stage',{path:c.path,staged:!staged,workspaceRoot:root}).then(refresh).catch(e=>notice(e,true));row.append(action);list.append(row);}
+      fillLong(list,changes,c=>{const row=document.createElement('div');row.className='change-row';row.dataset.change=c.status.includes('D')?'deleted':c.status==='??'||c.status.startsWith('A')?'added':'modified';row.append(fileButton(c.path,c.status,()=>void showFile(c.path,true)));const action=document.createElement('button');const staged=c.status[0]!==' '&&c.status[0]!=='?';action.textContent=staged?'−':'+';action.title=staged?'Unstage':'Stage';action.onclick=()=>void invoke('git_stage',{path:c.path,staged:!staged,workspaceRoot:root}).then(refresh).catch(e=>notice(e,true));row.append(action);return row;});
     } else {
-      list.setAttribute('role','tree');list.setAttribute('aria-label','Workspace files');await explorer.refresh(explorerBase);
+      resetLong(list);list.setAttribute('role','tree');list.setAttribute('aria-label','Workspace files');await explorer.refresh(explorerBase);
 
     }
   } catch (e) { if (request === listRequest) notice(e, true); }

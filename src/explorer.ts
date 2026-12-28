@@ -22,9 +22,11 @@ export function createExplorer(host: HTMLElement, options: {
   }
   let marks = new Map<string,string>();
   /** Git state per file; folders show a dot when something inside changed. */
+  let folders: Set<string> | undefined;
   function paintMarks() {
-    const folders = new Set<string>();
-    for (const path of marks.keys()) for (let i = path.lastIndexOf('/'); i > 0; i = path.lastIndexOf('/', i - 1)) folders.add(path.slice(0, i));
+    // With thousands of changes this is only worth doing for a tree that is shown.
+    if (!host.querySelector('.tree-row')) return;
+    if (!folders) { folders = new Set(); for (const path of marks.keys()) for (let i = path.lastIndexOf('/'); i > 0; i = path.lastIndexOf('/', i - 1)) folders.add(path.slice(0, i)); }
     for (const row of host.querySelectorAll<HTMLElement>('.tree-row')) {
       const path = row.dataset.path!.replaceAll('\\', '/'), mark = marks.get(path) ?? (folders.has(path) ? 'inside' : '');
       if (mark) row.dataset.change = mark; else delete row.dataset.change;
@@ -83,7 +85,7 @@ export function createExplorer(host: HTMLElement, options: {
     if(items.length)host.removeAttribute('tabindex');
     if(total>=3000){const note=document.createElement('p');note.className='tree-note';note.textContent='Explorer limited to 3,000 visible entries.';host.append(note);}
   }
-  return { setChanges(changes:{path:string;status:string}[]) { marks=new Map(changes.map(c=>[c.path,c.status.includes('D')?'deleted':c.status==='??'||c.status.startsWith('A')?'added':'modified']));paintMarks(); }, setActive(path:string) { selected=path;paintSelection(); }, refresh(path=base) {cache.clear();return render(path);}, paths:()=>[...cache.values()].flatMap(v=>v.entries.map(e=>e.path)), reset() { generation++; cache.clear();expanded.clear(); selected='';roving=''; base='';host.replaceChildren();host.removeAttribute('aria-busy'); },
+  return { setChanges(changes:{path:string;status:string}[]) { marks=new Map(changes.map(c=>[c.path,c.status.includes('D')?'deleted':c.status==='??'||c.status.startsWith('A')?'added':'modified']));folders=undefined;paintMarks(); }, setActive(path:string) { selected=path;paintSelection(); }, refresh(path=base) {cache.clear();return render(path);}, paths:()=>[...cache.values()].flatMap(v=>v.entries.map(e=>e.path)), reset() { generation++; cache.clear();expanded.clear(); selected='';roving=''; base='';host.replaceChildren();host.removeAttribute('aria-busy'); },
     toggle(path:string) { expanded.has(path)?expanded.delete(path):expanded.add(path); return render(); },
     expanded: (path:string)=>expanded.has(path), collapse() { expanded.clear(); return render(); },
     reveal(path:string) { let p=path; while(p.includes('/')) { p=p.slice(0,p.lastIndexOf('/')); expanded.add(p); } return render(); },
