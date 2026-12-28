@@ -1,6 +1,6 @@
 # TX
 
-Formerly AX. TX 0.7.1 is available as an experimental Windows preview.
+Formerly AX. The download is TX 0.7.1, an experimental Windows preview. This page describes 1.1, which is in the source but not released yet.
 
 A Windows coding workspace built around real Claude Code and Codex terminals.
 Edit files, work in Windows or WSL, and prepare a handoff when switching AI accounts.
@@ -10,6 +10,8 @@ Edit files, work in Windows or WSL, and prepare a handoff when switching AI acco
 [Download the Windows preview](https://github.com/jhereeDev/tx/releases/tag/v0.7.1) · [Install](docs/INSTALL.md) · [Terminal workflow](docs/TERMINALS.md) · [Build from source](docs/DEVELOPMENT.md)
 
 ## What it does
+
+Not in the 0.7.1 download yet: reopening AI conversations, **AIs can talk**, **Usage**, **Keep running**, **Checkpoints**, Windows notifications and Lazygit.
 
 - Native Windows app using Tauri/Rust, CodeMirror and xterm.js/ConPTY.
 - Windows and WSL project access, editable tabs, guarded saves, Git diffs, search and document previews.
@@ -29,7 +31,7 @@ Edit files, work in Windows or WSL, and prepare a handoff when switching AI acco
 - **Switch AI** previews saved context, stops the selected source and opens the next account. You confirm insertion and press Enter yourself.
 - Optional managed chat and isolated multi-step workflows with ordered backup accounts and approval before Apply.
 
-Opening a project starts the terminals it had last time; you can turn that off. TX never submits a prompt by itself. Terminal switching is manual. Automatic quota fallback belongs to managed chat/workflows, not ordinary interactive terminals.
+Opening a project starts the terminals it had last time; you can turn that off. TX starts no AI work by itself, with one exception: while **AIs can talk** is on, messages between AIs and notices after a usage limit resets can start work without you. Terminal switching is manual. Automatic quota fallback belongs to managed chat/workflows, not ordinary interactive terminals.
 
 ## Quick start
 
@@ -41,7 +43,7 @@ Opening a project starts the terminals it had last time; you can turn that off. 
 
 ## Current limits
 
-A recovery snapshot is visible terminal output, not an authored task summary. Structured handoffs depend on the agent using its tool. There is no universal advance warning for subscription limits.
+A recovery snapshot is visible terminal output, not an authored task summary. Structured handoffs depend on the agent using its tool. Usage numbers are only as new as the last answer in TX, and some plans and setups report none.
 
 Cross-provider routing has been exercised with fake CLIs through native Windows/WSL processes. Real authenticated provider cooperation, same-provider peer routing, actual quota exhaustion, installed upgrades and the full IME matrix remain manual checks. Read-only peer tools do not make a hostile primary agent safe. See [validation and limitations](docs/VALIDATION.md) and [security notes](SECURITY.md).
 
