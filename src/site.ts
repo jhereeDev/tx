@@ -3,7 +3,7 @@ import {createDialog} from './ui';
 import {iconButton,uiIcon} from './ui-icons';
 import type {Item} from './terminals';
 type Found={tag?:string;text?:string;image?:string;url:string}|null;
-type Hooks={project:()=>string;sessions:()=>Item[];send:(id:number,text:string)=>Promise<void>;notice:(message:unknown,error?:boolean)=>void;resized:()=>void};
+type Hooks={project:()=>string;sessions:()=>Item[];send:(id:number,text:string)=>Promise<unknown>;notice:(message:unknown,error?:boolean)=>void;resized:()=>void};
 const KEY='ax.site.v1',WIDTH='ax.site-width.v1';
 const node=<K extends keyof HTMLElementTagNameMap>(tag:K,text='',name='')=>{const e=document.createElement(tag);if(text)e.textContent=text;if(name)e.className=name;return e;};
 const saved=():Record<string,string>=>{try{const v=JSON.parse(localStorage.getItem(KEY)??'{}');return v&&typeof v==='object'&&!Array.isArray(v)?v:{};}catch{return {};}};
@@ -20,7 +20,7 @@ export function createSite(layout:HTMLElement,hooks:Hooks){
  const control=(id:string,icon:string,label:string,run:()=>void)=>{const b=node('button');b.type='button';b.id=id;iconButton(b,icon,label);b.onclick=run;return b;};
  let live=false,dragging=false,picking=false,last='',busy=false,timer:ReturnType<typeof setInterval>|undefined;
  /** Every opening has its own number, so a late answer of an earlier one changes nothing. */
- let view=0,shut:(()=>void)|undefined;
+ let pick=0,view=0,shut:(()=>void)|undefined;
  const call=<T>(given:object,number=view)=>invoke<T>('site_preview',{given:{...given,view:number}});
  const pickButton=node('button'),shotButton=node('button');
  pickButton.type=shotButton.type='button';pickButton.id='site-pick';shotButton.id='site-shot';shotButton.append(uiIcon('image'),'Screenshot');shotButton.title='Send what you see to an AI';
@@ -59,9 +59,9 @@ export function createSite(layout:HTMLElement,hooks:Hooks){
  async function close(){const number=view;view++;shut?.();live=picking=false;last='';clearInterval(timer);splitter.hidden=pane.hidden=true;room();paint();hooks.resized();if(number)await call({action:'close'},number).catch(()=>{});}
  bar.onsubmit=e=>{e.preventDefault();if(address.value.trim())void open(address.value);};
  pickButton.onclick=async()=>{
-  if(picking){void call({action:'stop'});return;}
-  const number=view;picking=true;paint();
-  try{const found=await call<Found>({action:'pick'});if(found&&number===view)compose(found);}catch(e){if(number===view)hooks.notice(e,true);}finally{if(number===view){picking=false;paint();}}
+  if(picking){void call({action:'stop',pick});return;}
+  const number=view;pick=Math.max(pick+1,Date.now());picking=true;paint();
+  try{const found=await call<Found>({action:'pick',pick});if(found&&number===view)compose(found);}catch(e){if(number===view)hooks.notice(e,true);}finally{if(number===view){picking=false;paint();}}
  };
  shotButton.onclick=async()=>{const number=view;shotButton.disabled=true;try{const found=await call<Found>({action:'picture'});if(found&&number===view)compose(found);}catch(e){if(number===view)hooks.notice(e,true);}finally{paint();}};
 

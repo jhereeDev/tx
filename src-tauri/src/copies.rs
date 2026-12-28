@@ -116,6 +116,9 @@ fn own_index(git: &Path) -> Result<Gone, String> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let index = Gone(git.join(format!("tx-index-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed))));
     fs::copy(git.join("index"), &index.0).map_err(error)?;
+    // Git looks inside files that changed at the very time the index was written. A newer copy would hide them.
+    let written = fs::metadata(git.join("index")).and_then(|m| m.modified()).map_err(error)?;
+    fs::OpenOptions::new().write(true).open(&index.0).and_then(|f| f.set_modified(written)).map_err(error)?;
     Ok(index)
 }
 fn written(at: &Path, index: &Gone) -> Option<String> {

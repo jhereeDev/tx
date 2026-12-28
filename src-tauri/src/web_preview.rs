@@ -12,7 +12,7 @@ struct Turn { open: u64, closed: u64 }
 static TURN: Mutex<Turn> = Mutex::new(Turn { open: 0, closed: 0 });
 const GONE: &str = "This preview was closed.";
 /// The element the user points at next is sent here. Dropping the sender cancels.
-static PICK: Mutex<Option<mpsc::Sender<i64>>> = Mutex::new(None);
+static PICK: Mutex<Option<(u64, mpsc::Sender<i64>)>> = Mutex::new(None);
 
 fn local_url(text: &str) -> Result<Url, String> {
     let url = Url::parse(text)
@@ -86,7 +86,7 @@ fn listen(view: &Webview) -> Result<(), String> {
                 let mut text = windows_core::PWSTR::null();
                 if let Some(args) = args { args.ParameterObjectAsJson(&mut text)?; }
                 let node = serde_json::from_str::<Value>(&take_pwstr(text)).ok().and_then(|v| v["backendNodeId"].as_i64());
-                if let (Some(node), Ok(mut pick)) = (node, PICK.lock()) { if let Some(send) = pick.take() { let _ = send.send(node); } }
+                if let (Some(node), Ok(mut pick)) = (node, PICK.lock()) { if let Some((_, send)) = pick.take() { let _ = send.send(node); } }
                 Ok(())
             })), &mut token)
         });
@@ -147,16 +147,29 @@ fn clip(quad: &Value, view: &Value) -> Option<Value> {
 }
 /// One pick at a time: a new one ends the one before it and waits until its highlight is gone.
 static PICKING: Mutex<()> = Mutex::new(());
-fn pick(view: &Webview) -> Result<Value, String> {
-    if let Ok(mut pick) = PICK.lock() { *pick = None; }
-    let _one = PICKING.lock().map_err(|e| e.to_string())?;
+/// The newest pick the user stopped. Changed only while PICK is locked.
+static STOPPED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// `own` numbers this pick, so Stop reaches it even before it is known here.
+fn pick(app: &tauri::AppHandle, number: u64, own: u64) -> Result<Value, String> {
     let (send, receive) = mpsc::channel();
-    *PICK.lock().map_err(|e| e.to_string())? = Some(send);
+    // Known before it waits, so stopping it or leaving the page reaches it there too.
+    let view = {
+        // Opening and closing hold the same lock, so this pick belongs to the page that is here now.
+        let turn = TURN.lock().map_err(|_| "Preview lock failed.")?;
+        let mut pick = PICK.lock().map_err(|e| e.to_string())?;
+        if turn.open != number || turn.closed >= number || own <= STOPPED.load(std::sync::atomic::Ordering::Relaxed) { return Ok(Value::Null); }
+        *pick = Some((own, send));
+        app.get_webview(LABEL).ok_or(GONE)?
+    };
+    let view = &view;
+    let _one = PICKING.lock().map_err(|e| e.to_string())?;
+    let waiting = || PICK.lock().is_ok_and(|p| p.as_ref().is_some_and(|p| p.0 == own));
+    if !waiting() { return Ok(Value::Null); }
     let color = json!({"r": 203, "g": 166, "b": 247, "a": 0.35});
     let mode = |mode: &str| ask(view, "Overlay.setInspectMode", json!({"mode": mode, "highlightConfig": {"showInfo": true, "contentColor": color, "borderColor": {"r": 203, "g": 166, "b": 247, "a": 0.9}}}));
     let started = ask(view, "DOM.enable", json!({})).and_then(|_| ask(view, "Overlay.enable", json!({}))).and_then(|_| ask(view, "DOM.getDocument", json!({"depth": 0}))).and_then(|_| mode("searchForNode"));
     let node = started.and_then(|_| receive.recv_timeout(Duration::from_secs(120)).map_err(|_| String::new()));
-    if let Ok(mut pick) = PICK.lock() { *pick = None; }
+    if let Ok(mut pick) = PICK.lock() { if pick.as_ref().is_some_and(|p| p.0 == own) { *pick = None; } }
     // Also takes the highlight away, so it is not in the picture.
     let stopped = mode("none").and_then(|_| ask(view, "Overlay.disable", json!({})));
     let found = node.and_then(|node| {
@@ -225,8 +238,12 @@ pub async fn site_preview(given: Value, app: tauri::AppHandle, window: Webview) 
             }
             "reload" => { view()?.reload().map_err(failed)?; Ok(Value::Null) }
             "picture" => { let view = view()?; same(&view, || Ok(json!({"image": picture(&view, None)?}))) }
-            "pick" => pick(&view()?),
-            "stop" => { view()?; if let Ok(mut pick) = PICK.lock() { *pick = None; } Ok(Value::Null) }
+            "pick" => pick(&app, number, given["pick"].as_u64().ok_or("Invalid pick.")?),
+            "stop" => {
+                let own = given["pick"].as_u64().ok_or("Invalid pick.")?;
+                if let Ok(mut pick) = PICK.lock() { STOPPED.fetch_max(own, std::sync::atomic::Ordering::Relaxed); if pick.as_ref().is_some_and(|p| p.0 <= own) { *pick = None; } }
+                Ok(Value::Null)
+            }
             "close" => { close(&app, Some(number)); Ok(Value::Null) }
             _ => Err("Invalid request.".into()),
         }
