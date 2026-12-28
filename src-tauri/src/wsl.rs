@@ -1488,6 +1488,7 @@ pub mod helper {
                     if given["action"] == "adopt" { return self.change(given, |ws| crate::challenge::adopt(base, ws, given)); }
                     crate::challenge::run(base, &self.open_workspace(&Value::Null)?, given)
                 }
+                "terminal_board" => crate::terminal_board::user(&crate::terminal_bridge::linux_base()?,self.open_workspace(&Value::Null)?.root(),given),
                 "terminal_usage" => crate::terminal_usage::view(&crate::terminal_bridge::linux_base()?,self.open_workspace(&Value::Null)?.root(),&args::<Vec<u64>>(&given["ids"])?,crate::terminal_talk::now()),
                 "terminal_talk" => crate::terminal_talk::sync(&crate::terminal_bridge::linux_base()?,self.open_workspace(&Value::Null)?.root(),args(given)?),
                 "terminal_peer_authorize" => {
@@ -1805,6 +1806,9 @@ pub mod helper {
                 return Err(e);
             }
             *lock(&terminal.master) = find_master(&terminal.mark);
+            if let Some(from) = a.resume.filter(|_| !a.login) {
+                if let Err(e) = crate::terminal_bridge::linux_base().and_then(|base| crate::terminal_board::resumed(&base, from, id)) { tools_warning = tools_warning.or(Some(e)); }
+            }
             Ok(tools_warning.map(Value::String).unwrap_or(Value::Null))
         }
 

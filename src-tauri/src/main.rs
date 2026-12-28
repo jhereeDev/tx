@@ -919,6 +919,9 @@ async fn start_terminal(
         );
         if result.is_err(){lean_ide::terminal_bridge::release(id);app.state::<agent_commands::AgentState>().terminals.lock().unwrap().remove(&id);agent_commands::forget_peers(&app.clone(),id);}
         if result.is_ok(){peer_references.retain();if let Some(lease)=lease.as_mut(){lease.retain();}}
+        if let (Ok(_),Some(from))=(&result,resume.filter(|_|!login.unwrap_or(false))){
+            if let Err(e)=data_dir(&app).and_then(|d|lean_ide::terminal_board::resumed(&d.join("terminal-sessions"),from,id)){tools_warning=tools_warning.or(Some(e));}
+        }
         result.map(|_|tools_warning)
     })
     .await
@@ -1187,6 +1190,16 @@ async fn terminal_talk(given:Value,app:tauri::AppHandle,window:tauri::Webview)->
     let given=serde_json::from_value(given).map_err(|e|e.to_string())?;
     lean_ide::terminal_talk::sync(&data_dir(&app)?.join("terminal-sessions"),workspace(&state)?.root(),given)}).await.map_err(|e|e.to_string())?
 }
+/// The team board of the project that `project` names. Never of another one that was opened meanwhile.
+#[tauri::command]
+async fn terminal_board(project:String,given:Value,app:tauri::AppHandle,window:tauri::Webview)->Result<Value,String>{
+    if window.label()!="main"{return Err("Main window only.".into());}
+    tauri::async_runtime::spawn_blocking(move||{let state=app.state::<AppState>();
+    const OTHER:&str="Another project is open now.";
+    if let Some(r)=remote(&state){if r.public!=project{return Err(OTHER.into());}return r.client.call("terminal_board",given);}
+    let ws=workspace(&state)?;if ws.root().to_string_lossy()!=project{return Err(OTHER.into());}
+    lean_ide::terminal_board::user(&data_dir(&app)?.join("terminal-sessions"),ws.root(),&given)}).await.map_err(|e|e.to_string())?
+}
 /// What the CLIs last reported about the subscriptions of these terminals.
 #[tauri::command]
 async fn terminal_usage(ids:Vec<u64>,app:tauri::AppHandle)->Result<Value,String>{
@@ -1358,6 +1371,7 @@ fn main() {
             terminal_tools_state,
             terminal_peer_authorize,
             terminal_talk,
+            terminal_board,
             terminal_usage,
             challenge,
             project_look,
