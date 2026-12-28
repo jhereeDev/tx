@@ -1,4 +1,5 @@
 import {invoke} from '@tauri-apps/api/core';
+import {fillLong,resetLong} from './long-list';
 /** Changes since a checkpoint: a list beside the normal Git changes, with one file at a time put back. */
 type Checkpoint={id:string;tree:string;at:number;label:string};
 type Sides={original:string;current:string;existed:boolean;exists:boolean;review:string};
@@ -53,10 +54,10 @@ export function createSince(bar:HTMLElement,hooks:{project:()=>string;visible:()
   },
   async fill(list:HTMLElement,wanted:()=>boolean){
    const own=tree;let changes:{path:string;status:string}[];
-   try{changes=await call({action:'changes',tree:own});}catch(e){if(wanted()&&tree===own)list.textContent=String(e).replace(/^Error: /,'');return;}
-   if(!wanted()||tree!==own)return;list.replaceChildren();
-   if(!changes.length){list.textContent='Nothing changed since this checkpoint.';return;}
-   for(const c of changes){const row=document.createElement('div');row.className='change-row';row.dataset.change=c.status==='D'?'deleted':c.status==='A'?'added':'modified';row.append(hooks.row(c.path,c.status,()=>hooks.open(own,c.path)));list.append(row);}
+   try{changes=await call({action:'changes',tree:own});}catch(e){if(wanted()&&tree===own){resetLong(list);list.textContent=String(e).replace(/^Error: /,'');}return;}
+   if(!wanted()||tree!==own)return;
+   if(!changes.length){resetLong(list);list.textContent='Nothing changed since this checkpoint.';return;}
+   fillLong(list,changes,c=>{const row=document.createElement('div');row.className='change-row';row.dataset.change=c.status==='D'?'deleted':c.status==='A'?'added':'modified';row.append(hooks.row(c.path,c.status,()=>hooks.open(own,c.path)));return row;});
   },
   async read(key:string,from:string,path:string){
    const data=await call<Sides>({action:'compare',tree:from,path});const at=id(key,data.original,data.current);shown.delete(at);shown.set(at,data);while(shown.size>24)shown.delete(shown.keys().next().value!);

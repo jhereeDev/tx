@@ -120,3 +120,4 @@ dialog[open]{animation:rise .14s ease-out}@keyframes rise{from{opacity:0;transfo
 .since-bar{display:flex;flex-wrap:wrap;gap:6px;padding:6px 8px}.since-bar[hidden]{display:none}.since-bar select{flex:1 1 100%;min-width:0}
 #status-usage{display:inline-flex;gap:12px}#status-usage[hidden]{display:none}#status-usage [data-level=high]{color:var(--yellow)}#status-usage [data-level=full]{color:var(--red)}
 .usage{display:grid;gap:18px}.usage header{display:flex;justify-content:space-between;gap:12px;margin-bottom:6px}.usage header span{color:var(--muted)}.usage section>div{display:grid;grid-template-columns:64px 1fr;gap:4px 10px;align-items:center;margin-top:8px}.usage section>div span:last-child{grid-column:2}.usage progress{width:100%;height:8px;accent-color:var(--green)}.usage [data-level=high] progress{accent-color:var(--yellow)}.usage [data-level=full] progress{accent-color:var(--red)}
+.file-row.more-rows{color:var(--muted);justify-content:center}

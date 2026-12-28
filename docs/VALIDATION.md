@@ -2,6 +2,15 @@
 
 TX (formerly AX) is an experimental preview, not a production assurance claim.
 
+## TX 1.1.1
+
+- 234 browser tests with mocked IPC. Linux Rust: 255 core and one integration, six ignored. Windows Rust: 216 core and four desktop, four ignored.
+- 1.1.0 ran as an installed app on native Windows with five real accounts, two Claude and three Codex 0.180.0. All five showed their usage, and a message from Claude reached Codex. Codex answered only in its own terminal, which 1.1.1 corrects.
+- WSL project with real Claude Code 2.1.358 and Codex 0.179.0: Claude was asked three everyday questions for Codex. Each answer came back through TX. Which tool an AI picks remains its own choice.
+- Native Windows, 14,569 new files: the page used 1,353 MB in 1.1.0 after opening Changes and five file updates, and 108 MB in 1.1.1. A checkpoint of these very small files took 1.7 seconds, the next one 0.9.
+- The 0.9 to 1.1 native checks passed again with fake CLIs.
+- Not tested: 1.1.1 with several real accounts on native Windows, a real limit and its reset inside TX, and the 1.1.1 installer.
+
 ## TX 1.1.0
 
 - 232 browser tests with mocked IPC. Linux Rust: 255 core and one integration, six ignored. Windows Rust: 216 core and four desktop, four ignored.
