@@ -16,7 +16,9 @@ Contains the work planned as 1.3, 1.4 and 1.5.
 - The 0.8 to 1.2 native checks passed again with fake CLIs, except the large-project memory check of 1.1.1, which was not repeated.
 - The page matched the window when restored and maximized, on one screen at 100% scaling.
 - Limits: a scheduled run in WSL that is delayed for minutes inside WSL itself can start late. Whether an AI keeps the board current is its own choice.
-- Not tested: the 1.5.0 installer, a real limit followed by continuing in another account, scheduled tasks with real accounts over several days, screens with different scaling, and how well Windows dictation understands anyone.
+- The author installed 1.5.0 on his own PC and went through the main features by hand. No details were recorded.
+- Known issue: with one project open in two windows, the Team count in a window without running AIs can be old until Team is opened.
+- Not tested: installing on other computers, a real limit followed by continuing in another account, scheduled tasks with real accounts over several days, screens with different scaling, and how well Windows dictation understands anyone.
 
 ## TX 1.2.0
 
