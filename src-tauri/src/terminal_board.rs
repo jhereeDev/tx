@@ -48,6 +48,8 @@ fn files(given: &Value, roots: &[&Path]) -> Result<Vec<String>, String> {
     let mut out: Vec<String> = vec![];
     for file in list {
         let mut path = clean(file.as_str().ok_or("Give the files as a list of paths.")?, 400, "path")?.replace('\\', "/");
+        // Windows' long spelling of the same path.
+        if let Some(short) = path.strip_prefix("//?/") { path = short.into(); }
         for root in roots {
             let root = dunce::simplified(root).to_string_lossy().replace('\\', "/");
             let inside = path.get(..root.len()).is_some_and(|p| if cfg!(windows) { p.eq_ignore_ascii_case(&root) } else { p == root }) && path[root.len()..].starts_with('/');
