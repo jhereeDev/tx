@@ -7,7 +7,7 @@ type State='todo'|'doing'|'blocked'|'done';
 type Task={id:number;title:string;state:State;files:string[];note:string;byUser:boolean;changed:number;rev:number;owner:null|{session:number;name:string;open:boolean;copy:boolean};clashes:{file:string;task:number}[]};
 type Question={id:number;session:number;name:string;open:boolean;task:number|null;text:string;at:number;answer:string;answered:boolean};
 type View={goal:string;tasks:Task[];questions:Question[]};
-type Hooks={project:()=>string;sessions:()=>Item[];limits:()=>Limit[];changes:()=>string[];notice:(message:unknown,error?:boolean)=>void;/** Resolves to whether the text is in the prompt. */ send:(id:number,text:string,then:string)=>Promise<boolean>;focus:(id:number)=>void;goOn:(id:number)=>void;tell:(text:string)=>void};
+type Hooks={project:()=>string;sessions:()=>Item[];limits:()=>Limit[];results:()=>{id:number;text:string}[];openResult:(id:number)=>void;ask:()=>void;plans:()=>void;changes:()=>string[];notice:(message:unknown,error?:boolean)=>void;/** Resolves to whether the text is in the prompt. */ send:(id:number,text:string,then:string)=>Promise<boolean>;focus:(id:number)=>void;goOn:(id:number)=>void;tell:(text:string)=>void};
 const NAMES:Record<State,string>={doing:'Doing',blocked:'Blocked',todo:'To do',done:'Done'};
 const node=<K extends keyof HTMLElementTagNameMap>(tag:K,text='',cls='')=>{const e=document.createElement(tag);if(text)e.textContent=text;if(cls)e.className=cls;return e;};
 const push=(text:string,run:()=>void,variant='secondary')=>{const b=node('button',text,`ax-button ax-button-${variant}`);b.type='button';b.onclick=run;return b;};
@@ -18,7 +18,7 @@ export function createBoard(button:HTMLButtonElement,hooks:Hooks){
  const drafts=new Map<number,string>(),sent=new Map<number,number>(),told=new Set<string>();
  const waiting=()=>hooks.sessions().filter(t=>t.status==='waiting');
  function paint(){
-  const count=view.questions.filter(q=>!q.answered).length+waiting().length+hooks.limits().length;
+  const count=view.questions.filter(q=>!q.answered).length+waiting().length+hooks.limits().length+hooks.results().length;
   button.hidden=!shown;button.textContent=count?`Team · ${count} for you`:'Team';button.dataset.waiting=String(count>0);button.title='Team board, and what waits for you';repaint?.();
  }
  async function ask(given:object){
@@ -76,12 +76,13 @@ export function createBoard(button:HTMLButtonElement,hooks:Hooks){
   let last='';
   repaint=()=>{
    if(!shown){dialog.close();return;}
-   const now=JSON.stringify([view,failed,hooks.limits(),hooks.changes(),hooks.sessions().map(s=>[s.id,s.running,s.status])]);if(now===last)return;
+   const now=JSON.stringify([view,failed,hooks.limits(),hooks.results(),hooks.changes(),hooks.sessions().map(s=>[s.id,s.running,s.status])]);if(now===last)return;
    // Never take away a field the user is typing or choosing in.
    const at=document.activeElement;if(at instanceof HTMLElement&&(inbox.contains(at)||list.contains(at))&&/^(TEXTAREA|SELECT)$/.test(at.tagName))return;
    last=now;if(failed)dialog.setError(failed);if(at!==goal)goal.value=view.goal;
    const mine:HTMLElement[]=view.questions.filter(q=>!q.answered).map(question);
    for(const s of waiting()){const card=node('article'),actions=node('div','','team-actions');card.dataset.kind='waiting';card.append(node('p',`${s.profile.label} seems to wait for an answer in its terminal.`));actions.append(push('Show',()=>{dialog.close();hooks.focus(s.id);},'primary'));card.append(actions);mine.push(card);}
+   for(const r of hooks.results()){const card=node('article'),actions=node('div','','team-actions');card.dataset.kind='result';card.append(node('p',r.text));actions.append(push('Open',()=>{dialog.close();hooks.openResult(r.id);},'primary'));card.append(actions);mine.push(card);}
    for(const l of hooks.limits()){const card=node('article'),actions=node('div','','team-actions');card.dataset.kind='limit';card.append(node('p',`${l.name} reached its usage limit. It resets at ${clock(l.until)}.`));actions.append(push('Continue in another AI…',()=>{dialog.close();hooks.goOn(l.ids[0]);},'primary'));card.append(actions);mine.push(card);}
    inbox.replaceChildren(node('h3','For you'),...(mine.length?mine:[node('p','Nothing waits for you.','team-empty')]));
    const parts:HTMLElement[]=[];
@@ -92,7 +93,7 @@ export function createBoard(button:HTMLButtonElement,hooks:Hooks){
    if(past.length){const more=node('details');more.open=!!list.querySelector<HTMLDetailsElement>('details[data-kind=past]')?.open;more.dataset.kind='past';more.append(node('summary',`Answered questions ${past.length} · you pressed Enter after TX put your answer in`),...past.map(question));parts.push(more);}
    list.replaceChildren(...(parts.length?parts:[node('p','No tasks yet. Your AIs add their own when they start larger work, or add one here.','team-empty')]));
   };
-  const dialog=createDialog({id:'team-dialog',title:'Team',description:'Shared by you and every AI of this project. AIs read it when they start larger work.',body,actions:[{id:'team-close',label:'Close',cancel:true}],onClose:()=>{repaint=undefined;dialog.destroy();}});
+  const dialog=createDialog({id:'team-dialog',title:'Team',description:'Shared by you and every AI of this project. AIs read it when they start larger work.',body,actions:[{id:'team-ask',label:'Ask several AIs…',run:()=>{setTimeout(hooks.ask);}},{id:'team-plans',label:'Scheduled tasks…',run:()=>{setTimeout(hooks.plans);}},{id:'team-close',label:'Close',cancel:true}],onClose:()=>{repaint=undefined;dialog.destroy();}});
   body.addEventListener('focusout',()=>setTimeout(()=>repaint?.()));repaint();dialog.open();void refresh();
  }
  button.onclick=show;setInterval(()=>{if(hooks.project()!==shown||repaint||hooks.sessions().some(t=>t.running))void refresh();},3000);

@@ -22,6 +22,7 @@ import {createTalk} from './talk';
 import {createSince} from './since';
 import {createUsage} from './usage';
 import {createBoard} from './board';
+import {createAsks} from './asks';
 import {fillLong,resetLong} from './long-list';
 import {openAccountForm,type AccountList} from './account-form';
 import {createChallenge} from './challenge';
@@ -266,7 +267,7 @@ async function chooseWorkspace(selected?: string, here = false) {
     if (!place) return;
     if (place === 'window') { switching = false; await newWindow(chosen); return true; }
     if(languageClient)await disableLanguage();
-    await talk.leave(); await challenge.leave();
+    await talk.leave(); await challenge.leave(); await asks.leave();
     const opened = await invoke<string>('open_workspace', { path: chosen });
     if(root!==opened)agents?.workspaceChanged();
     sessionReady = ''; openedNow = true; root = opened; wslDisconnected = false; $('wsl-connection').hidden = true; renderProfiles(appSettings.get()); forgetView(); showProject(); rememberProject(root);
@@ -274,7 +275,7 @@ async function chooseWorkspace(selected?: string, here = false) {
     if (talksHere(root)) talkSoon = true;
     return true;
   } catch (e) { if (selected && recentProjects().some(p => p.path === selected) && /not found|no longer|does not exist|cannot find/i.test(String(e))) forgetProject(selected); notice(e, true); return false; }
-  finally { switching = false; $('source').inert = false; buttons(); renderWelcome(); if (openedNow) { void reopenTerminals(); void board.refresh(); } if (talkSoon) { talkSoon = false; void talk.set(true); } }
+  finally { switching = false; asks.stay(); $('source').inert = false; buttons(); renderWelcome(); if (openedNow) { void reopenTerminals(); void board.refresh(); void asks.refresh(); } if (talkSoon) { talkSoon = false; void talk.set(true); } }
 }
 let talkSoon = false;
 async function closeProject() {
@@ -286,7 +287,7 @@ async function closeProject() {
     $('source').inert = true;
     if (!(await leaveProject())) return;
     if (languageClient) await disableLanguage();
-    await talk.leave(); await challenge.leave();
+    await talk.leave(); await challenge.leave(); await asks.leave();
     await invoke('close_workspace');
     // Nothing unsaved is left here, so the next start must not offer this project's old snapshot.
     sessionReady = ''; root = ''; watchGeneration++; watchAvailable = false; wslDisconnected = false; $('wsl-connection').hidden = true;
@@ -294,7 +295,7 @@ async function closeProject() {
     layout.toggleTerminalMaximized(false);
     try { await recovery.discard(); } finally { recovery.enable(); } notice('Project closed.');
   } catch (e) { notice(e, true); }
-  finally { switching = false; $('source').inert = false; buttons(); renderWelcome(); }
+  finally { switching = false; asks.stay(); $('source').inert = false; buttons(); renderWelcome(); }
 }
 /** Everything outside the editor that names the open project. */
 let announced = '';
@@ -1186,7 +1187,10 @@ const usage=createUsage($<HTMLButtonElement>('status-usage'),{sessions:()=>termi
  toasts.show({text,tone,...(limited!==undefined?{action:{label:'Continue in another AI',run:()=>continuity?.continueFrom(limited)}}:{})});
  if(title&&desktop&&notifies()&&(away||!document.hasFocus()))void invoke('notify_user',{title,body}).catch(()=>{});
 }});
-const board=createBoard($<HTMLButtonElement>('status-team'),{project:()=>root,sessions:aiSessions,limits:()=>usage.limits(),changes:()=>latestChanges.map(c=>c.path),notice,send:sendTo,
+const asks=createAsks({project:()=>root,sessions:aiSessions,usage:label=>usage.of(label),notice,send:sendTo,changed:()=>board?.paint(),
+ accounts:async()=>{await loadAccountProfiles();return accountProfiles.filter(p=>p.accountId&&['claude','codex'].includes(p.command));},
+ tell:(text,attention)=>{toasts.show({text,tone:attention?'attention':'done',action:{label:'Show',run:()=>board.show()}});if(desktop&&notifies()&&(away||!document.hasFocus()))void invoke('notify_user',{title:`Team · ${projectName(root)}`,body:text}).catch(()=>{});}});
+const board=createBoard($<HTMLButtonElement>('status-team'),{project:()=>root,sessions:aiSessions,limits:()=>usage.limits(),results:()=>asks.results(),openResult:id=>void asks.plans(id),ask:()=>void asks.show(),plans:()=>void asks.plans(),changes:()=>latestChanges.map(c=>c.path),notice,send:sendTo,
  focus:id=>{layout.toggleTerminal(true);terminals.focus(id);},goOn:id=>continuity?.continueFrom(id),
  tell:text=>{toasts.show({text,tone:'attention',action:{label:'Show',run:()=>board.show()}});if(desktop&&notifies()&&(away||!document.hasFocus()))void invoke('notify_user',{title:`Team · ${projectName(root)}`,body:text}).catch(()=>{});}});
 const workingSince=new Map<number,number>();
@@ -1251,6 +1255,8 @@ function commands():Command[]{
   {id:'talk',label:`AIs can talk: ${talk.on()?'on':'off'}`,detail:'Let the AIs in this project message each other',group:'AI',icon:'swap',disabled:noProject,run:()=>talk.set(!talk.on())},
   {id:'challenge',label:'Challenge this change…',detail:'Another AI tries to break it, with a failing test as proof',group:'AI',icon:'spark',disabled:noProject,run:()=>challenge.show()},
   {id:'team',label:'Team board and inbox',detail:'Who works on what, and what waits for you',group:'AI',icon:'agents',disabled:noProject,run:()=>board.show()},
+  {id:'ask-several',label:'Ask several AIs…',detail:'One question, their answers side by side',group:'AI',icon:'split',disabled:noProject,run:()=>void asks.show()},
+  {id:'plans',label:'Scheduled tasks…',detail:'An AI looks at the project at a planned time',group:'AI',icon:'agents',disabled:noProject,run:()=>void asks.plans()},
   {id:'copies',label:'Separate copies…',detail:'Give an AI its own branch and folder, then bring its work in',group:'AI',icon:'branch',disabled:noProject,run:()=>copies.show()},
   {id:'usage',label:'AI usage and limits',detail:'What each subscription has used, and when it resets',group:'AI',icon:'send',run:()=>usage.show()},
   {id:'notify',label:`Windows notifications: ${notifies()?'on':'off'}`,detail:'When an AI finishes or needs you',group:'AI',icon:'send',run:()=>{localStorage.setItem(NOTIFY,notifies()?'off':'on');notice(notifies()?'TX will notify you when an AI finishes or needs you.':'TX will not send Windows notifications.');}},

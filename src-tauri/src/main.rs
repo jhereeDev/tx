@@ -1190,6 +1190,35 @@ async fn terminal_talk(given:Value,app:tauri::AppHandle,window:tauri::Webview)->
     let given=serde_json::from_value(given).map_err(|e|e.to_string())?;
     lean_ide::terminal_talk::sync(&data_dir(&app)?.join("terminal-sessions"),workspace(&state)?.root(),given)}).await.map_err(|e|e.to_string())?
 }
+/// One question to several accounts, and tasks at a planned time, for the project that `project` names.
+#[tauri::command]
+async fn asks(project: String, mut given: Value, app: tauri::AppHandle, window: tauri::Webview) -> Result<Value, String> {
+    if window.label() != "main" { return Err("Main window only.".into()); }
+    let far = remote(&app.state::<AppState>());
+    let near = if far.is_none() { Some(workspace(&app.state::<AppState>())?) } else { None };
+    if far.as_ref().map(|r| r.public.clone()).or_else(|| near.as_ref().map(|w| w.root().to_string_lossy().into_owned())).as_deref() != Some(&project) { return Err("Another project is open now.".into()); }
+    if let Some(ids) = given.get("accountIds").and_then(Value::as_array).cloned() {
+        let runtime = far.as_ref().and_then(|r| wsl::parse_public_root(&r.public)).map(|(d, _)| format!("wsl:{d}")).unwrap_or_else(|| "native".into());
+        // A planned task whose account is gone says so. A question needs every account that was chosen.
+        let optional = given["action"] == "due" || given["action"] == "now";
+        let own = app.clone();
+        given["accounts"] = tauri::async_runtime::spawn_blocking(move || {
+            let mut out = vec![];
+            for id in ids { match agent_commands::terminal_account(&own, id.as_str().ok_or("Choose an account.")?, &runtime) { Ok(a) => out.push(serde_json::to_value(a.0).map_err(|e| e.to_string())?), Err(e) if optional && e == "Account not found." => {}, Err(e) => return Err(e) } }
+            Ok::<_, String>(json!(out))
+        }).await.map_err(|e| e.to_string())??;
+    }
+    // Measured here and now, by the clock that the planned time belongs to. WSL may have another one after a sleep.
+    if let Some(at) = given["at"].as_u64() {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
+        // The clock was set back meanwhile, so it is not time yet.
+        if now < at { given["action"] = json!("view"); }
+        given["late"] = json!(now.saturating_sub(at).div_ceil(1000));
+    }
+    if let Some(r) = far { return remote_call(r, "asks", given).await; }
+    let base = data_dir(&app)?;
+    tauri::async_runtime::spawn_blocking(move || lean_ide::asks::run(&base, &near.ok_or("No project is open.")?, &given)).await.map_err(|e| e.to_string())?
+}
 /// The team board of the project that `project` names. Never of another one that was opened meanwhile.
 #[tauri::command]
 async fn terminal_board(project:String,given:Value,app:tauri::AppHandle,window:tauri::Webview)->Result<Value,String>{
@@ -1371,6 +1400,7 @@ fn main() {
             terminal_tools_state,
             terminal_peer_authorize,
             terminal_talk,
+            asks,
             terminal_board,
             terminal_usage,
             challenge,

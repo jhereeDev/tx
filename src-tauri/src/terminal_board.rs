@@ -105,6 +105,18 @@ fn place(base: &Path, workspace: &Path) -> PathBuf {
     use sha2::Digest;
     base.join("boards").join(sha2::Sha256::digest(workspace.to_string_lossy().as_bytes()).iter().take(16).map(|b| format!("{b:02x}")).collect::<String>())
 }
+/// Keeps what leaves a list. Call under the lock of `directory`, and before the list is written without it.
+pub fn archive(directory: &Path, old: Vec<Value>) -> Result<(), String> {
+    use std::io::Write;
+    if old.is_empty() { return Ok(()); }
+    let path = directory.join("archive.jsonl");
+    // An earlier write that was cut off must not spoil the line that comes now.
+    let mut text = if fs::read(&path).is_ok_and(|b| b.last().is_some_and(|b| *b != b'\n')) { "\n".to_owned() } else { String::new() };
+    for v in old { text += &format!("{v}\n"); }
+    let mut file = fs::OpenOptions::new().create(true).append(true).open(path).map_err(error)?;
+    file.write_all(text.as_bytes()).map_err(error)?;
+    file.sync_all().map_err(error)
+}
 /// Read and change the board under its lock. A file that cannot be read is an error and stays as it is.
 fn with<T>(base: &Path, workspace: &Path, change: impl FnOnce(&mut Board) -> Result<T, String>) -> Result<T, String> {
     let directory = place(base, workspace);
@@ -116,17 +128,7 @@ fn with<T>(base: &Path, workspace: &Path, change: impl FnOnce(&mut Board) -> Res
     let before = settings::read_recovery(&directory).map_err(damaged)?.text;
     let mut board: Board = if before.is_empty() { Board { workspace: workspace.into(), ..Default::default() } } else { serde_json::from_str(&before).map_err(|e| damaged(e.to_string()))? };
     let result = change(&mut board)?;
-    let old = board.tidy();
-    if !old.is_empty() {
-        use std::io::Write;
-        let path = directory.join("archive.jsonl");
-        // An earlier write that was cut off must not spoil the line that comes now.
-        let mut text = if fs::read(&path).is_ok_and(|b| b.last().is_some_and(|b| *b != b'\n')) { "\n".to_owned() } else { String::new() };
-        for v in old { text += &format!("{v}\n"); }
-        let mut file = fs::OpenOptions::new().create(true).append(true).open(path).map_err(error)?;
-        file.write_all(text.as_bytes()).map_err(error)?;
-        file.sync_all().map_err(error)?;
-    }
+    archive(&directory, board.tidy())?;
     let after = serde_json::to_string(&board).map_err(error)?;
     if after != before && !(before.is_empty() && board.next == 0 && board.goal.is_empty()) {
         board.revision += 1;

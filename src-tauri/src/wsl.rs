@@ -1488,6 +1488,11 @@ pub mod helper {
                     if given["action"] == "adopt" { return self.change(given, |ws| crate::challenge::adopt(base, ws, given)); }
                     crate::challenge::run(base, &self.open_workspace(&Value::Null)?, given)
                 }
+                "asks" => {
+                    if ["ask", "now", "due"].iter().any(|a| given["action"] == *a) { use_login_path(); }
+                    let base = crate::terminal_bridge::linux_base()?;
+                    crate::asks::run(base.parent().ok_or("Data folder unavailable.")?, &self.open_workspace(&Value::Null)?, given)
+                }
                 "terminal_board" => crate::terminal_board::user(&crate::terminal_bridge::linux_base()?,self.open_workspace(&Value::Null)?.root(),given),
                 "terminal_usage" => crate::terminal_usage::view(&crate::terminal_bridge::linux_base()?,self.open_workspace(&Value::Null)?.root(),&args::<Vec<u64>>(&given["ids"])?,crate::terminal_talk::now()),
                 "terminal_talk" => crate::terminal_talk::sync(&crate::terminal_bridge::linux_base()?,self.open_workspace(&Value::Null)?.root(),args(given)?),
