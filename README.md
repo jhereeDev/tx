@@ -1,17 +1,15 @@
 # TX
 
-Formerly AX. The download is TX 0.7.1, an experimental Windows preview. This page describes 1.1, which is in the source but not released yet.
+Formerly AX. TX 1.1.1 is available as an experimental Windows preview.
 
 A Windows coding workspace built around real Claude Code and Codex terminals.
 Edit files, work in Windows or WSL, and prepare a handoff when switching AI accounts.
 
 **Experimental preview.** The Windows installer is unsigned. TX is not affiliated with OpenAI or Anthropic. Bring your own installed CLIs and accounts.
 
-[Download the Windows preview](https://github.com/jhereeDev/tx/releases/tag/v0.7.1) · [Install](docs/INSTALL.md) · [Terminal workflow](docs/TERMINALS.md) · [Build from source](docs/DEVELOPMENT.md)
+[Download the Windows preview](https://github.com/jhereeDev/tx/releases/tag/v1.1.1) · [Install](docs/INSTALL.md) · [Terminal workflow](docs/TERMINALS.md) · [Build from source](docs/DEVELOPMENT.md)
 
 ## What it does
-
-Not in the 0.7.1 download yet: reopening AI conversations, **AIs can talk**, **Usage**, **Keep running**, **Checkpoints**, Windows notifications and Lazygit.
 
 - Native Windows app using Tauri/Rust, CodeMirror and xterm.js/ConPTY.
 - Windows and WSL project access, editable tabs, guarded saves, Git diffs, search and document previews.
@@ -20,6 +18,9 @@ Not in the 0.7.1 download yet: reopening AI conversations, **AIs can talk**, **U
 - Send selected code to an AI (Ctrl+L), then review its changes side by side and accept or revert each file.
 - Reopen a project with the same terminals and the same AI conversations.
 - Add several Claude and Codex accounts in a few clicks. New ones start in bypass mode unless you untick it, so use them on projects you trust.
+- **Challenge**: one AI builds, another has to break it with a failing test. TX runs the test itself, and runs the same one again after the fix.
+- **Separate copies**: give an AI its own branch and folder, look at its work, then bring it in.
+- **New project** sets up Git and one brief that Claude and Codex both read. An existing project shows what is ready.
 - **AIs can talk**: let the open Claude and Codex terminals message each other, with a visible log and a limit.
 - **Usage**: see what each subscription has used and when it resets. After a reset TX can wake Codex and tell the AI that is waiting for it.
 - **Keep running**: close the window and your AIs carry on. Open TX again to come back to them.

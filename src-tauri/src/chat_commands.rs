@@ -75,7 +75,7 @@ pub async fn chat_turn(
         if core.registry.list()?.revision != revision {
             return Err("Accounts changed. Review the accounts and retry.".into());
         }
-        let _lease = AccountLease::reserve(&app, u64::MAX, &account_id)?;
+        let _lease = AccountLease::reserve(&app, u64::MAX, &account_id, false)?;
         drop(lock);
         if let Some((distro, _)) = remote {
             // Chat can be the first agent action in a fresh application profile.

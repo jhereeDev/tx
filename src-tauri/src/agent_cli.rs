@@ -813,7 +813,6 @@ mod streaming_tests {
         use std::sync::{atomic::AtomicBool, Arc, Mutex};
         let collector = Arc::new(Mutex::new(StreamCollector::new("codex")));
         let sink = collector.clone();
-        let worker_started = std::sync::atomic::AtomicBool::new(false);
         let request = Request {
             program: "/usr/bin/python3".into(),
             args: vec!["-c".into(), "import json; [print(json.dumps({'type':'item.completed','item':{'type':'reasoning','text':'PRIVATE'*200}})) for _ in range(3000)]; print(json.dumps({'type':'item.completed','item':{'type':'agent_message','text':'Public'}})); print(json.dumps({'type':'turn.completed','usage':{'output_tokens':3}}))".into()],
@@ -824,16 +823,6 @@ mod streaming_tests {
             Arc::new(AtomicBool::new(false)),
             Arc::new(move |stream, line| {
                 if matches!(stream, crate::agent_process::Stream::Stdout) {
-                    // The test binary prints harness text before the ignored worker entry.
-                    // Production workers have no harness and no marker.
-                    let line = if let Some((_, line)) = line.split_once('\x1e') {
-                        worker_started.store(true, std::sync::atomic::Ordering::Relaxed);
-                        line
-                    } else if worker_started.load(std::sync::atomic::Ordering::Relaxed) {
-                        line
-                    } else {
-                        return;
-                    };
                     sink.lock().unwrap().push(line);
                 }
             }),

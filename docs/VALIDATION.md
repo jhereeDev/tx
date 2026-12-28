@@ -2,6 +2,17 @@
 
 TX (formerly AX) is an experimental preview, not a production assurance claim.
 
+## TX 1.2.0
+
+- 244 browser tests with mocked IPC. Linux Rust: 268 core and one integration, seven ignored. Windows Rust: 228 core and four desktop, four ignored.
+- Challenge with real AIs on a small test project with one planted defect: Codex 0.179.0 and Claude Code 2.1.358 each proved it in the first round through the Rust test. In the native app on a WSL project, Codex proved it in 71 seconds, the same test failed again before the fix and passed after it. This shows that the steps work, not how many real defects it finds.
+- Native Windows with fake CLIs: Challenge from proof to fix, the proof card on the clipboard, work in a separate copy committed, brought in and removed, and a new project. The 0.8 to 1.1 checks passed again.
+- WebView2 working set in that check: 487 MB open and 392 MB while minimized. This is one small project on one computer, and part of it may come back when the window is opened.
+- Claude Code no longer reports a key source for a subscription, which made TX treat it as unverified. Claude accounts signed in with an API key, a token, a helper or Bedrock are still refused; this was checked with made-up credentials.
+- Limits of Challenge: the copies are not a sandbox, counts come from the output of the test runner, and a test that TX cannot read is marked as such. It works on the project, not inside a separate copy.
+- A commit or merge in a separate copy that takes over 15 minutes, for example because of a Git hook, may finish after TX has stopped waiting.
+- Not tested: the 1.2.0 installer, Challenge on large projects or with several real accounts, and new projects in WSL from the app.
+
 ## TX 1.1.1
 
 - 234 browser tests with mocked IPC. Linux Rust: 255 core and one integration, six ignored. Windows Rust: 216 core and four desktop, four ignored.

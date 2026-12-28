@@ -33,6 +33,37 @@ Claude reports its conversation through a hook that TX passes for that launch on
 - AIs in bypass mode take part. A message from one AI can then make another edit files or run commands without asking you.
 - Messages use your subscriptions like any prompt. They stay on this computer and are deleted after the window closes.
 
+## Challenge
+
+**Challenge** in the terminal bar asks another AI to break the change you have now: your uncommitted work, or the last commit when there is none. An opinion does not count. It has to write a test that fails, and TX runs that test itself.
+
+1. Say what the change should do. The challenger gets this and the change, not what the builder says about it.
+2. Check the two test commands under **How this project runs tests**. TX suggests them from your project and runs them on your computer, in copies of the project. Clicking **Try to break it** approves them.
+3. TX runs all your tests first. If they already fail, it stops there and uses no AI.
+4. The challenger works in its own copy. TX runs its test twice, each time in a new copy that no AI was given. Only a test that fails both times is a proof.
+5. **Add the test and hand it to** the AI that made the change adds the file and puts the request in its terminal. You press Enter. When that AI finishes, TX runs the original test again, even if the file in your project was changed.
+
+What the results mean:
+
+- **Proven: it breaks**: the test fails. Read it: whether it asks for the right thing is still your judgement.
+- **Fixed**: the same test ran and passes, and so do all your tests if there is a command for them.
+- **Passes, but not confirmed**: the command succeeded, but TX could not see that the test ran, or the test setup changed since the proof.
+- **No reproduced failure**: this AI could not prove a defect this time. It is not a guarantee.
+
+**Copy proof as image** makes a card without your project, file or account names; the title and explanation are the AI's own words, so read them before you share. **Only review it** returns findings instead of proof. A finding is marked outdated when its file changes.
+
+TX reads the results of Vitest, Jest, Mocha, Playwright, pytest, Cargo, `node --test` and `go test -v`. Copies leave out files that Git ignores, links, files above 50 MB and files that look private, such as `.env`. Installed packages are linked, not copied. The copies are not a sandbox: tests run with your rights, as they do in a terminal. A challenge uses the subscription of the challenger. TX does not start one that it cannot confirm to be a subscription.
+
+## Separate copies
+
+**Terminal → Separate copies** gives an AI its own branch and folder, so two AIs do not edit the same files. A copy starts from your last commit; work you have not committed is not in it. An account that is already open can also work in a copy.
+
+**See changes** shows its work, new files included. **Commit** and **Bring in** show it too, and approve exactly what is shown: if anything changed since, TX asks you to look again. **Bring in** merges into the branch you have open, only when your project has no uncommitted changes and nothing conflicts. TX never resolves a conflict. **Remove** lists the files that would be lost, also those that Git ignores, and needs a second click. Commits that your project lacks stay on a branch.
+
+One AI at a time works in a copy. Challenge works on the project itself, so bring the work in first.
+
+Copies separate source files only. They share the Git repository, installed packages, ports and databases.
+
 ## Usage and limits
 
 The status bar shows how much of each subscription is used, for the Claude and Codex terminals open in this window. Click it for every limit and its reset time. TX tells you at 90%, when a limit is reached and when it resets.
@@ -57,6 +88,8 @@ F4 opens Lazygit over the other terminals; quitting it returns to them. It must 
 
 ## Projects and windows
 
+**New project** makes a folder on Windows or in WSL with Git, a `.gitignore`, a first commit and one brief that both Claude (`CLAUDE.md`) and Codex (`AGENTS.md`) read. When you open an existing project, TX shows what already works there and what is missing. It adds Git or the brief only when you click, and never overwrites a file. **Always on here** switches on **AIs can talk** each time you open that project.
+
 Each window holds one project and runs as its own process, with its own drafts and workflow history. Accounts, settings and handoff records are shared. Choosing a project that is already open in another window brings that window to the front. Opening another project while terminals are running asks whether to use a new window or stop them first.
 
 ## Keep running after closing the window
@@ -66,6 +99,8 @@ Closing a window with open terminals offers **Keep running**. Only the window go
 To come back, start TX again, click its icon near the clock, or choose the project in any TX window (F9). **Stop and close** on that icon asks before it ends anything.
 
 This is a hidden window, not a service. Signing out, restarting Windows, updating TX or a TX crash still ends the terminals. After that TX reopens the conversations, as described above. AIs keep using your subscription while hidden.
+
+TX asks WebView2 to give memory back while the window is hidden or minimized.
 
 ## Checkpoints
 

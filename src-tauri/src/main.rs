@@ -319,7 +319,9 @@ async fn remote_change<T: serde::de::DeserializeOwned + Send + 'static>(
             return Err("Workspace changed; nothing was modified.".into());
         }
         args["workspaceRoot"] = json!(r.root);
-        serde_json::from_value(r.client.call(method, args)?).map_err(|e| e.to_string())
+        // A commit or merge can wait for the project's own hooks. Giving up early would leave it running unseen.
+        let value = if method == "copies" { r.client.call_timeout(method, args, 900)? } else { r.client.call(method, args)? };
+        serde_json::from_value(value).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -526,7 +528,9 @@ async fn hide_window(label: String, app: tauri::AppHandle, window: tauri::Webvie
                 });
             if let Some(icon) = app.default_window_icon() { tray = tray.icon(icon.clone()); }
             tray.build(&app)?;
-            window.hide()
+            window.hide()?;
+            rest(&window, true);
+            Ok(())
         };
         if let Err(e) = build() {
             // Hiding is the last step, so the window is normally still there.
@@ -541,12 +545,28 @@ async fn hide_window(label: String, app: tauri::AppHandle, window: tauri::Webvie
         Ok(())
     }
 }
+/// While nobody can see the window, WebView2 may give its memory back. The page keeps running, so messages between
+/// AIs, their status and notifications go on. A WebView2 that is too old for this just stays as it is.
+#[cfg(windows)]
+fn rest(window: &tauri::WebviewWindow, unseen: bool) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL};
+    use windows_core::Interface;
+    static LOW: AtomicBool = AtomicBool::new(false);
+    if LOW.swap(unseen, Ordering::AcqRel) == unseen { return; }
+    let _ = window.with_webview(move |view| unsafe {
+        // SAFETY: Tauri runs this on the thread that owns the web view.
+        if let Ok(core) = view.controller().CoreWebView2().and_then(|core| core.cast::<ICoreWebView2_19>()) {
+            let _ = core.SetMemoryUsageTargetLevel(if unseen { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW } else { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL });
+        }
+    });
+}
 /// Bring a hidden window back. With `close` the page then asks about its running terminals.
 #[cfg(windows)]
 fn show_window(app: &tauri::AppHandle, close: bool) -> bool {
     if let Some(window) = app.get_webview_window("main") {
         // Until it is really visible, the tray icon and the request file remain the ways back.
         if window.show().is_err() || !window.is_visible().unwrap_or(false) { return false; }
+        rest(&window, false);
         let _ = app.remove_tray_by_id(TRAY);
         if let Ok(base) = data_dir(app) { let _ = app.state::<Slot>().set_hidden(&base, false); }
         let _ = window.unminimize();
@@ -564,6 +584,66 @@ async fn checkpoints(given: Value, app: tauri::AppHandle) -> Result<Value, Strin
     tauri::async_runtime::spawn_blocking(move || lean_ide::snapshots::run(&data_dir(&app)?, &workspace(&app.state::<AppState>())?, &given))
         .await
         .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+async fn project_look(app: tauri::AppHandle) -> Result<Value, String> {
+    if let Some(r) = remote(&app.state::<AppState>()) { return remote_call(r, "project_look", json!({})).await; }
+    tauri::async_runtime::spawn_blocking(move || Ok(lean_ide::project::look(&workspace(&app.state::<AppState>())?))).await.map_err(|e| e.to_string())?
+}
+#[tauri::command]
+async fn project_apply(workspace_root: String, git: bool, brief: bool, app: tauri::AppHandle) -> Result<Vec<String>, String> {
+    let given = json!({"git": git, "brief": brief});
+    if remote(&app.state::<AppState>()).is_some() { return remote_change(app, Some(workspace_root), "project_apply", given).await; }
+    change(app, Some(workspace_root), move |ws| lean_ide::project::apply(ws, &given)).await
+}
+/// Make a new project. With a distribution, `parent` is a Linux folder there. Returns what "Open" takes.
+#[tauri::command]
+async fn project_create(distro: Option<String>, parent: String, name: String, goal: String, app: tauri::AppHandle) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(distro) = distro else { return lean_ide::project::create(&parent, &name, &goal).map(|(p, note)| json!({"path": dunce::simplified(&p).to_string_lossy(), "note": note})); };
+        let helper = std::fs::read(app.path().resource_dir().map_err(|e| e.to_string())?.join("lean-ide-bridge")).map_err(|e| format!("WSL helper unavailable: {e}"))?;
+        let client = wsl::Client::launch(&distro, &helper, |_| {})?;
+        let made = client.call_timeout("project_create", json!({"parent": parent, "name": name, "goal": goal}), 900)?;
+        Ok(json!({"path": wsl::public_root(&distro, made["path"].as_str().ok_or("Invalid answer from WSL.")?), "note": made["note"]}))
+    }).await.map_err(|e| e.to_string())?
+}
+/// Separate copies of the project, each with its own branch.
+#[tauri::command]
+async fn copies(given: Value, app: tauri::AppHandle) -> Result<Value, String> {
+    let root = given["workspaceRoot"].as_str().map(str::to_owned);
+    if given["action"] == "list" || given["action"] == "diff" {
+        if let Some(r) = remote(&app.state::<AppState>()) { return remote_call(r, "copies", given).await; }
+        return tauri::async_runtime::spawn_blocking(move || lean_ide::copies::run(&data_dir(&app)?, &workspace(&app.state::<AppState>())?, &given)).await.map_err(|e| e.to_string())?;
+    }
+    if remote(&app.state::<AppState>()).is_some() { return remote_change(app, root, "copies", given).await; }
+    let base = data_dir(&app)?;
+    change(app, root, move |ws| lean_ide::copies::run(&base, ws, &given)).await
+}
+/// Another account tries to break a change, or reviews it. Starting returns at once; "view" tells how far it is.
+#[tauri::command]
+async fn challenge(mut given: Value, app: tauri::AppHandle) -> Result<Value, String> {
+    let adopt = given["action"] == "adopt";
+    // Taken before anything waits: approval for one project must never act on the next one.
+    let far = remote(&app.state::<AppState>());
+    let near = if far.is_none() { Some(workspace(&app.state::<AppState>())?) } else { None };
+    if ["start", "again", "stop"].iter().any(|a| given["action"] == *a) {
+        let open = far.as_ref().map(|r| r.public.clone()).or_else(|| near.as_ref().map(|w| w.root().to_string_lossy().into_owned()));
+        if given["workspaceRoot"].as_str() != open.as_deref() { return Err("Another project is open now.".into()); }
+    }
+    if given["action"] == "start" {
+        let runtime = far.as_ref().and_then(|r| wsl::parse_public_root(&r.public)).map(|(d, _)| format!("wsl:{d}")).unwrap_or_else(|| "native".into());
+        let id = given["accountId"].as_str().ok_or("Choose an account.")?.to_owned();
+        let own = app.clone();
+        let account = tauri::async_runtime::spawn_blocking(move || agent_commands::terminal_account(&own, &id, &runtime)).await.map_err(|e| e.to_string())??.0;
+        given["account"] = serde_json::to_value(account).map_err(|e| e.to_string())?;
+    }
+    if let Some(r) = far {
+        if adopt { let root = given["workspaceRoot"].as_str().map(str::to_owned); return remote_change(app, root, "challenge", given).await; }
+        return remote_call(r, "challenge", given).await;
+    }
+    let base = data_dir(&app)?;
+    if adopt { let root = given["workspaceRoot"].as_str().map(str::to_owned); return change(app, root, move |ws| lean_ide::challenge::adopt(&base, ws, &given)).await; }
+    tauri::async_runtime::spawn_blocking(move || lean_ide::challenge::run(&base, &near.ok_or("No project is open.")?, &given)).await.map_err(|e| e.to_string())?
 }
 #[tauri::command]
 async fn checkpoint_restore(workspace_root: String, tree: String, path: String, expected: String, app: tauri::AppHandle) -> Result<Option<String>, String> {
@@ -745,6 +825,7 @@ async fn start_terminal(
     profile: String,
     args: Option<Vec<String>>,
     resume: Option<u64>,
+    copy: Option<String>,
     rows: u16,
     cols: u16,
     output: Channel<tauri::ipc::Response>,
@@ -760,7 +841,7 @@ async fn start_terminal(
         let account=if let Some(account_id)=account_id {
           let runtime=remote(&state).and_then(|r|wsl::parse_public_root(&r.public)).map(|(d,_)|format!("wsl:{d}")).unwrap_or_else(||"native".into());
           let (account,folders)=agent_commands::terminal_account(&app,&account_id,&runtime)?;apart=folders;
-          lease=Some(agent_commands::AccountLease::reserve(&app,id,&account_id)?);profile=account.provider.clone();Some(account)
+          lease=Some(agent_commands::AccountLease::reserve(&app,id,&account_id,copy.is_some()&&!login.unwrap_or(false))?);profile=account.provider.clone();Some(account)
         }else{None};
         let runtime=remote(&state).and_then(|r|wsl::parse_public_root(&r.public)).map(|(d,_)|format!("wsl:{d}")).unwrap_or_else(||"native".into());
         let peers=if matches!(profile.as_str(),"claude"|"codex")&&!login.unwrap_or(false){
@@ -771,7 +852,7 @@ async fn start_terminal(
         if let Some(r)=remote(&state){
           {let mut slots=r.events.lock().unwrap();if slots.disconnected{return Err("WSL disconnected. Reopen the folder.".into());}if slots.terminals.contains_key(&id){return Err("Terminal id already exists.".into());}slots.terminals.insert(id,(output,lifecycle));slots.starting.insert(id);}
           drop(switching);
-          let result=r.client.call("start_terminal",json!({"id":id,"profile":profile,"args":args,"rows":rows,"cols":cols,"account":account,"login":login.unwrap_or(false),"peers":peers,"resume":resume,"apart":apart}));
+          let result=r.client.call("start_terminal",json!({"id":id,"profile":profile,"args":args,"rows":rows,"cols":cols,"account":account,"login":login.unwrap_or(false),"peers":peers,"resume":resume,"apart":apart,"copy":copy}));
           let cancelled={let mut slots=r.events.lock().unwrap();slots.starting.remove(&id);slots.cancelled.remove(&id)};
           if cancelled && result.is_ok(){
             let stopped=r.client.call("stop_terminal",json!({"id":id,"drain":false}));
@@ -795,14 +876,16 @@ async fn start_terminal(
           if result.is_ok()&&!cancelled{peer_references.retain();if let Some(lease)=lease.as_mut(){lease.retain();}}
           return result.map(|value|value.as_str().map(str::to_owned).or(tools_warning));
         }
+        let folder=match &copy{None=>None,Some(name)=>match data_dir(&app).and_then(|base|lean_ide::copies::folder(&base,&workspace(&state)?,name)){Ok(at)=>Some(at),Err(e)=>{app.state::<agent_commands::AgentState>().terminals.lock().unwrap().remove(&id);agent_commands::forget_peers(&app.clone(),id);return Err(e);}}};
         let account_ref=account.clone();
         if let Some(account)=account {match agent_commands::native_terminal(&account,&apart,workspace(&state)?.root(),login.unwrap_or(false)){Ok((given,env))=>{args=given;environment=Some(env);},Err(e)=>{app.state::<agent_commands::AgentState>().terminals.lock().unwrap().remove(&id);agent_commands::forget_peers(&app.clone(),id);return Err(e);}}}
         if !login.unwrap_or(false){
-            let attached=data_dir(&app).and_then(|directory|lean_ide::terminal_bridge::attach(&directory.join("terminal-sessions"),id,workspace(&state)?.root(),&profile,account_ref.as_ref(),peers,resume,&mut args));
+            let attached=data_dir(&app).and_then(|directory|lean_ide::terminal_bridge::attach(&directory.join("terminal-sessions"),id,workspace(&state)?.root(),folder.as_deref(),&profile,account_ref.as_ref(),peers,resume,&mut args));
             match attached{
                 Ok(note)=>tools_warning=note.or(tools_warning),
                 // Starting anyway would open an unrelated new conversation.
                 Err(error) if resume.is_some()=>{app.state::<agent_commands::AgentState>().terminals.lock().unwrap().remove(&id);return Err(format!("The conversation could not be reopened: {error}"));}
+                Err(error) if copy.is_some()=>{app.state::<agent_commands::AgentState>().terminals.lock().unwrap().remove(&id);return Err(error);}
                 Err(error)=>tools_warning=Some(format!("TX checkpoint tools unavailable: {error}")),
             }
         }
@@ -813,7 +896,7 @@ async fn start_terminal(
             rows,
             cols,
             environment.as_ref(),
-            || { let cwd=workspace(&state)?.root().to_path_buf(); drop(switching); Ok(cwd) },
+            || { let cwd=workspace(&state)?.root().to_path_buf(); drop(switching); Ok(folder.unwrap_or(cwd)) },
             move |event| match event {
                 Output::Data(bytes) => output.send(tauri::ipc::Response::new(bytes)).is_ok(),
                 Output::Closed { exit_code } => {
@@ -1262,10 +1345,22 @@ fn main() {
             terminal_peer_authorize,
             terminal_talk,
             terminal_usage,
+            challenge,
+            project_look,
+            copies,
+            project_apply,
+            project_create,
             read_recovery,
             write_recovery
         ])
         .on_window_event(|window, event| {
+            #[cfg(windows)]
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Resized(_)) {
+                // Minimizing and restoring both arrive as a new size.
+                if let Some(view) = window.app_handle().get_webview_window("main") {
+                    rest(&view, window.is_minimized().unwrap_or(false) || !window.is_visible().unwrap_or(true));
+                }
+            }
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
                 if let Some(preview) = window.app_handle().get_webview_window("site-preview") {
                     let _ = preview.destroy();
