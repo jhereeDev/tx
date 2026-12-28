@@ -1,17 +1,15 @@
 # TX
 
-Formerly AX. The download is TX 0.7.1, an experimental Windows preview. This page describes 1.1, which is in the source but not released yet.
+Formerly AX. TX 1.1.1 is available as an experimental Windows preview.
 
 A Windows coding workspace built around real Claude Code and Codex terminals.
 Edit files, work in Windows or WSL, and prepare a handoff when switching AI accounts.
 
 **Experimental preview.** The Windows installer is unsigned. TX is not affiliated with OpenAI or Anthropic. Bring your own installed CLIs and accounts.
 
-[Download the Windows preview](https://github.com/jhereeDev/tx/releases/tag/v0.7.1) · [Install](docs/INSTALL.md) · [Terminal workflow](docs/TERMINALS.md) · [Build from source](docs/DEVELOPMENT.md)
+[Download the Windows preview](https://github.com/jhereeDev/tx/releases/tag/v1.1.1) · [Install](docs/INSTALL.md) · [Terminal workflow](docs/TERMINALS.md) · [Build from source](docs/DEVELOPMENT.md)
 
 ## What it does
-
-Not in the 0.7.1 download yet: reopening AI conversations, **AIs can talk**, **Usage**, **Keep running**, **Checkpoints**, Windows notifications and Lazygit.
 
 - Native Windows app using Tauri/Rust, CodeMirror and xterm.js/ConPTY.
 - Windows and WSL project access, editable tabs, guarded saves, Git diffs, search and document previews.
