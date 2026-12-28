@@ -46,3 +46,11 @@ test('late answers of an earlier project or preview change nothing',async({page}
  await show(page);await page.locator('#site-address').fill('5173');await page.keyboard.press('Enter');await expect(page.locator('#site-shot')).toBeEnabled();expect((await asked(page,'open')).at(-1).view).toBeGreaterThan(first);
  await page.locator('#site-shot').click();await page.evaluate(()=>document.getElementById('close-project')!.click());await page.waitForTimeout(1100);await expect(page.locator('#site-dialog')).toHaveCount(0);expect(await calls(page,'save_picture')).toEqual([]);
 });
+test('another address ends a pick, and one that fails takes the old page away',async({page})=>{
+ await opened(page);await show(page);const go=async(text:string)=>{await page.locator('#site-address').fill(text);await page.locator('#site-address').press('Enter');};
+ await go('5173');await expect(page.locator('#site-pick')).toBeEnabled();await page.locator('#site-pick').click();await expect(page.locator('#site-pick')).toHaveAttribute('aria-pressed','true');
+ await go('5174');await expect(page.locator('#site-pick')).toHaveAttribute('aria-pressed','false');await expect(page.locator('#site-shot')).toBeEnabled();
+ await page.evaluate(()=>{(window as any).failSite=true;});await go('localhost');await expect(page.locator('.site-stage p')).toContainText('port');const last=(await asked(page,'open')).at(-1).view;
+ await expect.poll(async()=>(await asked(page,'close')).at(-1)?.view).toBe(last);await expect(page.locator('#site-pick')).toBeDisabled();
+ await page.evaluate(()=>{(window as any).failSite=false;});await go('5173');await expect(page.locator('#site-pick')).toBeEnabled();
+});

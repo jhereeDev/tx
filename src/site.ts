@@ -47,11 +47,13 @@ export function createSite(layout:HTMLElement,hooks:Hooks){
   if(!text&&!live){address.value=saved()[own]??'localhost:3000';hint.textContent='Start your development server in a terminal, then enter its address here and press Enter.';address.focus();address.select();paint();return;}
   if(!text)return;
   const number=view=Math.max(view+1,Date.now()),url=siteAddress(text),r=stage.getBoundingClientRect(),scale=devicePixelRatio;address.value=url;hint.textContent='Opening…';
+  // A pick or a message about the page that was here ends with it.
+  shut?.();picking=false;paint();
   try{
    await call({action:'open',url,x:Math.round(r.left*scale),y:Math.round(r.top*scale),width:Math.round(r.width*scale),height:Math.round(r.height*scale)});
    if(number!==view||own!==hooks.project()){void call({action:'close'},number).catch(()=>{});return;}
    localStorage.setItem(KEY,JSON.stringify({...saved(),[own]:url}));live=true;last='';clearInterval(timer);timer=setInterval(()=>void place(),150);void place();
-  }catch(e){if(number!==view)return;live=false;clearInterval(timer);hint.textContent=String(e).replace(/^Error: /,'');}
+  }catch(e){if(number!==view)return;live=false;clearInterval(timer);hint.textContent=String(e).replace(/^Error: /,'');void call({action:'close'},number).catch(()=>{});}
   paint();
  }
  async function close(){const number=view;view++;shut?.();live=picking=false;last='';clearInterval(timer);splitter.hidden=pane.hidden=true;room();paint();hooks.resized();if(number)await call({action:'close'},number).catch(()=>{});}

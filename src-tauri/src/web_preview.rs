@@ -145,7 +145,11 @@ fn clip(quad: &Value, view: &Value) -> Option<Value> {
     if right - left < 1.0 || bottom - top < 1.0 { return None; }
     Some(json!({"x": left + view["pageX"].as_f64()?, "y": top + view["pageY"].as_f64()?, "width": right - left, "height": bottom - top, "scale": 1}))
 }
+/// One pick at a time: a new one ends the one before it and waits until its highlight is gone.
+static PICKING: Mutex<()> = Mutex::new(());
 fn pick(view: &Webview) -> Result<Value, String> {
+    if let Ok(mut pick) = PICK.lock() { *pick = None; }
+    let _one = PICKING.lock().map_err(|e| e.to_string())?;
     let (send, receive) = mpsc::channel();
     *PICK.lock().map_err(|e| e.to_string())? = Some(send);
     let color = json!({"r": 203, "g": 166, "b": 247, "a": 0.35});
@@ -174,6 +178,7 @@ fn open(app: &tauri::AppHandle, given: &Value) -> Result<(), String> {
     let mut turn = TURN.lock().map_err(|_| "Preview lock failed.")?;
     if number <= turn.closed || number < turn.open { return Err(GONE.into()); }
     turn.open = number;
+    if let Ok(mut pick) = PICK.lock() { *pick = None; }
     let main = app.get_webview("main").ok_or("Main window unavailable.")?;
     // A dev build's main app is also served from loopback. It must never be previewed.
     if same_origin(&url, &main.url().map_err(|e| e.to_string())?) { return Err("The IDE's own origin cannot be opened as a website preview.".into()); }
