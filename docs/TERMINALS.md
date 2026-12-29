@@ -96,11 +96,15 @@ One AI at a time works in a copy. Challenge works on the project itself, so brin
 
 Copies separate source files only. They share the Git repository, installed packages, ports and databases.
 
+## Find in a terminal
+
+Ctrl+F in a terminal searches what it still holds. Enter goes to the older match, Shift+Enter to the newer one, Escape closes. The program in the terminal does not get Ctrl+F any more.
+
 ## Right-click menus and the panel position
 
 The menus work as in VS Code. Shift+F10 or the menu key opens them too.
 
-- **A terminal, its tab or the bar above it:** Split, New Terminal, Copy, Paste, Select All, Clear, Kill Terminal, Maximize Panel Size, Hide Panel. The tab also has Rename, which lasts until the terminal closes. A paste goes through the same check as Ctrl+V.
+- **A terminal, its tab or the bar above it:** Split, New Terminal, Copy, Paste, Find, Select All, Clear, Kill Terminal, Maximize Panel Size, Hide Panel. The tab also has Rename, which lasts until the terminal closes. A paste goes through the same check as Ctrl+V.
 - **Panel Position** puts the terminals at the bottom, left or right of the editor. **Align Panel** keeps them under the editor (Center) or gives them the full width under the explorer as well (Justify). TX remembers both.
 - **Split** on a shell starts another shell. On an AI it asks for another account, because one account runs in one terminal.
 - **Explorer:** New File, New Folder, Open, Reveal in File Explorer (Shift+Alt+R), Open in Integrated Terminal, Cut, Copy, Paste (Ctrl+X, C, V), Copy Path (Shift+Alt+C), Copy Relative Path, Rename (F2) and Delete (Del).
@@ -130,6 +134,10 @@ While **AIs can talk** is on, TX also acts on a limit:
 - An AI that is still waiting for an answer from it is told that it can work again. Others are not, because each notice uses some of their limit.
 
 These notices start work without you, also while TX runs in the background. They start one new exchange of at most six messages for each reset. Nothing is sent while the switch is off or after TX closes. If the last numbers before the limit were missing or below 80%, TX does not know the reset time and sends nothing. At 100% TX treats Claude as stopped, also if you allowed paid extra usage, so messages to it then wait.
+
+Without that switch, the message about the limit and **Team** offer **Continue when it resets** for a Codex terminal whose last task the limit cut off. It holds for that terminal and that reset only. A minute after the reset TX types one line there and sends it, if the message box is empty. TX must stay open, and it keeps the PC awake until then.
+
+**Keep the PC awake while an AI works** in the command palette (Ctrl+Shift+P) stops Windows from going to sleep during work. It is off at first, and the screen may still turn off.
 
 ## Notifications
 

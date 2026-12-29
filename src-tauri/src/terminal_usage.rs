@@ -228,7 +228,7 @@ pub fn view(base: &Path, workspace: &Path, ids: &[u64], now: u64) -> Result<Valu
     let sessions: Vec<_> = ids.iter().take(16).filter(|id| bridge::owns(**id)).filter_map(|id| Some((*id, bridge::config(base, *id).filter(|c| c.workspace == workspace)?))).collect();
     let mut all = known(base, &sessions, now);
     all.sort_by_key(|k| ids.iter().position(|id| *id == k.id));
-    Ok(all.into_iter().map(|k| json!({"id": k.id, "login": k.login, "at": k.windows.iter().map(|w| w.at).max(), "windows": k.windows, "until": k.until})).collect())
+    Ok(all.into_iter().map(|k| json!({"id": k.id, "login": k.login, "at": k.windows.iter().map(|w| w.at).max(), "windows": k.windows, "until": k.until, "cut": k.cut})).collect())
 }
 /// Claude shows one status line. Somebody who made their own keeps it, and TX then has no numbers.
 pub fn has_status_line(workspace: &Path, home: Option<&Path>) -> bool {
