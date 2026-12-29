@@ -32,11 +32,18 @@ export function attachSuggestions(input:HTMLInputElement,values:readonly string[
 export function labelledInput(label:string,options:{id?:string;value?:string;placeholder?:string;type?:'text'|'password';suggestions?:readonly string[]}={}){
  const field=document.createElement('label');field.className='ax-field';const text=document.createElement('span');text.textContent=label;const input=document.createElement('input');input.id=options.id??`ax-input-${++serial}`;input.type=options.type??'text';input.value=options.value??'';input.placeholder=options.placeholder??'';field.htmlFor=input.id;field.append(text,input);const suggestions=options.suggestions?attachSuggestions(input,options.suggestions):undefined;return {field,input,destroy:()=>{suggestions?.destroy();field.remove();}};
 }
-export function createMenu(trigger:HTMLButtonElement,items:{label:string;disabled?:boolean;run:()=>void}[]){
+/** `heading`: only a title. `more`: shows these in its place, for what is seldom needed. */
+export type MenuItem={label:string;icon?:Element;disabled?:boolean;danger?:boolean;heading?:boolean;more?:MenuItem[];run?:()=>void};
+export function createMenu(trigger:HTMLButtonElement,items:MenuItem[]){
  const menu=document.createElement('div');menu.id=`ax-menu-${++serial}`;menu.className='ax-menu';menu.setAttribute('role','menu');menu.hidden=true;document.body.append(menu);trigger.setAttribute('aria-haspopup','menu');trigger.setAttribute('aria-controls',menu.id);trigger.setAttribute('aria-expanded','false');
  const close=(restore=false)=>{menu.hidden=true;trigger.setAttribute('aria-expanded','false');if(restore&&trigger.isConnected)trigger.focus();};
- for(const item of items){const b=document.createElement('button');b.type='button';b.textContent=item.label;b.disabled=!!item.disabled;b.setAttribute('role','menuitem');b.tabIndex=-1;b.onclick=()=>{close(true);item.run();};menu.append(b);}
- const open=(last=false)=>{const r=trigger.getBoundingClientRect();menu.hidden=false;menu.style.position='fixed';menu.style.left=Math.max(4,Math.min(r.left,innerWidth-menu.offsetWidth-4))+'px';menu.style.top=Math.max(4,Math.min(r.bottom+4,innerHeight-menu.offsetHeight-4))+'px';trigger.setAttribute('aria-expanded','true');const enabled=focusable(menu);(last?enabled.at(-1):enabled[0])?.focus();};
+ const entry=(item:MenuItem):HTMLElement=>{
+  if(item.heading){const title=document.createElement('div');title.className='ax-menu-title';title.textContent=item.label;title.setAttribute('role','presentation');return title;}
+  const b=document.createElement('button');b.type='button';if(item.icon)b.append(item.icon);b.append(item.label);b.disabled=!!item.disabled;if(item.danger)b.className='danger';b.setAttribute('role','menuitem');b.tabIndex=-1;
+  b.onclick=()=>{if(item.more){const shown=item.more.map(entry);b.replaceWith(...shown);place();focusable(menu).find(e=>shown.includes(e))?.focus();return;}close(true);item.run?.();};return b;
+ };
+ const fill=()=>menu.replaceChildren(...items.map(entry)),place=()=>{const r=trigger.getBoundingClientRect();menu.style.left=Math.max(4,Math.min(r.left,innerWidth-menu.offsetWidth-4))+'px';menu.style.top=Math.max(4,Math.min(r.bottom+4,innerHeight-menu.offsetHeight-4))+'px';};fill();
+ const open=(last=false)=>{fill();menu.hidden=false;menu.style.position='fixed';place();trigger.setAttribute('aria-expanded','true');const enabled=focusable(menu);(last?enabled.at(-1):enabled[0])?.focus();};
  const click=()=>menu.hidden?open():close(true);const triggerKey=(e:KeyboardEvent)=>{if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();open(e.key==='ArrowUp');}};
  trigger.addEventListener('click',click);trigger.addEventListener('keydown',triggerKey);
  menu.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();close(true);}else if(e.key==='Tab')close(true);else if(['ArrowDown','ArrowUp','Home','End'].includes(e.key)){e.preventDefault();const options=focusable(menu);const i=options.indexOf(document.activeElement as HTMLElement);const next=e.key==='Home'?0:e.key==='End'?options.length-1:e.key==='ArrowDown'?(i+1)%options.length:(i-1+options.length)%options.length;options[next]?.focus();}});

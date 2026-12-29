@@ -4,7 +4,7 @@
 //! that the CLIs start are separate processes and use the same file under a lock. A room ends with its owner,
 //! so nothing is sent after a crash or a restart. TX never types into a terminal: Claude is woken by a hook
 //! that was waiting, and Codex takes messages through its own queue.
-use crate::terminal_bridge::{self as bridge, Config};
+use crate::{terminal_bridge::{self as bridge, Config}, terminal_usage::Window};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, fs, path::{Path, PathBuf}, sync::{atomic::{AtomicBool, Ordering}, Mutex}, time::{Duration, Instant}};
@@ -25,11 +25,12 @@ const OFF: &str = "The user has not switched on \"AIs can talk\" for this projec
 #[derive(Default, Serialize, Deserialize)]
 struct Room { /** Terminals whose work moves to a fresh session, and until when nothing is given to them. */ #[serde(default)] holds: Vec<(u64, u64)>, on: bool, workspace: PathBuf, members: Vec<Member>, messages: Vec<Message>, next: u64, counts: BTreeMap<u64, u32>, /** Every terminal this room has seen. The position is its address, so an address is never reused. */ known: Vec<(u64, String)> }
 #[derive(Clone, Serialize, Deserialize)]
-struct Member { id: u64, provider: String, status: String, #[serde(default)] exchange: Option<u64>, /** Its subscription is used up until then. */ #[serde(default)] limited: Option<u64>, /** Changes with every Enter of the user there. */ #[serde(default)] input: u64 }
+struct Member { id: u64, provider: String, status: String, #[serde(default)] exchange: Option<u64>, /** Its subscription is used up until then. */ #[serde(default)] limited: Option<u64>, /** The percent used of its fullest limit, when that resets, and when its CLI said so. `None`: not known. */ #[serde(default)] used: Option<(f64, u64, u64)>, /** Changes with every Enter of the user there. */ #[serde(default)] input: u64 }
 #[derive(Clone, Serialize, Deserialize)]
 struct Message { id: u64, exchange: u64, number: u32, from: u64, from_name: String, to: u64, to_name: String, text: String, at: u64, state: State, #[serde(default)] note: String,
     /** The receiver's `input` when a notice was written, or when another AI's message was delivered. */ #[serde(default)] input: u64,
     /** Tells the receiver to continue what the limit cut off. */ #[serde(default)] go_on: bool,
+    /** A notice that still counts after the user gave the receiver something else to do. */ #[serde(default)] keep: bool,
     /** When handing it over began. */ #[serde(default)] taken: u64,
     /** The pump found no Codex conversation to give it to. */ #[serde(default)] held: bool }
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -38,6 +39,8 @@ enum State { Waiting, Sending, Delivered, Cancelled, Failed }
 
 fn error(e: impl std::fmt::Display) -> String { e.to_string() }
 pub fn now() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs() }
+/// The limit that is used most. One that has reset since the CLI reported it says nothing any more.
+pub fn fullest(windows: &[Window], now: u64) -> Option<&Window> { windows.iter().filter(|w| w.resets > now).max_by(|a, b| a.used.total_cmp(&b.used)) }
 
 impl Room {
     fn close(&mut self, message: impl Fn(&Message) -> bool, state: State, note: &str) {
@@ -96,7 +99,7 @@ impl Room {
         self.counts.insert(exchange, number);
         while self.counts.len() > 500 { self.counts.pop_first(); }
         if let Some(m) = self.members.iter_mut().find(|m| m.id == from) { m.exchange = Some(exchange); }
-        self.messages.push(Message { id: self.next, exchange, number, from, from_name: self.name(from), to: target, to_name: self.name(target), text, at: now(), state: State::Waiting, note: String::new(), input: 0, go_on: false, taken: 0, held: false });
+        self.messages.push(Message { id: self.next, exchange, number, from, from_name: self.name(from), to: target, to_name: self.name(target), text, at: now(), state: State::Waiting, note: String::new(), input: 0, go_on: false, keep: false, taken: 0, held: false });
         while self.messages.len() > MAX_LOG {
             let Some(at) = self.messages.iter().position(|m| m.state != State::Waiting && m.state != State::Sending) else { break };
             self.messages.remove(at);
@@ -117,7 +120,7 @@ impl Room {
         let mut parts = vec![];
         for m in self.messages.iter_mut().filter(|m| m.to == to && m.state == State::Waiting) {
             // The user gave it something else to do after TX wrote this.
-            if m.from == TX && m.input != member.input { m.drop_notice(); continue; }
+            if m.from == TX && !m.keep && m.input != member.input { m.drop_notice(); continue; }
             m.input = member.input;
             m.state = state;
             m.taken = now();
@@ -181,19 +184,19 @@ impl Room {
         let exchange = self.next;
         // Claude Code goes on by itself after a reset, unless the user told it not to.
         if cut && self.members.iter().any(|m| m.id == id && m.provider == "codex") {
-            self.notice(exchange, id, "Your usage limit has reset. It cut off your last task, so continue that task.".into(), true);
+            self.notice(exchange, id, "Your usage limit has reset. It cut off your last task, so continue that task.".into(), true, false);
         }
         if let Some(partner) = partner {
             let text = format!("The usage limit of {} (id {}) has reset, so it can work again and has any message you sent it. If you were waiting for it, go on. If not, just end your turn.", self.name(id), self.address(id));
-            self.notice(exchange, partner, text, false);
+            self.notice(exchange, partner, text, false, false);
         }
     }
-    fn notice(&mut self, exchange: u64, to: u64, text: String, go_on: bool) {
+    fn notice(&mut self, exchange: u64, to: u64, text: String, go_on: bool, keep: bool) {
         let input = self.members.iter().find(|m| m.id == to).map_or(0, |m| m.input);
         self.next += 1;
         let number = self.counts.get(&exchange).copied().unwrap_or(0) + 1;
         self.counts.insert(exchange, number);
-        self.messages.push(Message { id: self.next, exchange, number, from: TX, from_name: "TX".into(), to, to_name: self.name(to), text, at: now(), state: State::Waiting, note: String::new(), input, go_on, taken: 0, held: false });
+        self.messages.push(Message { id: self.next, exchange, number, from: TX, from_name: "TX".into(), to, to_name: self.name(to), text, at: now(), state: State::Waiting, note: String::new(), input, go_on, keep, taken: 0, held: false });
     }
 }
 
@@ -267,10 +270,12 @@ pub fn sync(base: &Path, workspace: &Path, given: Sync) -> Result<Value, String>
     let seen: Vec<_> = given.members.into_iter().take(16).filter(|m| bridge::owns(m.id))
         .filter_map(|m| bridge::config(base, m.id).filter(|c| c.workspace == workspace).map(|c| (m, c.provider))).collect();
     let sessions: Vec<_> = seen.iter().filter_map(|(m, _)| Some((m.id, bridge::config(base, m.id)?))).collect();
-    let limits: Vec<_> = crate::terminal_usage::known(base, &sessions, now()).into_iter().map(|k| (k.id, k.until, k.cut)).collect();
+    let known = crate::terminal_usage::known(base, &sessions, now());
+    let limits: Vec<_> = known.iter().map(|k| (k.id, k.until, k.cut)).collect();
     let view = with(&path, |room| {
         update(room, &workspace, given.on, seen);
         room.limits(&limits);
+        for m in &mut room.members { m.used = known.iter().find(|k| k.id == m.id).and_then(|k| fullest(&k.windows, now())).map(|w| (w.used, w.resets, w.at)); }
         if let Some(typed) = given.typed { room.typed(&typed.ids, typed.done); }
         let taken = given.take.and_then(|id| room.type_in(id)).map(|(ids, text)| json!({"ids": ids, "text": text}));
         let mut view = view(room);
@@ -306,7 +311,7 @@ fn update(room: &mut Room, workspace: &Path, on: Option<bool>, seen: Vec<(Seen, 
             let exchange = if seen.entered { room.next += 1; Some(room.next) } else { room.members.iter().find(|m| m.id == seen.id).and_then(|m| m.exchange) };
             let (limited, input) = room.members.iter().find(|m| m.id == seen.id).map_or((None, 0), |m| (m.limited, m.input));
             let input = if seen.entered { room.next } else { input };
-            members.push(Member { id: seen.id, provider, status: seen.status, exchange, limited, input });
+            members.push(Member { id: seen.id, provider, status: seen.status, exchange, limited, used: None, input });
         }
         room.members = members;
         // What is held belongs to work that goes on elsewhere in a moment.
@@ -393,7 +398,7 @@ fn queue(config: &Config, thread: &str, text: &str) -> Result<std::process::Chil
 }
 
 pub fn tools() -> Vec<Value> { vec![
-    json!({"name":"list_ais","description":"List the other AIs open in this TX project window. Works only while the user has switched on \"AIs can talk\".","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}),
+    json!({"name":"list_ais","description":"List the other AIs open in this TX project window, and how much of its fullest usage limit each has used (null means unknown, not zero). Call it before you give another AI work. Works only while the user has switched on \"AIs can talk\".","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}),
     json!({"name":"message_ai","description":"Send a message to another open AI. `to` is its id from list_ais, such as ai-2. Use it for example to share a finding, ask a question or agree who edits which files. It sees only what you write. Its reply arrives by itself as a new message. An exchange ends after six messages in total, so make each one count. Never send secrets.","inputSchema":{"type":"object","properties":{"to":{"type":"string"},"message":{"type":"string"}},"required":["to","message"],"additionalProperties":false}}),
     json!({"name":"read_messages","description":"Read messages from other AIs that have not reached you yet. Usually unnecessary, because they arrive by themselves.","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}),
 ] }
@@ -402,10 +407,17 @@ pub fn call(config: &Config, name: &str, args: &Value) -> Result<String, String>
     let path = config.room.as_ref().ok_or(OFF)?;
     let me = config.session;
     with(path, |room| match name {
-        "list_ais" => { room.member(me)?; Ok(json!(room.members.iter().filter(|m| m.id != me).map(|m| json!({"id": room.address(m.id), "name": room.name(m.id), "provider": m.provider, "status": if m.limited.is_some() { "usage limit reached" } else { &m.status }, "limit_resets_in_minutes": m.limited.map(|t| t.saturating_sub(now()).div_ceil(60))})).collect::<Vec<_>>()).to_string()) }
+        "list_ais" => { room.member(me)?; Ok(json!(room.members.iter().filter(|m| m.id != me).map(|m| json!({"id": room.address(m.id), "name": room.name(m.id), "provider": m.provider, "status": if m.limited.is_some() { "usage limit reached" } else { &m.status }, "limit_resets_in_minutes": m.limited.map(|t| t.saturating_sub(now()).div_ceil(60)),
+            // The window may have been asleep since it wrote this.
+            "usage": m.used.filter(|u| u.1 > now()).map(|(used, resets, at)| json!({"percent_used": used.round(), "resets_in_minutes": (resets - now()).div_ceil(60), "reported_minutes_ago": now().saturating_sub(at) / 60}))})).collect::<Vec<_>>()).to_string()) }
         "message_ai" => room.send(me, args["to"].as_str().ok_or("Give the id of the AI to message.")?, args["message"].as_str().ok_or("Write a message.")?),
         _ => { room.member(me)?; Ok(room.take(me, State::Delivered).map_or("No new messages.".into(), |(_, text)| text)) }
     })?.ok_or(OFF)?
+}
+/// A notice from TX for one terminal, in whichever window it is open. Nothing happens while AIs can talk is off there.
+pub fn tell(config: &Config, text: String) {
+    let Some(path) = config.room.as_ref() else { return };
+    let _ = with(path, |room| if room.member(config.session).is_ok() { room.next += 1; room.notice(room.next, config.session, text, false, true); });
 }
 /// What waits for a terminal whose CLI asks at the end of each answer. Grok has no way to be woken.
 /// A message that could not be handed over keeps waiting. That Grok read it can only be seen in its next answer.
@@ -527,6 +539,39 @@ mod tests {
         with(&path, |r| { r.messages[2].state = State::Waiting; r.messages[2].held = false; }).unwrap();
         on(&path, two("claude", "ready"));
         assert!(type_in().is_none());
+        drop(owner);
+        fs::remove_dir_all(base).unwrap();
+    }
+    #[test]
+    fn list_ais_gives_the_fullest_limit_and_never_zero_for_unknown() {
+        let (base, path, owner) = fixture("used");
+        let w = |minutes, used, resets| Window { minutes, used, resets, at: 1, extra: false };
+        let t = now();
+        assert_eq!(fullest(&[w(300, 20.0, t + 60), w(10080, 71.6, t + 6000)], t).unwrap().minutes, 10080);
+        // What has reset is not known any more, and does not hide the limit that still runs.
+        assert_eq!(fullest(&[w(300, 99.0, t), w(10080, 40.0, t + 6000)], t).unwrap().used, 40.0);
+        assert!(fullest(&[w(300, 99.0, t)], t).is_none() && fullest(&[], t).is_none());
+        on(&path, vec![seen(1, "A", "ready", false), seen(2, "B", "ready", false), seen(3, "C", "ready", false), seen(4, "D", "ready", false)]);
+        with(&path, |r| { r.members[1].used = Some((71.6, t + 6000, t - 600)); r.members[2].used = Some((95.0, t - 1, t - 9000)); }).unwrap();
+        let list: Value = serde_json::from_str(&call(&config(&path, 1), "list_ais", &json!({})).unwrap()).unwrap();
+        assert_eq!(list[0]["usage"]["percent_used"], 72.0);
+        assert_eq!(list[0]["usage"]["reported_minutes_ago"], 10);
+        assert!((99..=100).contains(&list[0]["usage"]["resets_in_minutes"].as_u64().unwrap()));
+        for unknown in [&list[1], &list[2]] { assert!(unknown.as_object().unwrap().contains_key("usage") && unknown["usage"].is_null()); }
+        drop(owner);
+        fs::remove_dir_all(base).unwrap();
+    }
+    #[test]
+    fn a_notice_about_a_lost_task_outlives_a_new_prompt() {
+        let (base, path, owner) = fixture("lost");
+        tell(&config(&path, 1), "early".into());
+        on(&path, vec![seen(1, "A", "ready", false)]);
+        tell(&config(&path, 1), "Task 3 is gone.".into());
+        tell(&config(&path, 9), "stranger".into());
+        on(&path, vec![seen(1, "A", "working", true)]);
+        let text = take(&path, 1).unwrap();
+        assert!(text.contains("Notice from TX itself:\nTask 3 is gone.") && !text.contains("early") && !text.contains("stranger"));
+        assert!(take(&path, 1).is_none());
         drop(owner);
         fs::remove_dir_all(base).unwrap();
     }

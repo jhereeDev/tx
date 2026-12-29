@@ -46,11 +46,11 @@ test('the user can ask for it at any time, and choose how it goes on',async({pag
  await expect.poll(async()=>(await calls(page,'terminal_fresh')).map((a:any)=>a.given.mode).filter(Boolean).at(-1),{timeout:8000}).toBe('off');
 });
 test('AIs that finished while the user looked elsewhere stay marked until they were seen',async({page})=>{
- await claude(page);const mark=page.locator('#status-finished');await expect(mark).toBeHidden();
+ await claude(page);const mark=page.locator('.ai-row[data-done]');await expect(mark).toBeHidden();
  // In view it needs no mark.
  await say(page,0,BUSY);await expect(page.locator('.pane-status')).toHaveText('Working');await say(page,0,BOX);await expect(page.locator('.pane-status')).toHaveText('Ready');await expect(mark).toBeHidden();
  await page.evaluate(()=>{(window as any).focused=false;document.hasFocus=()=>(window as any).focused;});await say(page,0,BUSY);await expect(page.locator('.pane-status')).toHaveText('Working');await say(page,0,BOX);
- await expect(mark).toHaveText('1 finished');await expect(page.locator('#terminal-tabs [data-finished]')).toHaveCount(1);await page.waitForTimeout(7000);await expect(mark).toBeVisible();
+ await expect(mark).toContainText('Finished');await expect(page.locator('#terminal-tabs [data-finished]')).toHaveCount(1);await page.waitForTimeout(7000);await expect(mark).toBeVisible();
  await page.evaluate(()=>{(window as any).focused=true;});await expect(mark).toBeHidden();
 });
 test('what runs in the background is not ended, and TX says so by offering nothing',async({page})=>{

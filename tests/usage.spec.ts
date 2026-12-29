@@ -19,3 +19,16 @@ test('a limit and its reset are announced once',async({page})=>{
  await report(page,[reading()]);await expect(page.locator('#status-usage')).toHaveText('Claude One 36%',{timeout:8000});await page.waitForTimeout(5500);
  expect((await calls(page,'notify_user')).map((n:any)=>n.title)).toEqual(['Claude One: usage limit reached','Claude One: usage limit reset']);
 });
+test('Grok with no answer is named, and never shown as 0%',async({page})=>{
+ await opened(page,{accounts:1});await report(page,[{login:'grok|',windows:[],at:soon(0),until:null}]);await page.keyboard.press('F10');
+ await expect(page.locator('#status-usage')).toHaveText('Claude One no numbers',{timeout:8000});await expect(page.locator('#status-usage')).not.toContainText('0%');
+ await page.locator('#status-usage').click();const card=page.locator('#usage-dialog section');
+ await expect(card).toContainText('No numbers');await expect(card).toContainText('TX has no numbers for this subscription.');await expect(card).not.toContainText('0%');
+});
+test('Grok shows the plan percent and pay-as-you-go',async({page})=>{
+ await opened(page,{accounts:1});
+ await report(page,[{login:'grok|',plan:'Premium',pay:'Pay-as-you-go is on (unlimited). Work can go on past the plan at a price.',windows:[{minutes:10080,used:12.5,resets:soon(5000),extra:true}],at:soon(-1),until:null}]);
+ await page.keyboard.press('F10');await expect(page.locator('#status-usage')).toHaveText('Claude One 13%',{timeout:8000});
+ await page.locator('#status-usage').click();const card=page.locator('#usage-dialog section');
+ await expect(card).toContainText('Plan: Premium');await expect(card).toContainText('13% used');await expect(card).toContainText('Pay-as-you-go is on');await expect(card).toContainText('at a price');
+});

@@ -55,13 +55,13 @@ test('the user is told once which terminal needs a prompt before it can read its
  const id=(await calls(page,'start_terminal'))[1].id,hint=page.getByText('Codex Pro has a message from Claude. Send Codex Pro any prompt to pass it on.');
  const messages=(...needs:boolean[])=>page.evaluate(([id,needs])=>{const w=window as any;w.talk.messages=(needs as boolean[]).map((needsUser,i)=>({id:i+1,exchange:1,number:i+1,from:'Claude',to:'Codex Pro',text:'hi',at:1798434000,state:needsUser?'waiting':'delivered',note:'',session:id,needsUser}));},[id,needs] as const);
  // The user is writing there, so TX does not type.
- await page.locator('.terminal-tab').nth(1).click();await page.keyboard.type('draft');
+ await page.locator('.terminal-pane').nth(1).click();await page.keyboard.type('draft');
  await messages(true);await expect(hint).toHaveCount(1,{timeout:9000});expect((await calls(page,'terminal_write')).filter((a:any)=>a.id===id&&a.data.includes('hi'))).toEqual([]);await messages(true,true);await page.waitForTimeout(2300);await expect(hint).toHaveCount(1);
  // It worked for a moment without reading them: the same messages are not announced again.
  const shown=()=>page.evaluate(()=>(window as any).hints);await page.evaluate(()=>{const w=window as any;w.hints=0;new MutationObserver(list=>{for(const m of list)for(const n of m.addedNodes)if(n.textContent?.includes('any prompt to pass it on'))w.hints++;}).observe(document.body,{childList:true,subtree:true});for(const m of w.talk.messages)m.needsUser=false;});
  await page.waitForTimeout(1300);await page.evaluate(()=>{for(const m of (window as any).talk.messages)m.needsUser=true;});await page.waitForTimeout(1300);expect(await shown()).toBe(0);
  // Its action leads to that terminal.
- await page.locator('.terminal-tab').first().click();await page.getByRole('button',{name:'Show',exact:true}).click();await expect(page.locator(`[data-terminal="${id}"]`)).toHaveClass(/selected/);
+ await page.locator('.terminal-pane').first().click();await page.getByRole('button',{name:'Show',exact:true}).click();await expect(page.locator(`[data-terminal="${id}"]`)).toHaveClass(/selected/);
 });
 test('a message is typed into an idle AI and sent once, but never into something the user began to write',async({page})=>{
  await opened(page,{accounts:2});await page.keyboard.press('F10');await expect(page.locator('.pane-status')).toHaveCount(2);await expect.poll(async()=>(await calls(page,'start_terminal')).length).toBe(2);
@@ -75,7 +75,7 @@ test('a message is typed into an idle AI and sent once, but never into something
  // The Enter of TX is not one of the user, so it starts no new exchange. Nobody had to be asked.
  await page.waitForTimeout(1200);expect(await entered()).toBe(0);await expect(page.getByText('any prompt to pass it on')).toHaveCount(0);
  // The user is writing there: the message waits, TX says so, and it goes out after their own Enter.
- await page.locator('.terminal-tab').nth(1).click();await page.keyboard.type('my own');await add(2,'second one');await expect(page.getByText('any prompt to pass it on')).toHaveCount(1,{timeout:9000});
+ await page.locator('.terminal-pane').nth(1).click();await page.keyboard.type('my own');await add(2,'second one');await expect(page.getByText('any prompt to pass it on')).toHaveCount(1,{timeout:9000});
  expect(await state(2)).toBe('waiting');expect(await written()).not.toContain('second one');
  await page.keyboard.press('Enter');await expect.poll(()=>state(2),{timeout:8000}).toBe('delivered');expect((await written()).endsWith('my own\r\x1b[200~[TX] second one\x1b[201~\r')).toBe(true);await expect.poll(entered).toBe(1);
  // A question on the screen is never answered by TX.
@@ -89,7 +89,7 @@ test('a message is typed into an idle AI and sent once, but never into something
 test('an unfinished prompt is never sent with a message, however it was written',async({page})=>{
  await opened(page,{accounts:2});await page.keyboard.press('F10');await expect(page.locator('.pane-status')).toHaveCount(2);await expect.poll(async()=>(await calls(page,'start_terminal')).length).toBe(2);
  const box=(text='')=>say(page,1,`\x1b[?2004h\x1b[2J\x1b[H› ${text}`);await say(page,0,'\x1b[?2004h\x1b[2J\x1b[H❯ ');await box();await expect(page.locator('.pane-status').last()).toHaveText('Ready');
- await page.locator('#talk-toggle').click();await expect(page.locator('#talk-toggle')).toHaveText('AIs can talk: on');await page.locator('.terminal-tab').nth(1).click();
+ await page.locator('#talk-toggle').click();await expect(page.locator('#talk-toggle')).toHaveText('AIs can talk: on');await page.locator('.terminal-pane').nth(1).click();
  const id=(await calls(page,'start_terminal'))[1].id,written=async()=>(await calls(page,'terminal_write')).filter((a:any)=>a.id===id).map((a:any)=>a.data).join('');
  await page.evaluate(id=>{(window as any).talk.messages.push({id:1,exchange:1,number:1,from:'Claude',to:'Codex Pro',text:'from a teammate',at:1798434000,state:'waiting',note:'',session:id,needsUser:true});(window as any).talk.messages[0].needsUser=false;},id);
  const offer=(on:boolean)=>page.evaluate(on=>{(window as any).talk.messages[0].needsUser=on;},on),held=async()=>{await offer(true);await page.waitForTimeout(3400);expect(await written()).not.toContain('teammate');await offer(false);};
@@ -124,4 +124,14 @@ test('switching off or leaving stops a typed message at once, also when the answ
   await page.evaluate(e=>document.getElementById(e==='off'?'talk-toggle':'close-project')!.click(),end);await page.waitForTimeout(100);const dialog=page.locator('dialog[open]');if(await dialog.count())await dialog.getByRole('button',{name:/stop|close/i}).first().click();
   await page.waitForTimeout(2600);expect(await written(),end).not.toContain('\r');
  }
+});
+test('the switch stays on for every project, and another window can turn it off here too',async({page})=>{
+ await opened(page,{accounts:1});await page.keyboard.press('F10');await expect(page.locator('.pane-status')).toHaveText('Ready');const toggle=page.locator('#talk-toggle'),kept=()=>page.evaluate(()=>localStorage.getItem('ax.talk.always'));
+ await toggle.click();await expect(toggle).toHaveText('AIs can talk: on');expect(await kept()).toBe('on');
+ // What the browser tells a window when another one changed the setting.
+ const other=(value:string|null)=>page.evaluate(v=>{if(v)localStorage.setItem('ax.talk.always',v);else localStorage.removeItem('ax.talk.always');dispatchEvent(new StorageEvent('storage',{key:'ax.talk.always',newValue:v}));},value);
+ await other(null);await expect(toggle).toHaveText('AIs can talk');expect((await given(page)).at(-1).on).toBe(false);expect(await kept()).toBeNull();
+ await other('on');await expect(toggle).toHaveText('AIs can talk: on');
+ // Also without the event, within a second.
+ await page.evaluate(()=>localStorage.removeItem('ax.talk.always'));await expect(toggle).toHaveText('AIs can talk',{timeout:4000});expect((await given(page)).at(-1).on).toBe(false);
 });

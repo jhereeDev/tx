@@ -3,7 +3,7 @@
 //! The user and every AI terminal of the project share it, also across windows and restarts. What an AI writes here
 //! is what it says, not what TX saw. An AI changes only tasks that are its own or that nobody has. A closed terminal
 //! keeps its tasks until the user gives them to somebody else, because its work may be half done.
-use crate::{settings, terminal_bridge::{self as bridge, Config}};
+use crate::{settings, terminal_bridge::{self as bridge, Config}, terminal_talk::{self as talk, now}, terminal_usage::{self, Known}};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{fs, path::{Path, PathBuf}};
@@ -13,36 +13,46 @@ const OPEN: usize = 50;
 const CLOSED: usize = 100;
 const FILES: usize = 20;
 const QUESTIONS: usize = 5;
+/// From here the board warns that a limit is nearly used up.
+const NEAR: f64 = 90.0;
+/// Below this an AI can still take over work.
+const ROOM: f64 = 80.0;
+/// How old a number may be to promise room.
+const FRESH: u64 = 6 * 3600;
 
 #[derive(Default, Serialize, Deserialize)]
-struct Board { workspace: PathBuf, #[serde(default)] goal: String, #[serde(default)] revision: u64, #[serde(default)] next: u64, #[serde(default)] tasks: Vec<Task>, #[serde(default)] questions: Vec<Question> }
+struct Board { workspace: PathBuf, #[serde(default)] goal: String, #[serde(default)] revision: u64, #[serde(default)] next: u64, #[serde(default)] tasks: Vec<Task>, #[serde(default)] questions: Vec<Question>, /** Limits the user has dismissed the warning for, until they reset. */ #[serde(default)] warned: Vec<Warned> }
+/// One limit of one subscription, up to its reset.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct Warned { login: String, minutes: u64, resets: u64 }
+// The CLIs give the reset of the same limit a few seconds apart.
+impl Warned { fn same(&self, o: &Warned) -> bool { self.login == o.login && self.minutes == o.minutes && self.resets.abs_diff(o.resets) <= 60 } }
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum State { Todo, Doing, Blocked, Done }
 #[derive(Clone, Serialize, Deserialize)]
-struct Task { id: u64, title: String, state: State, #[serde(default)] owner: Option<Owner>, #[serde(default)] files: Vec<String>, #[serde(default)] note: String, /** Written by the user, so an AI cannot reword it. */ #[serde(default)] by_user: bool, changed: u64, /** Goes up with every change, so nobody replaces what they have not seen. */ #[serde(default)] rev: u64 }
+struct Task { id: u64, title: String, state: State, #[serde(default)] owner: Option<Owner>, #[serde(default)] files: Vec<String>, #[serde(default)] note: String, /** Written by the user, so an AI cannot reword it. */ #[serde(default)] by_user: bool, changed: u64, /** Goes up with every change, so nobody replaces what they have not seen. */ #[serde(default)] rev: u64, /** Terminals the user took it from. */ #[serde(default)] taken: Vec<u64> }
 impl Task { fn touch(&mut self) { self.changed = now(); self.rev += 1; } }
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
-struct Owner { session: u64, name: String, #[serde(default)] provider: String, /** Its separate copy of the project. */ #[serde(default)] copy: Option<PathBuf> }
+pub(crate) struct Owner { pub session: u64, pub name: String, #[serde(default)] pub provider: String, /** Its separate copy of the project. */ #[serde(default)] copy: Option<PathBuf> }
 #[derive(Clone, Serialize, Deserialize)]
 struct Question { id: u64, session: u64, name: String, #[serde(default)] task: Option<u64>, text: String, at: u64, /** What TX put in its prompt for the user. */ #[serde(default)] answer: String, /** The user pressed Enter there afterwards. TX cannot see what was sent. */ #[serde(default)] answered: bool }
 
-fn error(e: impl std::fmt::Display) -> String { e.to_string() }
-use crate::terminal_talk::now;
+pub(crate) fn error(e: impl std::fmt::Display) -> String { e.to_string() }
 /// Escape codes could act on the terminal that shows the text.
-fn clean(text: &str, most: usize, name: &str) -> Result<String, String> {
+pub(crate) fn clean(text: &str, most: usize, name: &str) -> Result<String, String> {
     let text: String = text.chars().filter(|c| !c.is_control() || *c == '\n').collect();
     let text = text.trim();
     if text.chars().count() > most { return Err(format!("The {name} can have at most {most} characters.")); }
     Ok(text.into())
 }
-fn title(text: &str) -> Result<String, String> {
+pub(crate) fn title(text: &str) -> Result<String, String> {
     let text = clean(&text.replace('\n', " "), 200, "title")?;
     if text.is_empty() { return Err("Give the task a short title.".into()); }
     Ok(text)
 }
 /// Paths inside the project, written one way, so two spellings of a file meet.
-fn files(given: &Value, roots: &[&Path]) -> Result<Vec<String>, String> {
+pub(crate) fn files(given: &Value, roots: &[&Path]) -> Result<Vec<String>, String> {
     let list = given.as_array().ok_or("Give the files as a list of paths.")?;
     if list.len() > FILES { return Err(format!("Claim at most {FILES} files or folders for one task.")); }
     let mut out: Vec<String> = vec![];
@@ -82,7 +92,7 @@ impl Board {
         if let Some(t) = self.tasks.iter().find(|t| t.state != State::Done && t.title.eq_ignore_ascii_case(&title)) { return Err(format!("Task {} already has that title. Update that one.", t.id)); }
         if self.tasks.iter().filter(|t| t.state != State::Done).count() >= OPEN { return Err(format!("The board already has {OPEN} open tasks. Finish some first.")); }
         self.next += 1;
-        self.tasks.push(Task { id: self.next, title, state: State::Todo, owner: None, files: vec![], note: String::new(), by_user, changed: now(), rev: 1 });
+        self.tasks.push(Task { id: self.next, title, state: State::Todo, owner: None, files: vec![], note: String::new(), by_user, changed: now(), rev: 1, taken: vec![] });
         Ok(self.next)
     }
     /// Takes out what is long finished. The caller keeps it in the archive.
@@ -99,11 +109,12 @@ impl Board {
     /// The same AI goes on in another terminal, or the user handed its work to another one.
     fn hand(&mut self, from: u64, to: &Owner) {
         for t in self.tasks.iter_mut().filter(|t| t.state != State::Done && t.owner.as_ref().is_some_and(|o| o.session == from)) { t.owner = Some(to.clone()); t.touch(); }
+        for s in self.tasks.iter_mut().flat_map(|t| &mut t.taken).filter(|s| **s == from) { *s = to.session; }
         for q in self.questions.iter_mut().filter(|q| q.session == from) { q.session = to.session; if !q.answered { q.name = to.name.clone(); } }
     }
 }
 
-fn place(base: &Path, workspace: &Path) -> PathBuf {
+pub(crate) fn place(base: &Path, workspace: &Path) -> PathBuf {
     use sha2::Digest;
     base.join("boards").join(sha2::Sha256::digest(workspace.to_string_lossy().as_bytes()).iter().take(16).map(|b| format!("{b:02x}")).collect::<String>())
 }
@@ -132,7 +143,7 @@ fn with<T>(base: &Path, workspace: &Path, change: impl FnOnce(&mut Board) -> Res
     let result = change(&mut board)?;
     archive(&directory, board.tidy())?;
     let after = serde_json::to_string(&board).map_err(error)?;
-    if after != before && !(before.is_empty() && board.next == 0 && board.goal.is_empty()) {
+    if after != before && !(before.is_empty() && board.next == 0 && board.goal.is_empty() && board.warned.is_empty()) {
         board.revision += 1;
         settings::write_recovery(&directory, &serde_json::to_string(&board).map_err(error)?)?;
     }
@@ -143,9 +154,10 @@ fn with<T>(base: &Path, workspace: &Path, change: impl FnOnce(&mut Board) -> Res
 pub fn resumed(base: &Path, from: u64, id: u64) -> Result<(), String> {
     let Some(config) = bridge::config(base, id) else { return Ok(()) };
     if !place(base, &config.workspace).is_dir() || bridge::conversation(base, from).is_none_or(|c| bridge::conversation(base, id).as_ref() != Some(&c)) { return Ok(()); }
+    crate::terminal_plan::hand(base, &config.workspace, from, &owner(&config))?;
     with(base, &config.workspace, |board| { board.hand(from, &owner(&config)); Ok(()) }).map_err(|e| format!("The team board still shows the earlier terminal: {e}"))
 }
-fn owner(config: &Config) -> Owner {
+pub(crate) fn owner(config: &Config) -> Owner {
     let name = config.name.clone().unwrap_or_else(|| match config.provider.as_str() { "codex" => "Codex", "grok" => "Grok", _ => "Claude" }.into());
     Owner { session: config.session, name: name.chars().filter(|c| !c.is_control()).take(80).collect(), provider: config.provider.clone(), copy: config.folder.clone() }
 }
@@ -158,16 +170,18 @@ pub fn tools() -> Vec<Value> { vec![
 /// Runs in the tool process of one terminal, which is therefore the one who speaks.
 pub fn call(base: &Path, config: &Config, name: &str, args: &Value) -> Result<String, String> {
     let me = owner(config);
+    let plan = if name == "team_board" { crate::terminal_plan::brief(base, &config.workspace) } else { None };
     with(base, &config.workspace, |board| match name {
         "team_board" => {
             let show = |t: &Task| {
                 let mut v = json!({"id": t.id, "title": t.title, "state": t.state, "files": t.files, "note": t.note, "from": if t.by_user { "the user" } else { "an AI" }});
                 if let Some(o) = &t.owner { v["owner"] = if o.session == me.session { json!("you") } else { json!(o.name) }; if o.session != me.session && !bridge::running(base, o.session) { v["owner_closed"] = json!("Its terminal is closed. Only the user can give this task to another AI."); } if o.copy.is_some() { v["in_separate_copy"] = json!(true); } }
+                if t.taken.contains(&me.session) && t.owner.as_ref().is_none_or(|o| o.session != me.session) { v["was_yours"] = json!(TAKEN); }
                 v
             };
             let mut done: Vec<&Task> = board.tasks.iter().filter(|t| t.state == State::Done).collect();
             done.sort_by_key(|t| std::cmp::Reverse(t.changed));
-            Ok(json!({"goal": board.goal, "open": board.tasks.iter().filter(|t| t.state != State::Done).map(show).collect::<Vec<_>>(), "lately_done": done.iter().take(5).map(|t| show(t)).collect::<Vec<_>>(), "your_questions": board.questions.iter().filter(|q| q.session == me.session && !q.answered).map(|q| &q.text).collect::<Vec<_>>()}).to_string())
+            Ok(json!({"goal": board.goal, "plan": plan, "open": board.tasks.iter().filter(|t| t.state != State::Done).map(show).collect::<Vec<_>>(), "lately_done": done.iter().take(5).map(|t| show(t)).collect::<Vec<_>>(), "your_questions": board.questions.iter().filter(|q| q.session == me.session && !q.answered).map(|q| &q.text).collect::<Vec<_>>()}).to_string())
         }
         "update_task" => {
             let state = match &args["state"] { Value::Null => None, v => Some(serde_json::from_value::<State>(v.clone()).map_err(|_| "State is todo, doing, blocked or done.")?) };
@@ -176,6 +190,7 @@ pub fn call(base: &Path, config: &Config, name: &str, args: &Value) -> Result<St
             let claimed = if args["files"].is_null() { None } else { Some(files(&args["files"], &[config.at(), &config.workspace])?) };
             let task = board.task(id)?;
             if let Some(o) = task.owner.as_ref().filter(|o| o.session != me.session) {
+                if task.taken.contains(&me.session) { return Err(format!("{TAKEN} {} has it now.", o.name)); }
                 let closed = if bridge::running(base, o.session) { "" } else { " Its terminal is closed, but its work may be half done, so only the user can give the task to you." };
                 return Err(format!("{} has this task, so you cannot change it.{closed}", o.name));
             }
@@ -186,7 +201,7 @@ pub fn call(base: &Path, config: &Config, name: &str, args: &Value) -> Result<St
             if let Some(text) = args["note"].as_str() { task.note = clean(text, 1000, "note")?; }
             if let Some(claimed) = claimed { task.files = claimed; }
             if state == Some(State::Blocked) && task.note.is_empty() { return Err("Say in note what blocks you.".into()); }
-            if let Some(state) = state { task.state = state; task.owner = (state != State::Todo).then(|| me.clone()); }
+            if let Some(state) = state { task.state = state; task.owner = (state != State::Todo).then(|| me.clone()); task.taken.retain(|s| *s != me.session); }
             task.touch();
             let task = task.clone();
             let clashes: Vec<_> = board.clashes(id).into_iter().map(|(file, other)| { let who = board.tasks.iter().find(|t| t.id == other).and_then(|t| t.owner.as_ref()).map_or("Somebody", |o| &o.name); format!("{who} is also working on {file} (task {other}). Agree who edits it, or tell the user, before you change it.") }).collect();
@@ -210,13 +225,36 @@ pub fn call(base: &Path, config: &Config, name: &str, args: &Value) -> Result<St
     })
 }
 
-/// What the user does on the board, and what the window shows.
+const TAKEN: &str = "The user took this task from you. Do not work on it any more.";
+/// Limits that are nearly used up, each with the AIs that surely have room, the freest first. What is not known is not room.
+fn near(known: &[Known], warned: &[Warned], now: u64) -> Vec<Value> {
+    // An older number says how much was left then, not that there is room now.
+    let used = |k: &Known| talk::fullest(&k.windows, now).filter(|w| w.at + FRESH > now).map(|w| w.used);
+    let mut free: Vec<_> = known.iter().filter(|k| k.until.is_none()).filter_map(|k| Some((used(k)?, k))).filter(|(u, _)| *u < ROOM).collect();
+    free.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.id.cmp(&b.1.id)));
+    let mut logins: Vec<&Known> = vec![];
+    for k in known { if k.until.is_none() && logins.iter().all(|l| l.login != k.login) { logins.push(k); } }
+    logins.sort_by(|a, b| a.login.cmp(&b.login));
+    logins.into_iter().flat_map(|k| k.windows.iter().filter(|w| w.resets > now && w.used >= NEAR).map(move |w| (k, w)))
+        .filter(|(k, w)| { let this = Warned { login: k.login.clone(), minutes: w.minutes, resets: w.resets }; !warned.iter().any(|o| o.same(&this)) })
+        .map(|(k, w)| {
+            let mut ids: Vec<u64> = known.iter().filter(|o| o.login == k.login).map(|o| o.id).collect();
+            ids.sort_unstable();
+            json!({"login": k.login, "ids": ids, "minutes": w.minutes, "used": w.used, "resets": w.resets, "room": free.iter().filter(|(_, f)| f.login != k.login).map(|(u, f)| json!({"id": f.id, "used": u})).collect::<Vec<_>>()})
+        }).collect()
+}
+/// What the user does on the board, and what the window shows. `ais`: the AI terminals of that window.
 pub fn user(base: &Path, workspace: &Path, given: &Value) -> Result<Value, String> {
     let workspace = fs::canonicalize(workspace).map_err(error)?;
     let action = given["action"].as_str().unwrap_or("view");
+    if let Some(plan) = action.strip_prefix("plan-") { return crate::terminal_plan::user(base, &workspace, plan, given); }
     let to = match given["session"].as_u64() { Some(id) => Some(bridge::config(base, id).filter(|c| c.workspace == workspace).map(|c| owner(&c)).ok_or("That AI is no longer open in this project.")?), None => None };
-    if action == "view" && !place(base, &workspace).is_dir() { return Ok(view(base, &Board::default())); }
-    with(base, &workspace, |board| {
+    let ais: Vec<_> = given["ais"].as_array().into_iter().flatten().take(16).filter_map(Value::as_u64).filter(|id| bridge::owns(*id)).filter_map(|id| Some((id, bridge::config(base, id).filter(|c| c.workspace == workspace)?))).collect();
+    let known = terminal_usage::known(base, &ais, now());
+    if action == "view" && !place(base, &workspace).is_dir() { return Ok(view(base, &Board::default(), &known)); }
+    if let ("hand", Some(from), Some(to)) = (action, given["from"].as_u64(), &to) { crate::terminal_plan::hand(base, &workspace, from, to)?; }
+    let mut lost = None;
+    let shown = with(base, &workspace, |board| {
         let id = given["id"].as_u64().unwrap_or(0);
         match action {
             "view" => {}
@@ -226,7 +264,12 @@ pub fn user(base: &Path, workspace: &Path, given: &Value) -> Result<Value, Strin
             "state" | "assign" => {
                 let task = board.task(id)?;
                 if given["rev"].as_u64() != Some(task.rev) { return Err("An AI changed this task just now. Look at it again.".into()); }
-                if action == "assign" { task.owner = to; if task.owner.is_none() && task.state != State::Done { task.state = State::Todo; } }
+                if action == "assign" {
+                    if let Some(old) = task.owner.as_ref().filter(|o| task.state != State::Done && to.as_ref().is_none_or(|n| n.session != o.session)) {
+                        if !task.taken.contains(&old.session) { task.taken.push(old.session); }
+                        lost = Some((old.session, to.as_ref().map(|n| n.name.clone())));
+                    }
+                    task.owner = to; if task.owner.is_none() && task.state != State::Done { task.state = State::Todo; } }
                 else { task.state = serde_json::from_value(given["state"].clone()).map_err(|_| "Unknown state.")?; }
                 task.touch();
             }
@@ -235,14 +278,25 @@ pub fn user(base: &Path, workspace: &Path, given: &Value) -> Result<Value, Strin
             "inserted" => { let text = clean(given["text"].as_str().unwrap_or(""), 8000, "answer")?; if let Some(q) = board.questions.iter_mut().find(|q| q.id == id) { q.answer = text; q.answered = false; } }
             "answered" => { if let Some(q) = board.questions.iter_mut().find(|q| q.id == id && !q.answer.is_empty()) { q.answered = true; } }
             "dismiss" => board.questions.retain(|q| q.id != id),
+            "warned" => {
+                let this: Warned = serde_json::from_value(given["limit"].clone()).map_err(|_| "Missing limit.")?;
+                board.warned.retain(|w| w.resets > now() && !w.same(&this));
+                board.warned.push(this);
+            }
             _ => return Err("Unknown board action.".into()),
         }
-        Ok(view(base, board))
-    })
+        Ok(view(base, board, &known))
+    })?;
+    // Without the switch it learns this from the board, when it next looks or reports there.
+    if let Some((old, to)) = lost.and_then(|(old, to)| Some((bridge::config(base, old)?, to))) {
+        let left = to.map_or(String::new(), |to| format!(" {to} has it now. If your changes are half done, tell {to} with message_ai what is left."));
+        talk::tell(&old, format!("The user took task {} of the team board from you. Before you do anything more on it, look at team_board: unless it says that the task is yours again, leave it.{left}", given["id"]));
+    }
+    Ok(shown)
 }
-fn view(base: &Path, board: &Board) -> Value {
+fn view(base: &Path, board: &Board, known: &[Known]) -> Value {
     let open = |id: u64| bridge::running(base, id);
-    json!({"goal": board.goal, "tasks": board.tasks.iter().map(|t| json!({"id": t.id, "title": t.title, "state": t.state, "files": t.files, "note": t.note, "byUser": t.by_user, "changed": t.changed, "rev": t.rev,
+    json!({"goal": board.goal, "near": near(known, &board.warned, now()), "tasks": board.tasks.iter().map(|t| json!({"id": t.id, "title": t.title, "state": t.state, "files": t.files, "note": t.note, "byUser": t.by_user, "changed": t.changed, "rev": t.rev,
             "owner": t.owner.as_ref().map(|o| json!({"session": o.session, "name": o.name, "open": open(o.session), "copy": o.copy.is_some()})), "clashes": board.clashes(t.id).into_iter().map(|(file, task)| json!({"file": file, "task": task})).collect::<Vec<_>>()})).collect::<Vec<_>>(),
         "questions": board.questions.iter().map(|q| json!({"id": q.id, "session": q.session, "name": q.name, "open": open(q.session), "task": q.task, "text": q.text, "at": q.at, "answer": q.answer, "answered": q.answered})).collect::<Vec<_>>()})
 }
@@ -258,7 +312,7 @@ mod tests {
     #[test]
     fn one_owner_per_task_and_no_silent_takeover() {
         let dir = Temp::new(); let base = dir.0.join("s"); let ws = dir.0.clone();
-        // Numbers of its own: other tests run terminals 1 and 2 at the same time.
+        // Numbers no other test uses: which terminals are open is known per process.
         let (a, b) = (config(&ws, 7101, "Ana"), config(&ws, 7102, "Ben"));
         let id = say(&base, &a, "update_task", json!({"title": "Fix cart", "state": "doing", "files": ["src/", ws.join("a.ts")]})).unwrap()["id"].as_u64().unwrap();
         assert!(say(&base, &a, "update_task", json!({"title": "fix CART"})).unwrap_err().contains("already"));
@@ -271,10 +325,10 @@ mod tests {
         let seen = say(&base, &b, "team_board", json!({})).unwrap();
         assert_eq!(seen["open"][0]["files"], json!(["src", "a.ts"])); assert_eq!(seen["open"][1]["owner"], "you"); assert!(seen["open"][0]["owner_closed"].is_string());
         // The user can move it, but not over a change they have not seen.
-        fs::create_dir_all(bridge::session_dir(&base, 2)).unwrap(); fs::write(bridge::session_dir(&base, 2).join("session.json"), serde_json::to_vec(&b).unwrap()).unwrap();
-        assert!(user(&base, &ws, &json!({"action": "assign", "id": id, "rev": 1, "session": 2})).is_err());
+        fs::create_dir_all(bridge::session_dir(&base, 7102)).unwrap(); fs::write(bridge::session_dir(&base, 7102).join("session.json"), serde_json::to_vec(&b).unwrap()).unwrap();
+        assert!(user(&base, &ws, &json!({"action": "assign", "id": id, "rev": 1, "session": 7102})).is_err());
         let now = user(&base, &ws, &json!({})).unwrap()["tasks"][0]["rev"].clone();
-        assert_eq!(user(&base, &ws, &json!({"action": "assign", "id": id, "rev": now, "session": 2})).unwrap()["tasks"][0]["owner"]["name"], "Ben");
+        assert_eq!(user(&base, &ws, &json!({"action": "assign", "id": id, "rev": now, "session": 7102})).unwrap()["tasks"][0]["owner"]["name"], "Ben");
         assert!(say(&base, &a, "update_task", json!({"id": id, "state": "done"})).is_err());
         assert_eq!(say(&base, &b, "update_task", json!({"id": id, "state": "done", "note": "tests pass"})).unwrap()["state"], "done");
     }
@@ -303,6 +357,51 @@ mod tests {
         assert!(user(&base, &ws, &json!({})).unwrap()["questions"].as_array().unwrap().iter().all(|q| q["session"] == 8));
         say(&base, &config(&ws, 9, "Ana"), "ask_user", json!({"question": "One more?"})).unwrap();
         assert_eq!(user(&base, &ws, &json!({"action": "dismiss", "id": list[1]["id"]})).unwrap()["questions"].as_array().unwrap().len(), 5);
+    }
+    #[test]
+    fn a_nearly_used_limit_is_told_once_with_who_has_room() {
+        use terminal_usage::Window;
+        let t = now();
+        let ai = |id, login: &str, used: &[(u64, f64, u64)], until| Known { id, login: login.into(), windows: used.iter().map(|(minutes, used, resets)| Window { minutes: *minutes, used: *used, resets: *resets, at: t, extra: false }).collect(), until, cut: None };
+        let all = [ai(4, "a", &[(300, 92.0, t + 600), (10080, 50.0, t + 9000)], None), ai(1, "a", &[(300, 92.0, t + 600), (10080, 50.0, t + 9000)], None),
+            // Little room, room, used up, and one whose numbers are from before its reset.
+            ai(2, "b", &[(300, 85.0, t + 600)], None), ai(3, "c", &[(300, 30.0, t + 600)], None), ai(5, "d", &[(300, 10.0, t + 600)], Some(t + 600)), ai(6, "e", &[(300, 5.0, t - 1)], None), ai(7, "f", &[(300, 12.0, t + 600)], None)];
+        let list = near(&all, &[], t);
+        assert_eq!(list.len(), 1, "one subscription, one warning");
+        assert_eq!((&list[0]["ids"], &list[0]["minutes"], &list[0]["room"]), (&json!([1, 4]), &json!(300), &json!([{"id": 7, "used": 12.0}, {"id": 3, "used": 30.0}])));
+        assert!(near(&[ai(1, "a", &[(300, 89.9, t + 600)], None), ai(2, "b", &[(300, 100.0, t + 600)], Some(t + 600)), ai(3, "c", &[(300, 95.0, t)], None)], &[], t).is_empty());
+        // Dismissed for this limit until its reset, also when no board existed before, and not for the next one.
+        let dir = Temp::new(); let base = dir.0.join("s"); let ws = dir.0.clone();
+        let mut limit = list[0].clone(); limit["resets"] = json!(t + 603);
+        for _ in 0..2 { user(&base, &ws, &json!({"action": "warned", "limit": limit})).unwrap(); }
+        let warned = with(&base, &ws, |b| Ok(b.warned.clone())).unwrap();
+        assert_eq!(warned.len(), 1);
+        assert!(near(&all, &warned, t).is_empty());
+        let next = [ai(1, "a", &[(300, 92.0, t + 18600), (10080, 91.0, t + 9000)], None)];
+        assert_eq!(near(&next, &warned, t).len(), 2);
+    }
+    #[test]
+    fn the_old_owner_learns_that_the_user_moved_its_task() {
+        let dir = Temp::new(); let base = dir.0.join("s"); let ws = dir.0.clone();
+        let (a, b) = (config(&ws, 1, "Ana"), config(&ws, 2, "Ben"));
+        for c in [&a, &b] { let d = bridge::session_dir(&base, c.session); fs::create_dir_all(&d).unwrap(); fs::write(d.join("session.json"), serde_json::to_vec(c).unwrap()).unwrap(); }
+        let id = say(&base, &a, "update_task", json!({"title": "Fix cart", "state": "doing", "note": "half"})).unwrap()["id"].clone();
+        let rev = || user(&base, &ws, &json!({})).unwrap()["tasks"][0]["rev"].clone();
+        assert!(say(&base, &a, "team_board", json!({})).unwrap()["open"][0]["was_yours"].is_null());
+        // To itself changes nothing for it.
+        user(&base, &ws, &json!({"action": "assign", "id": id, "rev": rev(), "session": 1})).unwrap();
+        assert!(say(&base, &a, "update_task", json!({"id": id, "note": "still mine"})).is_ok());
+        let now = user(&base, &ws, &json!({"action": "assign", "id": id, "rev": rev(), "session": 2})).unwrap()["tasks"][0].clone();
+        assert_eq!((&now["owner"]["name"], &now["state"], &now["note"]), (&json!("Ben"), &json!("doing"), &json!("still mine")));
+        let seen = say(&base, &a, "team_board", json!({})).unwrap()["open"][0].clone();
+        assert!(seen["was_yours"].as_str().unwrap().contains("Do not work on it") && seen["owner"] == "Ben");
+        let refused = say(&base, &a, "update_task", json!({"id": id, "state": "done"})).unwrap_err();
+        assert!(refused.contains("The user took this task from you") && refused.contains("Ben has it now"));
+        assert!(say(&base, &b, "team_board", json!({})).unwrap()["open"][0]["was_yours"].is_null());
+        // Back again: it is simply its own.
+        user(&base, &ws, &json!({"action": "assign", "id": id, "rev": rev(), "session": 1})).unwrap();
+        assert!(say(&base, &a, "team_board", json!({})).unwrap()["open"][0]["was_yours"].is_null());
+        assert!(say(&base, &a, "update_task", json!({"id": id, "note": "on it"})).is_ok());
     }
     #[test]
     fn finished_tasks_are_archived_and_not_lost() {

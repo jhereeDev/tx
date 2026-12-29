@@ -106,7 +106,7 @@ test('toggles hide the panel and its handle, honour force and persist', async ({
   const call = (name: string, force?: boolean) => page.evaluate(([n, f]) => (window as any).layout[n as string](f), [name, force] as const);
   expect(await call('toggleSidebar')).toBe(false);
   await expect(page.locator('#sidebar')).toBeHidden(); await expect(page.locator('#sidebar-resize')).toBeHidden();
-  expect((await sizes(page)).editorWidth).toBe(1380);
+  expect((await sizes(page)).editorWidth).toBe(1364);
   const before = await counts(page);
   expect(await call('toggleSidebar', false)).toBe(false); expect(await counts(page)).toEqual(before);
   expect(await call('toggleTerminal', false)).toBe(false);
@@ -123,7 +123,7 @@ test('a small window clamps the panels without forgetting the chosen sizes', asy
   await expect.poll(() => sizes(page)).toMatchObject({ editorWidth: 360, editorHeight: 160 });
   await expect.poll(async () => (await counts(page)).ended).toBeGreaterThan(0);
   await page.setViewportSize({ width: 300, height: 180 });
-  await expect.poll(async () => (await sizes(page)).sidebar).toBe(147);
+  await expect.poll(async () => (await sizes(page)).sidebar).toBe(139);
   await expect.poll(async () => (await sizes(page)).terminal).toBe(87);
   await page.setViewportSize({ width: 1380, height: 880 });
   await expect.poll(() => sizes(page)).toMatchObject({ sidebar: 700, terminal: 600 });
@@ -176,7 +176,7 @@ test('the terminal panel moves right, left and under the sidebar, keeps a size f
   const handle = page.locator('#terminal-resize');
   await call('movePanel', 'right');
   let panel = await box('terminal-panel'), editor = await box('editor');
-  expect([panel.width, panel.height, panel.x + panel.width]).toEqual([520, 800, 1300]); expect(editor.x + editor.width).toBeLessThanOrEqual(panel.x); expect(editor.height).toBe(800);
+  expect([panel.width, panel.height, panel.x + panel.width]).toEqual([520, 800, 1292]); expect(editor.x + editor.width).toBeLessThanOrEqual(panel.x); expect(editor.height).toBe(800);
   await expect(handle).toHaveAttribute('aria-orientation', 'vertical');
   // Dragging the edge away from the panel makes it larger, and so does the arrow that points there.
   let at = await grab(page, 'terminal-resize'); await page.mouse.move(at.x - 80, at.y, { steps: 4 }); await page.mouse.up(); expect((await box('terminal-panel')).width).toBe(600);
@@ -186,14 +186,14 @@ test('the terminal panel moves right, left and under the sidebar, keeps a size f
   at = await grab(page, 'terminal-resize'); await page.mouse.move(at.x + 40, at.y, { steps: 4 }); await page.mouse.up(); expect((await box('terminal-panel')).width).toBe(640);
   await page.reload(); await page.waitForFunction(() => 'layout' in window); expect(await page.evaluate(() => (window as any).layout.panel())).toEqual({ position: 'left', alignment: 'center' }); expect((await box('terminal-panel')).width).toBe(640);
   // Maximized it fills the workbench from anywhere, and goes back.
-  await page.evaluate(() => (window as any).layout.toggleTerminalMaximized(true)); panel = await box('terminal-panel'); expect(panel.width).toBe(1300 - 240 - HANDLE); expect(panel.height).toBe(800);
+  await page.evaluate(() => (window as any).layout.toggleTerminalMaximized(true)); panel = await box('terminal-panel'); expect(panel.width).toBe(1300 - 16 - 240 - HANDLE); expect(panel.height).toBe(800);
   await page.evaluate(() => (window as any).layout.toggleTerminalMaximized(false)); expect((await box('terminal-panel')).width).toBe(640);
   // Full width runs under the sidebar; the height from the bottom was kept.
-  await call('alignPanel', 'justify'); panel = await box('terminal-panel'); expect([panel.x, panel.width, panel.height, panel.y + panel.height]).toEqual([0, 1300, 260, 800]); expect((await box('sidebar')).height).toBe(800 - 260 - HANDLE); expect((await box('editor')).width).toBe(1300 - 240 - HANDLE);
+  await call('alignPanel', 'justify'); panel = await box('terminal-panel'); expect([panel.x, panel.width, panel.height, panel.y + panel.height]).toEqual([8, 1284, 260, 800]); expect((await box('sidebar')).height).toBe(800 - 260 - HANDLE); expect((await box('editor')).width).toBe(1300 - 16 - 240 - HANDLE);
   at = await grab(page, 'terminal-resize'); await page.mouse.move(at.x, at.y - 50, { steps: 4 }); await page.mouse.up(); expect((await box('terminal-panel')).height).toBe(310);
   await page.evaluate(() => (window as any).layout.toggleTerminal(false)); expect((await box('sidebar')).height).toBe(800); expect((await box('editor')).height).toBe(800);
-  await page.evaluate(() => (window as any).layout.toggleTerminal(true)); expect((await box('terminal-panel')).width).toBe(1300);
-  await call('alignPanel', 'center'); panel = await box('terminal-panel'); expect([panel.x, panel.height]).toEqual([240 + HANDLE, 310]); expect((await box('sidebar')).height).toBe(800);
+  await page.evaluate(() => (window as any).layout.toggleTerminal(true)); expect((await box('terminal-panel')).width).toBe(1284);
+  await call('alignPanel', 'center'); panel = await box('terminal-panel'); expect([panel.x, panel.height]).toEqual([8 + 240 + HANDLE, 310]); expect((await box('sidebar')).height).toBe(800);
   // A narrow window never lets the panel push the editor out.
   await call('movePanel', 'right'); await page.setViewportSize({ width: 640, height: 480 }); await page.waitForTimeout(250); panel = await box('terminal-panel'); expect(panel.x + panel.width).toBeLessThanOrEqual(640); expect((await box('editor')).width).toBeGreaterThan(100);
 });

@@ -143,6 +143,8 @@ pub fn hold_folder(base:&Path,folder:&Path)->Option<fs::File>{
     let mut left=String::new();(&file).take(200).read_to_string(&mut left).ok()?;(!survivor(&left)).then_some(file)
 }
 /// Call only once the CLI and its child processes are confirmed stopped, or never started.
+#[cfg(test)]
+pub fn own_for_test(id:u64){let path=std::env::temp_dir().join(format!("tx-own-{}-{id}",std::process::id()));let file=fs::File::create(&path).unwrap();let _=fs::remove_file(path);OWNED.lock().unwrap().push((id,"test".into(),file));}
 pub fn release(id:u64){if let Ok(mut owned)=OWNED.lock(){owned.retain(|(owner,_,file)|{if *owner==id{let _=file.set_len(0);}*owner!=id});}}
 /// True when the conversation this terminal moved to is also open somewhere else.
 fn conflicts(base:&Path,id:u64,conversation:&str)->bool{
@@ -258,7 +260,7 @@ fn prepare(base: &Path, id: u64, workspace: &Path, folder: Option<&Path>, provid
                 let wait=json!({"type":"command","command":command,"args":["--ax-talk-wait",tool_args[1]],"asyncRewake":true,"timeout":604800});
                 // Tells TX how full the chat is, and gives Claude what TX answers.
                 let fresh=json!({"type":"command","command":command,"args":["--ax-fresh",tool_args[1]],"timeout":15});
-                let allow:Vec<_>=["save_handoff"].iter().chain(&crate::terminal_talk::TOOLS).chain(&crate::terminal_board::TOOLS).map(|t|format!("mcp__ax_terminal__{t}")).collect();
+                let allow:Vec<_>=["save_handoff"].iter().chain(&crate::terminal_talk::TOOLS).chain(&crate::terminal_board::TOOLS).chain(&crate::terminal_plan::TOOLS).map(|t|format!("mcp__ax_terminal__{t}")).collect();
                 let mut settings=json!({"permissions":{"allow":allow},"hooks":{"StopFailure":[{"matcher":"rate_limit","hooks":[{"type":"command","command":command,"args":["--ax-usage",tool_args[1]],"timeout":10}]}],"SessionStart":[{"hooks":[{"type":"command","command":command,"args":["--ax-session-hook",tool_args[1]],"timeout":10},wait]}],"PostToolUse":[{"hooks":[fresh]}],"UserPromptSubmit":[{"hooks":[wait,fresh]}],"Stop":[{"hooks":[wait,fresh]}]}});
                 if !crate::terminal_usage::has_status_line(config.at(),config.home.as_deref()){if let Some(line)=crate::terminal_usage::status_line(&command,&tool_args[1]){settings["statusLine"]=line;}}
                 settings}.to_string()).map_err(error)?;
@@ -319,7 +321,7 @@ fn prepare(base: &Path, id: u64, workspace: &Path, folder: Option<&Path>, provid
         };
         extra.extend(["-c".into(),format!("mcp_servers.ax_terminal.command={}",literal(&command)?),"-c".into(),format!("mcp_servers.ax_terminal.args=[{},{}]",literal(&tool_args[0])?,literal(&tool_args[1])?),"-c".into(),"mcp_servers.ax_terminal.tool_timeout_sec=660".into()]);
         // The user's switch is the permission for messages; they refuse while it is off. The board is only TX's own data.
-        for tool in crate::terminal_talk::TOOLS.iter().chain(&crate::terminal_board::TOOLS) {extra.extend(["-c".into(),format!("mcp_servers.ax_terminal.tools.{tool}.approval_mode='approve'")]);}
+        for tool in crate::terminal_talk::TOOLS.iter().chain(&crate::terminal_board::TOOLS).chain(&crate::terminal_plan::TOOLS) {extra.extend(["-c".into(),format!("mcp_servers.ax_terminal.tools.{tool}.approval_mode='approve'")]);}
         // Shows the conversation id for this launch only. Someone who set their own title keeps it.
         if !args.iter().any(|a|a.contains("tui.terminal_title")) {
             extra.extend(["-c".into(),"tui.terminal_title=['activity','project-name','session-id']".into()]);
@@ -391,7 +393,7 @@ fn tools() -> Value { let mut all=json!([
  {"name":"save_handoff","description":"Save the current TX session handoff after meaningful progress. Include goal, constraints, completed work, actual test outcomes, unresolved issues and next steps. Public facts only; no secrets or private reasoning. This is local storage, not a model request.","inputSchema":{"type":"object","properties":{"summary":{"type":"string"}},"required":["summary"],"additionalProperties":false}},
  {"name":"list_peers","description":"List the configured same-runtime CLI accounts available for separate read-only runs. For the AIs the user has open now, use list_ais. Ask a peer only when the user explicitly requests collaboration.","inputSchema":{"type":"object","properties":{},"additionalProperties":false}},
  {"name":"ask_peer_review","description":"Starts a separate run of an account that the user cannot see. Not for an AI that list_ais shows: use message_ai for that one. After the user explicitly requests collaboration, ask one configured peer for a read-only second opinion. You remain sole writer. No recursive reviewers. Peer CLI billing is checked; unverified billing is refused. Send only the relevant public context.","inputSchema":{"type":"object","properties":{"accountId":{"type":"string"},"request":{"type":"string"}},"required":["accountId","request"],"additionalProperties":false}}
-]);if let Some(all)=all.as_array_mut(){all.extend(crate::terminal_talk::tools());all.extend(crate::terminal_board::tools());}all }
+]);if let Some(all)=all.as_array_mut(){all.extend(crate::terminal_talk::tools());all.extend(crate::terminal_board::tools());all.extend(crate::terminal_plan::tools());}all }
 fn tool_result(result: Result<String,String>) -> Value { match result { Ok(text)=>json!({"content":[{"type":"text","text":text}]}),Err(text)=>json!({"isError":true,"content":[{"type":"text","text":text}]}) } }
 fn call(config:&Config,directory:&Path,name:&str,args:&Value,peer_calls:&AtomicUsize,cancel:Arc<AtomicBool>)->Result<String,String>{
     match name {
@@ -427,6 +429,7 @@ fn call(config:&Config,directory:&Path,name:&str,args:&Value,peer_calls:&AtomicU
             }
         },
         name if crate::terminal_talk::TOOLS.contains(&name)=>crate::terminal_talk::call(config,name,args),
+        name if crate::terminal_plan::TOOLS.contains(&name)=>crate::terminal_plan::call(directory.parent().ok_or("Invalid session directory")?,config,name,args),
         name if crate::terminal_board::TOOLS.contains(&name)=>crate::terminal_board::call(directory.parent().ok_or("Invalid session directory")?,config,name,args),
         _=>Err("Unknown TX tool.".into())
     }

@@ -33,15 +33,17 @@ export type Layout = {
   alignPanel(alignment: PanelAlignment): void;
   makeGridRoom(): void;
   toggleTerminalMaximized(force?: boolean): boolean;
+  sidebarSide(): 'left' | 'right';
+  moveSidebar(side: 'left' | 'right'): void;
   toggleSidebar(force?: boolean): boolean;
   toggleTerminal(force?: boolean): boolean;
   dispose(): void;
 };
 
-type Saved = { sidebar: number; terminal: number; terminalWidth: number; position: PanelPosition; alignment: PanelAlignment; sidebarVisible: boolean; terminalVisible: boolean };
+type Saved = { sidebar: number; terminal: number; terminalWidth: number; position: PanelPosition; alignment: PanelAlignment; side: 'left' | 'right'; sidebarVisible: boolean; terminalVisible: boolean };
 
 function load(): Saved {
-  const saved: Saved = { sidebar: SIDEBAR.initial, terminal: TERMINAL.initial, terminalWidth: TERMINAL_SIDE.initial, position: 'bottom', alignment: 'center', sidebarVisible: true, terminalVisible: true };
+  const saved: Saved = { sidebar: SIDEBAR.initial, terminal: TERMINAL.initial, terminalWidth: TERMINAL_SIDE.initial, position: 'bottom', alignment: 'center', side: 'left', sidebarVisible: true, terminalVisible: true };
   try {
     const value: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null');
     if (typeof value !== 'object' || value === null) return saved;
@@ -56,6 +58,7 @@ function load(): Saved {
     }
     if (record.position === 'left' || record.position === 'right') saved.position = record.position;
     if (record.alignment === 'justify') saved.alignment = record.alignment;
+    if (record.side === 'right') saved.side = record.side;
   } catch { /* Unreadable or malformed storage falls back to the defaults. */ }
   return saved;
 }
@@ -80,7 +83,7 @@ export function initLayout(options: LayoutOptions): Layout {
     const sizeKey = () => which === 'sidebar' ? 'sidebar' as const : beside() ? 'terminalWidth' as const : 'terminal' as const;
     const limitsNow = () => which === 'sidebar' ? SIDEBAR : beside() ? TERMINAL_SIDE : TERMINAL;
     /** 1 when the panel grows as the pointer moves right or down. */
-    const direction = () => which === 'sidebar' || saved.position === 'left' ? 1 : -1;
+    const direction = () => (which === 'sidebar' ? saved.side : saved.position) === 'left' ? 1 : -1;
     const visibleKey = which === 'sidebar' ? 'sidebarVisible' as const : 'terminalVisible' as const;
     const spaceNow = () => which === 'sidebar' || container.classList.contains('panel-justify') ? container : column!;
     let applied = 0;
@@ -219,6 +222,7 @@ export function initLayout(options: LayoutOptions): Layout {
   const place = () => {
     const maximized = column.classList.contains('terminal-maximized');
     column.dataset.panel = saved.position;
+    container.dataset.side = saved.side;
     container.classList.toggle('panel-justify', saved.position === 'bottom' && saved.alignment === 'justify' && saved.terminalVisible && !maximized);
     options.terminalHandle.classList.toggle('vertical', saved.position !== 'bottom');
     options.terminalHandle.classList.toggle('horizontal', saved.position === 'bottom');
@@ -262,6 +266,9 @@ export function initLayout(options: LayoutOptions): Layout {
     // Alignment only means something at the bottom, so choosing one brings the panel there.
     alignPanel: alignment => rearrange(() => { saved.alignment = alignment; saved.position = 'bottom'; saved.terminalVisible = true; }),
     makeGridRoom:()=>bottom.makeRoom(Math.round(saved.position==='bottom'?container.clientHeight*0.7:column.clientWidth*0.6)),
+    sidebarSide: () => saved.side,
+    // Whoever moves it wants to see it.
+    moveSidebar: to => { side.cancel(); saved.side = to; place(); side.toggle(true); side.apply(); persist(); options.onResize?.(); options.onResizeEnd?.(); },
     toggleSidebar: side.toggle,
     toggleTerminal(force?: boolean) {
       if (force === false || (force === undefined && saved.terminalVisible)) toggleTerminalMaximized(false);

@@ -1,6 +1,6 @@
 import {expect,test,type Page} from '@playwright/test';
 import {calls,opened,say} from './shell-fixture';
-const asked=async(page:Page,action:string)=>(await calls(page,'terminal_board')).map((a:any)=>a.given).filter((g:any)=>g.action===action);
+const asked=async(page:Page,action:string)=>(await calls(page,'terminal_board')).map((a:any)=>{const {ais,...given}=a.given;return given;}).filter((g:any)=>g.action===action);
 const ids=(page:Page)=>calls(page,'start_terminal').then(list=>list.map((a:any)=>a.id));
 async function ready(page:Page,accounts=2){await opened(page,{accounts});await page.keyboard.press('F10');await expect(page.locator('.pane-status')).toHaveCount(accounts);await expect.poll(async()=>(await calls(page,'start_terminal')).length).toBe(accounts);await expect(page.locator('.pane-status').last()).toHaveText('Ready');for(let i=0;i<accounts;i++)await say(page,i,'\x1b[?2004h\x1b[2J\x1b[H❯ ');await expect(page.locator('.pane-status').last()).toHaveText('Ready');return ids(page);}
 test('the user sets the goal, adds a task and gives it to an AI',async({page})=>{
@@ -38,6 +38,19 @@ test('at a limit the next free account is offered and nothing starts by itself',
  await expect(page.locator('#status-team')).toHaveText('Team · 1 for you',{timeout:9000});await page.locator('#status-team').click();await page.getByRole('button',{name:'Continue in another AI…'}).click();
  const target=page.getByLabel('Continue with AI');await expect(target.locator('option:checked')).toHaveText('Claude Two · usage not known');await expect(target.locator('option').filter({hasText:'Claude One'})).toContainText('limit until');expect(await calls(page,'start_terminal')).toHaveLength(1);
  await page.locator('#handoff-switch').click();await expect.poll(async()=>(await calls(page,'start_terminal')).length).toBe(2);const [from,to]=await ids(page);await expect.poll(()=>asked(page,'hand')).toEqual([{action:'hand',from,session:to}]);
+});
+test('a nearly used limit names who has room, and a task moves only on a click',async({page})=>{
+ const [first,second]=await ready(page);await page.evaluate(([a,b])=>{const n=Math.floor(Date.now()/1000),task=(id:number,state:string)=>({id,title:'Task '+id,state,files:[],note:'half',byUser:false,changed:1,rev:4,owner:{session:a,name:'Claude One',open:true,copy:false},clashes:[]});
+  (window as any).board={goal:'',tasks:[task(1,'doing'),task(2,'done')],questions:[],near:[{login:'a',ids:[a],minutes:300,used:92.7,resets:n+3600,room:[{id:b,used:30}]},{login:'a',ids:[a],minutes:10080,used:90,resets:n+90000,room:[]}]};},[first,second]);
+ await expect(page.locator('#status-team')).toHaveText('Team · 2 for you',{timeout:5000});expect((await calls(page,'terminal_board')).at(-1).given.ais).toEqual([first,second]);
+ await page.locator('#status-team').click();const cards=page.locator('#team-dialog article[data-kind=near]');await expect(cards).toHaveCount(2);
+ await expect(cards.first()).toContainText('Claude One has used 92% of its limit for 5 hours.');await expect(cards.first()).toContainText('Claude Two still has room (30% used).');
+ await expect(cards.last()).toContainText('for the week');await expect(cards.last()).toContainText('No other open AI is known to have room.');await expect(cards.last().getByRole('button')).toHaveText(['Dismiss']);
+ await cards.last().getByRole('button',{name:'Dismiss'}).click();await expect(cards).toHaveCount(1);expect((await asked(page,'warned'))[0].limit).toMatchObject({login:'a',minutes:10080});
+ // Showing it moves nothing, and a finished task is not offered.
+ expect(await asked(page,'assign')).toEqual([]);await expect(cards.getByRole('button')).toHaveText(['Give “Task 1” to Claude Two','Dismiss']);
+ await cards.getByRole('button',{name:'Give “Task 1” to Claude Two'}).click();await expect.poll(()=>asked(page,'assign')).toEqual([{action:'assign',id:1,rev:4,session:second}]);
+ const put=()=>calls(page,'terminal_write').then(l=>l.filter((a:any)=>a.data.includes('Work on task 1')));await expect.poll(async()=>(await put()).length).toBe(1);const [text]=await put();expect(text.id).toBe(second);expect(text.data).toContain('Claude One worked on it before');expect(text.data).toMatch(/\x1b\[201~$/);
 });
 test('a limit offer never picks a used up account or another terminal',async({page})=>{
  await ready(page,2);await page.evaluate(()=>{const n=Date.now()/1000,u=(login:string,id:number)=>({id,login,windows:[{minutes:300,used:100,resets:n+3600}],at:n,until:Math.round(n+3600)});const s=(window as any).calls.filter((c:any)=>c.c==='start_terminal').map((c:any)=>c.a.id);(window as any).usage=[u('a',s[0]),u('b',s[1])];});

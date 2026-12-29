@@ -66,7 +66,7 @@ Evidence: `src/main.ts`, `src/source-view.ts`, `src/preview.ts`, `src/pdf-view.t
 ## Terminals, launch and grid
 
 What: run shells and AI CLIs, alone or in a visible group.
-Reach: select `#profile` and click `#start-terminal`; F10 / `#launch-ais` launches chosen AIs. Terminal > `#launch-choose` chooses the launch set. Ctrl+J shows/hides the panel.
+Reach: click `#profile-menu` (New terminal) and pick an AI or a shell, which opens at once; F10 / `#launch-ais` launches chosen AIs. Terminal > `#launch-choose` chooses the launch set. Ctrl+J shows/hides the panel.
 Drive: `#terminal-tabs [data-terminal="<id>"]` selects a session; `.terminal-pane` contains `.terminal-instance`, `.pane-status` and `.xterm-helper-textarea`. Scope by the intended pane, focus its input, then send keys. `#stop-terminal` stops the active session; a tab's `Close terminal <name>` button removes it.
 Arrange: Terminal menu `#grid-terminal`, `#split-terminal`, `#stack-terminal`. Check `#terminal[data-split]` (`grid`, `columns`, `rows`, `none`), visible panes and their bounds. F6 zooms; `#maximize-terminals` maximizes the area; `#hide-terminal` only hides it. F8 cycles AIs, favoring one waiting for input. F4 launches Lazygit if installed.
 Find: Ctrl+F in a terminal, its menu `terminal-find` or the palette opens `.terminal-find` in that pane; Enter goes to the older match, Shift+Enter to the newer one, Escape closes. It searches what the terminal still holds, and Ctrl+F no longer reaches the program.
@@ -109,6 +109,14 @@ Check: a minute after the reset, `The usage limit has reset. Continue where you 
 Traps: this is one try at the time the CLI named, not proof that the AI may work again. It needs an empty message box: a limit menu, a half-written prompt or a question stops it, and after ten minutes a toast says so. It cannot be planned while such a screen is up. A key typed there, work started there, AIs can talk, another conversation or limit, closing the project or six hours of delay end the plan. No real limit was driven yet.
 Awake: palette “Keep the PC awake while an AI works”, off by default; a planned continue always keeps Windows awake. It does not stop Sleep, the lid or a laptop's battery rules. `powercfg /requests` (as administrator) shows “An AI is working in TX”.
 Evidence: `src/resume.ts`, `src/awake.ts`, `src/usage.ts`, `src/board.ts`, `src-tauri/src/awake.rs`; `tests/limits.spec.ts`.
+
+## Plan
+
+What: one AI proposes steps for a goal, the user approves, TX hands out one step at a time, another AI reviews the fixed result and the user accepts it.
+Reach: `#plan-open` above the AI list, or palette “Plan: one AI hands out the work…”.
+Drive: `#plan-goal`, `#plan-lead`, `#plan-ask`; a proposal has `.plan-edit li` and `#plan-approve`; a running plan has `.plan-columns` with `[data-column=you]` and `[data-step="1"]`.
+Check: `#plan-open` says the step and has `data-attention=true` when the user is needed.
+Traps: needs Git with a first commit and AI terminals that have the TX tools. The rules are in `terminal_plan.rs`. A step waits until its AI is idle with an empty message box.
 
 ## AIs can talk and Messages
 

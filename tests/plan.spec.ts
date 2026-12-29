@@ -1,0 +1,40 @@
+import {expect,test,type Page} from '@playwright/test';
+import {calls,opened,say} from './shell-fixture';
+// The rules are tested in terminal_plan.rs. Here: what the user sees and presses, and what TX types.
+const given=async(page:Page,action:string)=>(await calls(page,'terminal_board')).map((a:any)=>a.given).filter((g:any)=>g.action==='plan-'+action);
+async function ready(page:Page,accounts=2){await opened(page,{accounts});await page.keyboard.press('F10');await expect(page.locator('.pane-status')).toHaveText(Array(accounts).fill('Ready'));}
+/** A plan as the backend gives it, for the terminals that are open. */
+const set=async(page:Page,stage:string,steps:object[]=[],over={})=>{const ids=(await calls(page,'start_terminal')).map((a:any)=>a.id);await page.evaluate(([ids,stage,steps,over]:any)=>{const w=window as any,blank={detail:'Do it well',files:['a.ts'],check:'npm test',who:'A',reviewer:'B',state:'todo',since:Math.floor(Date.now()/1000),sent:'no',tries:0,back:'',result:null,verdict:null};w.plan={goal:'Faster cart',stage,rev:(w.plan?.rev??0)+1,lead:0,asked:'yes',sends:1,most:16,active:steps.length?1:null,crew:ids.map((id:number,n:number)=>({key:'AB'[n],session:id,name:['Claude One','Codex One'][n],provider:['claude','codex'][n],open:true})),steps:steps.map((s:any,n:number)=>({n:n+1,title:'Step '+(n+1),...blank,...s})),...over};},[ids,stage,steps,over]);return ids;};
+const typed=async(page:Page,id:number)=>(await calls(page,'terminal_write')).filter((a:any)=>a.id===id).map((a:any)=>a.data).join('');
+test('an AI is asked for a plan, and nothing starts before the user approves it',async({page})=>{
+ await opened(page,{accounts:2});await page.keyboard.press('F10');await expect(page.locator('.pane-status')).toHaveText(['Ready','Ready']);const ids=(await calls(page,'start_terminal')).map((a:any)=>a.id);
+ for(let i=0;i<2;i++)await say(page,i,'\x1b[?2004h\x1b[2J\x1b[H❯ ');
+ await page.locator('#plan-open').click();const dialog=page.locator('#plan-dialog');await dialog.locator('#plan-goal').fill('Faster cart');
+ await page.evaluate(id=>{const w=window as any;w.planSend={token:1,session:id,text:'MAKE A PLAN'};w.onPlan={'plan-ask':(p:any)=>{p.stage='asked';p.rev++;p.crew=[{key:'A',session:id,name:'Claude One',provider:'claude',open:true}];}};},ids[0]);
+ await dialog.locator('#plan-ask').click();await expect(dialog).toContainText('Claude One looks at the project');expect((await given(page,'ask'))[0]).toMatchObject({goal:'Faster cart',lead:ids[0],ais:ids});
+ await expect.poll(()=>typed(page,ids[0])).toContain('MAKE A PLAN');await expect.poll(async()=>(await given(page,'sent')).at(-1)).toMatchObject({token:1,ok:true});
+ await set(page,'proposed',[{},{who:'B',reviewer:null}]);await expect(dialog.locator('.plan-edit li')).toHaveCount(2,{timeout:8000});await expect(page.locator('#plan-open')).toHaveText('Approve plan');expect(await given(page,'take')).toEqual([]);
+ await dialog.getByLabel('Title of step 1').fill('Fix the total');await dialog.locator('.plan-edit li').nth(1).locator('summary').click();await dialog.getByRole('button',{name:'Remove: step 2'}).click();await expect(dialog.locator('#plan-approve')).toBeInViewport();await expect(dialog.locator('.plan-edit li')).toHaveCount(1);
+ await dialog.locator('#plan-approve').click();await expect.poll(async()=>(await given(page,'approve')).length).toBe(1);expect((await given(page,'edit'))[0].steps).toEqual([expect.objectContaining({title:'Fix the total',who:'A',reviewer:'B'})]);
+});
+test('TX hands a step to a free AI once, and only while the plan runs',async({page})=>{
+ await ready(page);for(let i=0;i<2;i++)await say(page,i,'\x1b[?2004h\x1b[2J\x1b[H❯ ');
+ const ids=await set(page,'paused',[{},{}]);await page.evaluate(id=>{const w=window as any;w.planSend={token:7,session:id,text:'DO STEP ONE'};w.onPlan={'plan-take':(p:any)=>{p.rev++;p.steps[0].state='working';p.steps[0].sent='sending';},'plan-sent':(p:any)=>{p.rev++;p.steps[0].sent='yes';}};},ids[0]);
+ await page.waitForTimeout(3600);expect(await given(page,'take')).toEqual([]);
+ await page.evaluate(()=>{const w=window as any;w.plan.stage='running';w.plan.rev++;});await expect.poll(()=>typed(page,ids[0]),{timeout:9000}).toContain('DO STEP ONE');
+ await page.waitForTimeout(3500);expect(await given(page,'take')).toHaveLength(1);expect(await typed(page,ids[1])).not.toContain('DO STEP');await expect(page.locator('#plan-open')).toHaveText('Plan 1 of 2');
+});
+test('every step that cannot go on says why, and stands under Needs you',async({page})=>{
+ await ready(page);const now=Math.floor(Date.now()/1000);await page.locator('#plan-open').click();const you=page.locator('#plan-dialog [data-column=you]'),expects=async(steps:object[],text:string,over={})=>{await set(page,'running',steps,over);await expect(you).toContainText(text,{timeout:8000});await expect(page.locator('#plan-open')).toHaveAttribute('data-attention','true');};
+ await expects([{state:'working',sent:'unsure'}],'cannot tell whether Claude One got this step');await you.getByRole('button',{name:'Send again'}).click();await expect.poll(async()=>(await given(page,'again')).length).toBe(1);
+ await say(page,0,'\r\nDo you want to proceed?\r\n❯ 1. Yes\r\n');await expects([{state:'working',sent:'yes'}],'Claude One needs an answer');await say(page,0,'\x1b[2J\x1b[H❯ ');
+ await page.evaluate(()=>{(window as any).failPlan={'plan-take':'A plan needs a Git project'};});await say(page,0,'\x1b[?2004h');await expects([{}],'needs a Git project');
+});
+test('the user accepts a result, or sends it back with the findings',async({page})=>{
+ await ready(page);const result={summary:'Fixed the total',checks:'npm test: 12 pass',at:1,nothing:false};await set(page,'running',[{state:'yours',result,verdict:{ok:false,findings:'a.ts:3 is wrong',name:'Codex One',current:true}},{}]);
+ await page.locator('#plan-open').click();const card=page.locator('#plan-dialog [data-step="1"]');await expect(card).toContainText('Codex One found problems.',{timeout:8000});await expect(card).toContainText('a.ts:3 is wrong');await expect(card).toContainText('12 pass');
+ await card.getByRole('button',{name:'Send back'}).click();await expect.poll(async()=>(await given(page,'back')).length).toBe(1);
+ await page.evaluate(()=>{(window as any).failPlan={'plan-accept':'CHANGED: Files changed after this result was handed in, so nobody has reviewed what is there now.'};});await card.getByRole('button',{name:'Accept',exact:true}).click();await expect(page.locator('#plan-dialog')).toContainText('Files changed after this result');
+ await page.evaluate(()=>{(window as any).failPlan={};});await card.getByRole('button',{name:'Accept anyway'}).click();await expect.poll(async()=>(await given(page,'accept')).at(-1)).toMatchObject({step:1,anyway:true});
+ await page.setViewportSize({width:900,height:640});expect(await page.locator('#plan-dialog').evaluate(d=>d.scrollWidth<=d.clientWidth+1)).toBe(true);
+});
