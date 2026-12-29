@@ -1,18 +1,45 @@
 //! What GitHub says about the builds of the open branch, asked through the user's own `gh`. TX keeps no login and
 //! changes nothing there.
-use crate::{snapshots, workspace::Workspace};
+use crate::workspace::Workspace;
 use serde_json::{json, Value};
-use std::{collections::HashSet, path::Path, process::{Command, Stdio}, time::{Duration, Instant}};
+use std::{collections::HashSet, io::Read, path::Path, process::{Command, Stdio}, sync::mpsc, time::{Duration, Instant}};
 
 /// The end of a log says what failed.
 const LOG: usize = 12_000;
+/// More than any answer but a log. Of a log only this much of its end is kept while it is read.
+const TAIL: usize = 1024 * 1024;
+
+/// The end of what a command prints, or `None` if it failed or took too long.
+fn tail(mut command: Command, limit: Duration) -> Option<Vec<u8>> {
+    let end = Instant::now() + limit;
+    let mut child = command.spawn().ok()?;
+    let mut output = child.stdout.take()?;
+    let (sender, all) = mpsc::sync_channel(1);
+    std::thread::spawn(move || {
+        let (mut kept, mut part) = (Vec::new(), vec![0; 64 * 1024]);
+        while let Ok(n) = output.read(&mut part) {
+            if n == 0 { break; }
+            kept.extend_from_slice(&part[..n]);
+            if kept.len() > 2 * TAIL { kept.drain(..kept.len() - TAIL); }
+        }
+        let _ = sender.send(kept);
+    });
+    let kept = all.recv_timeout(end.saturating_duration_since(Instant::now())).ok();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return kept.filter(|_| status.success()),
+            Ok(None) if kept.is_some() && Instant::now() < end => std::thread::sleep(Duration::from_millis(5)),
+            _ => { let _ = child.kill(); let _ = child.wait(); return None; }
+        }
+    }
+}
 
 fn ask(root: &Path, program: &str, args: &[&str]) -> Option<String> {
     let mut c = Command::new(program);
     c.current_dir(dunce::simplified(root)).args(args).env("GH_PROMPT_DISABLED", "1").env("GH_NO_UPDATE_NOTIFIER", "1").env("NO_COLOR", "1").env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
     #[cfg(windows)] { use std::os::windows::process::CommandExt; c.creation_flags(0x08000000); }
-    snapshots::output(c, Instant::now() + Duration::from_secs(25)).ok().map(|b| String::from_utf8_lossy(&b).into_owned())
+    tail(c, Duration::from_secs(25)).map(|b| String::from_utf8_lossy(&b).into_owned())
 }
 /// The newest run of each workflow. `gh` lists the newest first.
 fn newest(all: &Value) -> Vec<Value> {
@@ -41,7 +68,7 @@ fn tidy(log: &str) -> String {
 pub fn run(ws: &Workspace, given: &Value) -> Result<Value, String> {
     const HELP: &str = "TX could not ask GitHub about this project. Check with “gh auth status” that the GitHub CLI is installed and signed in on this side, and that the project is on GitHub.";
     if let Some(id) = given["log"].as_u64() {
-        let log = ask(ws.root(), "gh", &["run", "view", &id.to_string(), "--log-failed"]);
+        let log = ask(ws.root(), "gh", &["run", "view", &id.to_string(), &format!("--attempt={}", given["attempt"].as_u64().unwrap_or(1)), "--log-failed"]);
         // GitHub has none for some failures, such as one before the first step, and drops old ones.
         return Ok(json!({"text": tidy(&log.unwrap_or_default())}));
     }
@@ -59,6 +86,16 @@ mod tests {
         let all = newest(&json!([run(4, "Test", "in_progress", ""), run(3, "Test", "completed", "failure"), run(2, "Lint", "completed", "failure"), run(1, "Lint", "completed", "success"), {"workflowName": "broken"}]));
         assert_eq!(all.iter().map(|r| (r["id"].as_u64().unwrap(), r["done"] == true, r["failed"] == true)).collect::<Vec<_>>(), [(4, false, false), (2, true, true)]);
         assert!(newest(&json!({"message": "no"})).is_empty());
+    }
+    #[cfg(unix)]
+    #[test]
+    fn a_huge_log_keeps_its_end_and_a_failure_or_a_hang_gives_nothing() {
+        let sh = |text: &str| { let mut c = Command::new("sh"); c.args(["-c", text]).stdin(Stdio::null()).stdout(Stdio::piped()); c };
+        let all = tail(sh("yes 0123456789 | head -c 20000000; echo the end"), Duration::from_secs(20)).unwrap();
+        assert!(all.len() <= 2 * TAIL + 64 * 1024 && all.ends_with(b"the end\n"));
+        assert!(tail(sh("echo x; exit 1"), Duration::from_secs(5)).is_none());
+        let begun = Instant::now();
+        assert!(tail(sh("sleep 20"), Duration::from_millis(200)).is_none() && begun.elapsed() < Duration::from_secs(5));
     }
     #[test]
     fn a_log_is_plain_text_and_keeps_its_end() {
