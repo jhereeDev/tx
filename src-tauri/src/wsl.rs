@@ -1480,6 +1480,10 @@ pub mod helper {
                     use_login_path();
                     self.change(given, |ws| crate::copies::run(base, ws, given))
                 }
+                "builds" => {
+                    use_login_path();
+                    crate::builds::run(&self.open_workspace(&Value::Null)?, given)
+                }
                 "project_look" => Ok(crate::project::look(&self.open_workspace(&Value::Null)?)),
                 "project_apply" => self.change(given, |ws| crate::project::apply(ws, given)),
                 "project_create" => { use_login_path(); let (path, note) = crate::project::create(given["parent"].as_str().unwrap_or(""), given["name"].as_str().unwrap_or(""), given["goal"].as_str().unwrap_or(""))?; Ok(json!({"path": path, "note": note})) }

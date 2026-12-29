@@ -681,6 +681,12 @@ async fn copies(given: Value, app: tauri::AppHandle) -> Result<Value, String> {
     let base = data_dir(&app)?;
     change(app, root, move |ws| lean_ide::copies::run(&base, ws, &given)).await
 }
+/// Builds of the open branch on GitHub. Only reads.
+#[tauri::command]
+async fn builds(given: Value, app: tauri::AppHandle) -> Result<Value, String> {
+    if let Some(r) = remote(&app.state::<AppState>()) { return remote_call(r, "builds", given).await; }
+    tauri::async_runtime::spawn_blocking(move || lean_ide::builds::run(&workspace(&app.state::<AppState>())?, &given)).await.map_err(|e| e.to_string())?
+}
 /// Another account tries to break a change, or reviews it. Starting returns at once; "view" tells how far it is.
 #[tauri::command]
 async fn challenge(mut given: Value, app: tauri::AppHandle) -> Result<Value, String> {
@@ -1463,6 +1469,7 @@ fn main() {
             notify_user,
             keep_awake,
             secret,
+            builds,
             startup_folder,
             abandoned_drafts,
             create_entry,
