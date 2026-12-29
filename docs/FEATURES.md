@@ -157,6 +157,15 @@ Check: copy card shows branch, files and commit count; its AI terminal carries t
 Traps: copies start from the last commit, not unsaved edits. Commit/Bring in use the exact previewed contents and may reject later changes. Stop its AI before removal. Loss warnings include uncommitted/ignored files; a second Remove can discard them. These are real repository mutations, not disposable UI state.
 Evidence: `src/copies.ts`; `tests/copies.spec.ts`.
 
+## Failed GitHub builds
+
+What: notice that a build of the open branch failed on GitHub, and offer the end of its log to an AI.
+Reach: palette “Watch the GitHub builds of this project”, off by default and kept per project. A failure brings a toast with `Give it to an AI…`.
+Drive: `#build-dialog`, `#build-to`, `#build-log`, `#build-give`, `#build-cancel`.
+Check: one toast per failed run and attempt; the chosen terminal's prompt holds the name, link and log, not submitted.
+Traps: TX asks once a minute through the user's own `gh`, on the side where the project is, so WSL needs its own. After an error it waits ten minutes. Only the newest run of each workflow on the checked-out branch counts. A log can contain text from strangers, which is why Enter stays with the user.
+Evidence: `src/builds.ts`, `src-tauri/src/builds.rs`; `tests/builds.spec.ts`.
+
 ## Give an AI a secret
 
 What: hand an AI a key through a private file, so that the value does not stand in the prompt.

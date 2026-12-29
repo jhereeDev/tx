@@ -33,6 +33,7 @@ import {createSetup,newProject,setTalksHere,talksHere} from './setup';
 import {createCopies} from './copies';
 import {createRace} from './race';
 import {createSecrets} from './secrets';
+import {createBuilds} from './builds';
 import {createSite,quoted,siteAddress} from './site';
 import {getCurrentWebview} from '@tauri-apps/api/webview';
 import './style.css';
@@ -1276,6 +1277,8 @@ const copies=createCopies({project:()=>root,notice,sessions:()=>terminals.sessio
  ais:aiProfiles,open:async(profile,copy)=>{await openInCopy(profile,copy);}});
 async function aiProfiles(){await loadAccountProfiles();const all=availableProfiles(appSettings.get()).filter(isAi),own=all.filter(p=>p.accountId);return own.length?own:all;}
 async function openInCopy(profile:import('./settings').Profile,copy:string){layout.toggleTerminal(true);const item=await terminals.spawn(inPlace(profile,{copy}));if(item)terminals.arrange(terminals.count()>2?'grid':terminals.count()>1?'columns':'none');return item;}
+const builds=createBuilds({project:()=>root,sessions:aiSessions,active:()=>terminals.active()?.id,send:sendTo,notice,
+ tell:(text,open)=>{toasts.show({text,tone:'attention',action:{label:'Give it to an AI…',run:open}});if(desktop&&notifies()&&(away||!document.hasFocus()))void invoke('notify_user',{title:`GitHub · ${projectName(root)}`,body:text}).catch(()=>{});}});
 const secrets=createSecrets({project:()=>root,sessions:aiSessions,active:()=>terminals.active()?.id,send:sendTo,notice});
 const race=createRace({project:()=>root,notice,sessions:()=>terminals.sessions(),room:()=>appSettings.get().terminal.maxSessions-terminals.count(),ais:aiProfiles,open:openInCopy,copies:()=>copies.show(),
  ready:()=>!root?'Open a project first.':switching||closing?'Wait until the project is ready.':wslDisconnected?'WSL is disconnected. Reconnect first.':dirty()||saves.size?'Save your files first.':undefined,
@@ -1320,7 +1323,7 @@ const board=createBoard($<HTMLButtonElement>('status-team'),{project:()=>root,un
  tell:text=>{toasts.show({text,tone:'attention',action:{label:'Show',run:()=>board.show()}});if(desktop&&notifies()&&(away||!document.hasFocus()))void invoke('notify_user',{title:`Team · ${projectName(root)}`,body:text}).catch(()=>{});}});
 const workingSince=new Map<number,number>();
 function paintAiStatus(){
- resume.tick();race.tick();board.paint();keepAwake();
+ resume.tick();race.tick();if(desktop&&root&&!switching)void builds.check();board.paint();keepAwake();
  const list=aiSessions(),host=$('status-ai'),count=(s:string)=>list.filter(t=>t.status===s).length;host.replaceChildren();
  for(const [status,label] of [['waiting','need you'],['working','working'],['ready','ready'],['unknown','unknown']] as const){const n=count(status);if(!n)continue;const b=document.createElement('span');b.dataset.status=status;b.textContent=`${n} ${status==='waiting'&&n===1?'needs you':label}`;host.append(b);}
 }
@@ -1380,6 +1383,7 @@ function commands():Command[]{
   {id:'talk',label:`AIs can talk: ${talk.on()?'on':'off'}`,detail:'Let the AIs in this project message each other',group:'AI',icon:'swap',disabled:noProject,run:()=>talk.set(!talk.on())},
   {id:'challenge',label:'Challenge this change…',detail:'Another AI tries to break it, with a failing test as proof',group:'AI',icon:'spark',disabled:noProject,run:()=>challenge.show()},
   {id:'team',label:'Team board and inbox',detail:'Who works on what, and what waits for you',group:'AI',icon:'agents',disabled:noProject,run:()=>board.show()},
+  {id:'builds',label:`Watch the GitHub builds of this project: ${builds.on()?'on':'off'}`,detail:'Offers a failed build to an AI. Needs the GitHub CLI',group:'AI',icon:'branch',disabled:noProject,run:()=>builds.toggle()},
   {id:'secret',label:'Give an AI a secret…',detail:'A key in a private file instead of in the prompt',group:'AI',icon:'file',disabled:noProject,run:()=>secrets.show()},
   {id:'race',label:'One task, several AIs…',detail:'Each works in its own copy. You compare and bring in one',group:'AI',icon:'branch',disabled:noProject,run:()=>race.show()},
   {id:'race-compare',label:'Compare what several AIs did…',detail:'Their changes side by side',group:'AI',icon:'split',disabled:noProject,run:()=>race.compare()},
