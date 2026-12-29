@@ -10,6 +10,10 @@ test('each account has one plain permission choice, saved at once and only for t
  await codex.selectOption('normal');await expect(codex).toHaveValue('normal');expect((await saves()).map((a:any)=>[a.account.id,a.account.permissions,a.revision])).toEqual([['c','bypass',1],['c','normal',2]]);
  await page.evaluate(()=>{(window as any).failSave=true;});await claude.selectOption('bypass');await expect(claude).toHaveValue('normal');expect(await page.evaluate(()=>(window as any).notice)).toContain('another window');
 });
+test('a Grok account can sign in and open, but has no managed chat',async({page})=>{
+ await page.evaluate(async()=>{const w=window as any;w.accounts=[{id:'g',name:'Grok work',provider:'grok',runtime:'native',authMode:'cli-isolated',model:''}];w.revision=2;});
+ const row=page.locator('[data-agent-row="account:g"]');await expect(row.getByRole('button',{name:'Sign in'})).toBeVisible({timeout:8000});await expect(row.getByRole('button',{name:'Open terminal'})).toBeVisible();await expect(row.getByRole('button',{name:'Chat with fallback'})).toHaveCount(0);
+});
 test('a list read before the choice does not undo it',async({page})=>{
  await page.evaluate(()=>{const w=window as any;w.slowList=true;void w.panel.refresh();});await page.waitForFunction(()=>!!(window as any).release);
  const codex=page.getByLabel('Permissions for Codex personal');await codex.selectOption('bypass');await expect(codex).toHaveValue('bypass');
