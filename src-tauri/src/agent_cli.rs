@@ -176,6 +176,20 @@ fn runtime_key(key: &str) -> bool {
             | "USER"
             | "LOGNAME"
             | "SHELL"
+            // Where Windows keeps programs. Build tools look here, for example Rust for the linker of Visual Studio.
+            | "SYSTEMDRIVE"
+            | "PROGRAMFILES"
+            | "PROGRAMFILES(X86)"
+            | "PROGRAMW6432"
+            | "PROGRAMDATA"
+            | "COMMONPROGRAMFILES"
+            | "COMMONPROGRAMFILES(X86)"
+            | "COMMONPROGRAMW6432"
+            | "ALLUSERSPROFILE"
+            | "PUBLIC"
+            | "OS"
+            | "NUMBER_OF_PROCESSORS"
+            | "PROCESSOR_ARCHITECTURE"
     )
 }
 pub fn runtime_environment() -> BTreeMap<String, String> {
@@ -769,6 +783,9 @@ mod tests {
         }
         assert!(runtime_key("SystemRoot"));
         assert!(runtime_key("PATH"));
+        for key in ["ProgramFiles", "ProgramFiles(x86)", "ProgramData", "SystemDrive"] {
+            assert!(runtime_key(key), "{key}");
+        }
     }
 }
 
