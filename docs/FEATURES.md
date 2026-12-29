@@ -161,7 +161,7 @@ Evidence: `src/copies.ts`; `tests/copies.spec.ts`.
 
 What: cover names while the screen is shared or recorded.
 Reach: palette “Recording mode”; the red `#recording` in the status bar switches it off. It survives a restart.
-Check: `body[data-recording]`; solid bars over project, folder, branch, account and usage names, recent projects, terminal tabs and titles, the notice and toasts. The window title is only “TX”, and Windows notifications are off meanwhile.
+Check: `body[data-recording]`; solid bars over project, folder, branch, account and usage names, recent projects, terminal tabs and titles, the notice and toasts, and account names in the Agents and chat panes. The window title is only “TX”, and Windows notifications are off meanwhile.
 Traps: **terminals, open files, the file tree and dialogs are not covered.** Tooltips on covered names are removed until it is off.
 Evidence: `src/recording.ts`; `tests/recording.spec.ts`.
 

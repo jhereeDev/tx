@@ -22,3 +22,9 @@ test('the chat pane and the open profile menu are covered too',async({page})=>{
  await opened(page);await toggle(page);const words=['fixture','Claude One','Claude Two','Codex One','Codex Two'];await page.locator('#profile-menu').click();await expect(page.locator('.ax-menu.names')).toBeVisible();expect(await shown(page,words)).toEqual([]);await page.keyboard.press('Escape');
  await page.locator('#agents-open').click();await page.getByRole('button',{name:/Chat with fallback/}).first().click();await expect(page.locator('.ax-chat')).toBeVisible();await page.waitForTimeout(400);expect(await shown(page,words)).toEqual([]);
 });
+test('names that appear later in the panes are covered as well',async({page})=>{
+ await opened(page);await toggle(page);await page.locator('#agents-open').click();await page.getByRole('button',{name:/Chat with fallback/}).first().click();
+ // As the chat writes them while an account works, answers or asks about charges.
+ await page.evaluate(()=>{const chat=document.querySelector('.ax-chat')!;chat.querySelector('.chat-status')!.textContent='Working with Claude One…';const row=document.createElement('article'),who=document.createElement('strong');who.textContent='Claude One';row.append(who);chat.querySelector('.chat-log')!.append(row);const pay=chat.querySelector<HTMLElement>('[data-pay-chat]')!;pay.hidden=false;pay.textContent='Allow charges for Claude One';});
+ expect(await shown(page,['Claude One'])).toEqual([]);
+});
