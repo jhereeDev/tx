@@ -47,3 +47,8 @@ test('a copy that is ready only after the project changed opens nothing there an
  await page.evaluate(()=>(window as any).finish());await page.waitForTimeout(1500);expect(await calls(page,'start_terminal')).toEqual([]);expect((await calls(page,'copies')).filter((a:any)=>a.given.action==='create').map((a:any)=>a.given.workspaceRoot)).toEqual(['C:\\fixture']);
  expect(await page.evaluate(()=>Object.keys(JSON.parse(localStorage.getItem('ax.races.v1')??'{}')))).toEqual(['C:\\fixture']);
 });
+test('the same task again gets new copies',async({page})=>{
+ await opened(page);await page.evaluate(()=>{const w=window as any,t=w.__TAURI_INTERNALS__,real=t.invoke.bind(t);t.invoke=async(c:string,a:any)=>{if(c==='copies'&&a.given.action==='create'&&w.copies?.some((x:any)=>x.name===a.given.name))throw Error(`A copy named ${a.given.name} already exists.`);return real(c,a);};});
+ await start(page);await expect.poll(()=>terms(page)).toBe(2);await start(page);await expect.poll(()=>terms(page)).toBe(4);
+ expect((await calls(page,'start_terminal')).map((a:any)=>a.copy)).toEqual(['fix the coupon Claude One','fix the coupon Codex One','fix the coupon 2 Claude One','fix the coupon 2 Codex One']);
+});
