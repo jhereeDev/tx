@@ -1,7 +1,7 @@
 // The guards of scripts/build-windows.mjs, against a small repository of its own. Nothing is compiled.
 // Run on Windows: node --test scripts/build-windows.test.mjs
 import assert from 'node:assert/strict';
-import {spawnSync} from 'node:child_process';
+import {spawn,spawnSync} from 'node:child_process';
 import {existsSync,mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
@@ -38,8 +38,11 @@ test('a helper from another commit, with changes, or without a commit is refused
  for(const stamp of [`tx-commit:${first}+changes`,'tx-commit:none',''])assert.match(build('ok',first,'--helper',helper('bad',stamp)).text,/not built from one exact commit/);
  const text=join(base,'text');writeFileSync(text,`tx-commit:${first}`);assert.match(build('ok',first,'--helper',text).text,/not a Linux program/);
 });
-test('two builds do not share a folder, and a lock left by a dead one does not matter',windows,()=>{
- const lock=join(base,'ok','lock'),file=helper('good',`tx-commit:${first}`);writeFileSync(lock,String(process.pid));assert.match(build('ok',first,'--helper',file).text,/another build/);
- writeFileSync(lock,'999999999');assert.equal(build('ok',first,'--helper',file).code,0);assert.equal(existsSync(lock),false);
+test('of builds that start together in one folder only one goes on, and a killed one leaves nothing behind',windows,async()=>{
+ const file=helper('good',`tx-commit:${first}`),args=[script,'--repo',remote,'--work',join(base,'ok'),'--check',first,'--helper',file];
+ const run=()=>new Promise(done=>{const child=spawn(process.execPath,args);let text='';for(const out of [child.stdout,child.stderr])out.on('data',d=>text+=d);child.on('close',code=>done({code,text}));});
+ // They overlap for almost a second, so at least one of eight meets another.
+ const all=await Promise.all(Array.from({length:8},run)),busy=all.filter(r=>/another build uses/.test(r.text));assert.ok(busy.length>=1,JSON.stringify(all));assert.ok(all.some(r=>r.code===0));assert.ok(all.every(r=>r.code===0||busy.includes(r)),JSON.stringify(all));
+ const killed=spawn(process.execPath,args);await new Promise(done=>setTimeout(done,250));killed.kill();await new Promise(done=>killed.on('close',done));assert.equal(build('ok',first,'--helper',file).code,0);
 });
 test('the identity of the real TX is refused',windows,()=>{assert.match(build('ok',first,'--helper','x','--test-app','dev.scalelabs.leanide').text,/must not be the identity/);});

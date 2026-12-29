@@ -5,6 +5,7 @@
 import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {copyFileSync,existsSync,lstatSync,mkdirSync,readFileSync,readdirSync,realpathSync,rmSync,statSync,writeFileSync} from 'node:fs';
+import {createServer} from 'node:net';
 import {dirname,join,resolve} from 'node:path';
 
 const HELP=`Usage: node scripts/build-windows.mjs <commit> --helper <file> [options]
@@ -76,14 +77,15 @@ const npm=[process.env.npm_execpath,join(dirname(process.execPath),'node_modules
 const node=(...args)=>run(process.execPath,args,tree);
 const sha=file=>createHash('sha256').update(readFileSync(file)).digest('hex');
 
-const work=resolve(given.work??join(variable('LOCALAPPDATA')??'.','tx-build')),tree=join(work,'tx'),owned=join(tree,'.git','tx-build-owned'),lock=join(work,'lock');
+const work=resolve(given.work??join(variable('LOCALAPPDATA')??'.','tx-build')),tree=join(work,'tx'),owned=join(tree,'.git','tx-build-owned');
 const git=(...args)=>run('git',['-c','core.autocrlf=false','-c','core.longpaths=true',...args],tree,true);
 const repo=given.repo??'https://github.com/jhereeDev/tx.git';
 mkdirSync(work,{recursive:true});
-// Another build would change the files under this one.
-const running=()=>{try{const pid=Number(readFileSync(lock,'utf8'));process.kill(pid,0);return pid;}catch(e){return e.code==='EPERM'?'another user':undefined;}};
-try{writeFileSync(lock,String(process.pid),{flag:'wx'});}catch{const other=running();if(other)fail(`another build (process ${other}) uses ${work}.`,'Wait for it, or choose another folder with --work.');writeFileSync(lock,String(process.pid));}
-process.on('exit',()=>{try{if(readFileSync(lock,'utf8')===String(process.pid))rmSync(lock,{force:true});}catch{/* Already gone. */}});
+// Another build would change the files under this one. Windows gives a pipe of one name to one process only, and takes it
+// back when that process ends in any way, so there is no old lock to judge.
+const lock=createServer(),name=createHash('sha256').update(realpathSync.native(work).toLowerCase()).digest('hex').slice(0,24);
+await new Promise(done=>{lock.once('error',()=>fail(`another build uses ${work}.`,'Wait for it, or choose another folder with --work.'));lock.listen(`\\\\.\\pipe\\tx-build-${name}`,done);});
+lock.unref();
 // What follows throws away every change in this folder, so it must be one that this script made.
 if(!existsSync(tree)){say(`Cloning ${repo}`);run('git',['-c','core.autocrlf=false','clone','--quiet','--no-checkout',repo,tree],work);writeFileSync(owned,'Made by scripts/build-windows.mjs, which resets it for every build.\n');}
 if(lstatSync(tree).isSymbolicLink()||!existsSync(owned)||!lstatSync(join(tree,'.git')).isDirectory()||realpathSync.native(tree).toLowerCase()!==join(realpathSync.native(work),'tx').toLowerCase())fail(`${tree} was not made by this script, so it stays as it is.`,'Choose another folder with --work.');
