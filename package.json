@@ -8,6 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host 127.0.0.1 --port 1420 --strictPort",
     "tauri": "tauri",
+    "build:windows": "node scripts/build-windows.mjs",
     "test:ui": "playwright test",
     "test:core": "cargo test --manifest-path src-tauri/Cargo.toml --no-default-features"
   },
