@@ -801,6 +801,21 @@ async fn search_workspace(query: String, state: State<'_, AppState>) -> Result<V
         .await
         .map_err(|e| e.to_string())?
 }
+/// A private file for a secret, on the side where the AIs of this very project run.
+#[tauri::command]
+async fn secret(project: String, given: Value, app: tauri::AppHandle) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        const OTHER: &str = "Another project is open now.";
+        if let Some(r) = remote(&app.state::<AppState>()) {
+            if r.public != project { return Err(OTHER.into()); }
+            return r.client.call("secret", json!({"project": project, "given": given}));
+        }
+        if workspace(&app.state::<AppState>())?.root().to_string_lossy() != project { return Err(OTHER.into()); }
+        let mut done = lean_ide::secrets::change(&data_dir(&app)?, &project, &given)?;
+        if let Some(path) = done["path"].as_str() { done["path"] = json!(dunce::simplified(std::path::Path::new(path)).to_string_lossy()); }
+        Ok(done)
+    }).await.map_err(|e| e.to_string())?
+}
 /// In the data folder of the side where the AIs of this very project run. Returns the path as they see it.
 fn store_picture(app: &tauri::AppHandle, project: &str, bytes: &[u8]) -> Result<String, String> {
     const OTHER: &str = "Another project is open now.";
@@ -1447,6 +1462,7 @@ fn main() {
             checkpoint_restore,
             notify_user,
             keep_awake,
+            secret,
             startup_folder,
             abandoned_drafts,
             create_entry,

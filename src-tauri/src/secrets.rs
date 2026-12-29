@@ -42,8 +42,13 @@ pub fn sweep(folder: &Path, age: Duration) -> usize {
         .filter(|e| age.is_zero() || e.metadata().and_then(|m| m.modified()).map_or(true, |t| now.duration_since(t).map_or(true, |a| a > age)))
         .filter(|e| fs::remove_dir_all(e.path()).is_err()).count()
 }
-/// `{name, value}` stores one, `{forget: true}` deletes all of them.
-pub fn change(folder: &Path, given: &serde_json::Value) -> Result<serde_json::Value, String> {
+/// The secrets of one project, so that closing it leaves those of another window alone.
+/// `{name, value}` stores one, `{forget: true}` deletes all of them, `{sweep: true}` those older than a day.
+pub fn change(base: &Path, project: &str, given: &serde_json::Value) -> Result<serde_json::Value, String> {
+    use sha2::Digest;
+    let place: String = sha2::Sha256::digest(project.as_bytes()).iter().take(8).map(|b| format!("{b:02x}")).collect();
+    let folder = &base.join("secrets").join(place);
+    if given["sweep"] == true { sweep(folder, KEEP); return Ok(serde_json::json!({})); }
     if given["forget"] == true {
         return match sweep(folder, Duration::ZERO) { 0 => Ok(serde_json::json!({})), n => Err(format!("{n} secret file{} could not be deleted from {}.", if n == 1 { "" } else { "s" }, folder.display())) };
     }
@@ -72,8 +77,15 @@ mod tests {
         // A young one stays when another is added.
         let second = save(&folder, "B", "2").unwrap();
         assert!(first.exists() && second.exists());
-        assert_eq!(change(&folder, &serde_json::json!({"forget": true})).unwrap(), serde_json::json!({}));
+        assert_eq!(sweep(&folder, Duration::ZERO), 0);
         assert!(!first.exists() && !second.exists() && folder.join("mine").exists());
+        // Each project has its own.
+        let give = |project: &str| PathBuf::from(change(&folder, project, &serde_json::json!({"name": "K", "value": "v"})).unwrap()["path"].as_str().unwrap());
+        let (a, b) = (give("/a"), give("/b"));
+        change(&folder, "/a", &serde_json::json!({"sweep": true})).unwrap();
+        assert!(a.exists());
+        change(&folder, "/a", &serde_json::json!({"forget": true})).unwrap();
+        assert!(!a.exists() && b.exists());
         fs::remove_dir_all(folder).unwrap();
     }
     #[cfg(unix)]

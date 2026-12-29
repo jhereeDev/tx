@@ -11,8 +11,8 @@ export function createSecrets(hooks:Hooks){
   const open=hooks.sessions().filter(t=>t.running);if(!open.length){hooks.notice('Open an AI first, then give it the secret.',true);return;}
   const body=document.createElement('div'),name=labelledInput('Name',{id:'secret-name',placeholder:'STRIPE_KEY'}),value=labelledInput('Value',{id:'secret-value',type:'password'}),who=document.createElement('label'),pick=document.createElement('select'),caption=document.createElement('span');
   value.input.autocomplete='new-password';who.className='ax-field';caption.textContent='For';pick.id='secret-to';pick.append(...open.map(t=>new Option(t.displayName??t.profile.label,String(t.id),false,t.id===hooks.active())));who.append(caption,pick);body.append(name.field,value.field,who);
-  const dialog=createDialog({id:'secret-dialog',title:'Give an AI a secret',description:'TX puts the value into a private file and only its path into the prompt. The AI can read that file, so what it reads goes to its provider like anything else. The file is deleted after a day, when you close the project, or below.',body,actions:[
-   {id:'secret-forget',label:'Delete all secret files',run:async()=>{await call({forget:true});hooks.notice('All secret files of TX are deleted.');}},{id:'secret-cancel',label:'Cancel',cancel:true},
+  const dialog=createDialog({id:'secret-dialog',title:'Give an AI a secret',description:'TX puts the value into a private file and only its path into the prompt. The AI can read that file, so what it reads goes to its provider like anything else. TX deletes the file when you close the project, when it opens this project again after a day, or with the button below.',body,actions:[
+   {id:'secret-forget',label:'Delete all secret files',run:async()=>{await call({forget:true});hooks.notice('All secret files of this project are deleted.');}},{id:'secret-cancel',label:'Cancel',cancel:true},
    {id:'secret-give',label:'Put it in the prompt',variant:'primary',run:async()=>{
     const id=Number(pick.value),called=name.input.value.trim();if(!called)throw Error('Give the secret a name.');if(!value.input.value)throw Error('Enter the value.');
     const {path}=await call<{path:string}>({name:called,value:value.input.value});value.input.value='';
@@ -21,5 +21,5 @@ export function createSecrets(hooks:Hooks){
    }}],onClose:()=>{value.input.value='';dialog.destroy();}});
   dialog.open(name.input);
  }
- return {show,/** Before the project closes. */forget:()=>hooks.project()?call({forget:true}).catch(e=>hooks.notice(e,true)):Promise.resolve()};
+ return {show,/** After the project opened. */sweep:()=>void call({sweep:true}).catch(()=>{}),/** Before the project closes. */forget:()=>hooks.project()?call({forget:true}).catch(e=>hooks.notice(e,true)):Promise.resolve()};
 }

@@ -30,4 +30,5 @@ pub mod terminal_usage;
 pub mod challenge;
 pub mod images;
 pub mod project;
+pub mod secrets;
 pub mod copies;
