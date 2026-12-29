@@ -10,7 +10,7 @@ import type {Terminal} from '@xterm/xterm';import type {FitAddon} from '@xterm/a
  * launching: start_terminal was called and has not answered, so the backend may or may not know this id.
  * launched: it answered with success. closing: remove the tab once nothing is left running.
  */
-export type Item={/** The user typed something here that was not sent yet, as far as TX can tell. */draft?:boolean;/** When they last did anything here. */touched?:number;/** TX itself is typing. */own?:boolean;displayName?:string;pasteText?:(text:string)=>Promise<boolean>;id:number;profile:Profile;host:HTMLElement;term?:Terminal;fit?:FitAddon;starting:boolean;running:boolean;cancelled:boolean;launching?:boolean;launched?:boolean;closing?:boolean;removed?:boolean;workspace:string;stopWarning?:string;cleanupConfirmed?:boolean;cleanupIncomplete?:boolean;stopping?:Promise<boolean>;pending:number;input:Promise<void>;resize:Promise<void>;closed?:string;error?:boolean;status:AgentStatus;title:string;progress?:boolean;used?:boolean;entered?:boolean;resumed?:number;exitCode?:number;conversation?:string};
+export type Item={/** The last character they typed. */typed?:string;/** The user typed something here that was not sent yet, as far as TX can tell. */draft?:boolean;/** When they last did anything here. */touched?:number;/** TX itself is typing. */own?:boolean;displayName?:string;pasteText?:(text:string)=>Promise<boolean>;id:number;profile:Profile;host:HTMLElement;term?:Terminal;fit?:FitAddon;starting:boolean;running:boolean;cancelled:boolean;launching?:boolean;launched?:boolean;closing?:boolean;removed?:boolean;workspace:string;stopWarning?:string;cleanupConfirmed?:boolean;cleanupIncomplete?:boolean;stopping?:Promise<boolean>;pending:number;input:Promise<void>;resize:Promise<void>;closed?:string;error?:boolean;status:AgentStatus;title:string;progress?:boolean;used?:boolean;entered?:boolean;resumed?:number;exitCode?:number;conversation?:string};
 type Hooks={onNewTerminal?:()=>void|Promise<void>;canStart?:()=>boolean;onSplitAccount?:(item:Item)=>Promise<void>;canSplitAccount?:(item:Item)=>boolean;onToggleMaximized?:()=>void;isMaximized?:()=>boolean;panel?:()=>{position:'left'|'right'|'bottom';alignment:'center'|'justify'};onMovePanel?:(position:'left'|'right'|'bottom')=>void;onAlignPanel?:(alignment:'center'|'justify')=>void;onHidePanel?:()=>void;workspace?:()=>string;checkpoint?:(item:Item,text:string)=>void;gridOpened?:()=>void;notice:(message:unknown,error?:boolean)=>void;changed:()=>void;activity:()=>void;confirm:(message:string)=>Promise<boolean>;openFile:(path:string,line?:number)=>void;status?:(item:Item,previous:AgentStatus)=>void;exited?:(item:Item)=>void;reopen?:(item:Item)=>void;conversation?:(item:Item)=>void;picture?:(item:Item,file:File)=>void;openSite?:(url:string)=>void;/** The user pressed Enter in this terminal, outside a question. */asked?:(item:Item)=>Promise<void>|undefined};
 const MAX_INPUT=256*1024;
 /** Drop everything a terminal could act on; an embedded ESC [ 201 ~ would end the paste early. Tabs and line breaks stay. */
@@ -22,9 +22,11 @@ function noteTyping(item:Item,data:string){
  item.touched=Date.now();
  // An answer to a question on the screen is not the beginning of a prompt.
  if(item.status==='waiting'){item.draft=false;return;}
- // Enter sends it, Ctrl+C clears it. Up and down can bring back an earlier prompt.
- if(/[\r\x03]$/.test(own))item.draft=false;
- else if(/\x1b(?:\[|O)[AB]|\x1b\[200~/.test(own)||/[^\x00-\x1f\x7f]/.test(own.replace(/\x1b(?:\[[\d;]*[ -/]*[@-~]|O.|.)/g,'')))item.draft=true;
+ // Enter sends it, Ctrl+C clears it. With Shift or Alt, or after a backslash, Enter is only a new line. Up and
+ // down can bring back an earlier prompt.
+ const after=item.typed??'';item.typed=own.at(-1);
+ if(own.endsWith('\x03')||own.endsWith('\r')&&!/[\x1b\\]$/.test(own.length>1?own.slice(0,-1):after))item.draft=false;
+ else if(/\x1b(?:\[|O)[AB]|\x1b\[200~|[\r\n]/.test(own)||/[^\x00-\x1f\x7f]/.test(own.replace(/\x1b(?:\[[\d;]*[ -/]*[@-~]|O.|.)/g,'')))item.draft=true;
 }
 function refusal(item?:Item){
  if(!item||item.removed||item.closing||item.cancelled||!item.running)return'Select a running terminal first.';
@@ -92,6 +94,17 @@ export function createTerminals(host:HTMLElement,tabs:HTMLElement,hooks:Hooks,se
  function bottomRows(item:Item){const lines:string[]=[],term=item.term;if(!term)return'';const buffer=term.buffer.active;
   for(let i=buffer.baseY+term.rows-1;i>=buffer.baseY&&lines.length<16;i--){const line=buffer.getLine(i)?.translateToString(true)??'';if(line.trim())lines.unshift(line);}
   return lines.join('\n');
+ }
+ /** Nothing but a faint suggestion stands in the message box. Keys alone do not tell: Enter can also pick a file name. */
+ function emptyBox(item:Item){
+  const term=item.term;if(!term)return false;const buffer=term.buffer.active;
+  for(let y=buffer.baseY+term.rows-1;y>=buffer.baseY;y--){
+   const line=buffer.getLine(y),box=/^\s*[│┃]?\s*[❯›>](?=\s|$)/.exec(line?.translateToString(true)??'');if(!line||!box)continue;
+   // Beyond the last column a line keeps what was there before the pane became narrower.
+   for(let x=box[0].length;x<Math.min(line.length,term.cols);x++){const cell=line.getCell(x),text=cell?.getChars().trim();if(cell&&text&&!/^[│┃]$/.test(text)&&!cell.isDim()&&!cell.isInverse())return false;}
+   return true;
+  }
+  return false;
  }
  function updateStatus(item:Item){
   if(item.removed)return;
@@ -229,7 +242,7 @@ export function createTerminals(host:HTMLElement,tabs:HTMLElement,hooks:Hooks,se
  /** Whether an AI is idle with an empty message box, and the user is not busy there. */
  function idle(id:number){
   const item=items.find(t=>t.id===id);if(!item||refusal(item)||item.draft||item.pending||Date.now()-(item.touched??0)<2000)return false;
-  updateStatus(item);return item.status==='ready'&&acceptsMessage(bottomRows(item));
+  updateStatus(item);return item.status==='ready'&&acceptsMessage(bottomRows(item))&&emptyBox(item);
  }
  /** Type a message of another AI and send it, as if its own CLI had taken it. The user allowed that with "AIs can talk". */
  async function deliver(id:number,text:string){
