@@ -41,8 +41,9 @@ fn tidy(log: &str) -> String {
 pub fn run(ws: &Workspace, given: &Value) -> Result<Value, String> {
     const HELP: &str = "TX could not ask GitHub about this project. Check with “gh auth status” that the GitHub CLI is installed and signed in on this side, and that the project is on GitHub.";
     if let Some(id) = given["log"].as_u64() {
-        let log = ask(ws.root(), "gh", &["run", "view", &id.to_string(), "--log-failed"]).ok_or(HELP)?;
-        return Ok(json!({"text": tidy(&log)}));
+        let log = ask(ws.root(), "gh", &["run", "view", &id.to_string(), "--log-failed"]);
+        // GitHub has none for some failures, such as one before the first step, and drops old ones.
+        return Ok(json!({"text": tidy(&log.unwrap_or_default())}));
     }
     let branch = ask(ws.root(), "git", &["branch", "--show-current"]).map(|b| b.trim().to_owned()).filter(|b| !b.is_empty()).ok_or("Builds are watched for a branch, and none is checked out here.")?;
     let found = ask(ws.root(), "gh", &["run", "list", &format!("--branch={branch}"), "--limit", "20", "--json", "databaseId,attempt,workflowName,status,conclusion,url"]).ok_or(HELP)?;
