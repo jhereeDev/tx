@@ -16,7 +16,8 @@ Start and stop
       --wsl <distro>:<folder>   Use this Linux folder instead. It is changed for real.
       --real <cli,cli>          Use the real claude, codex or grok. They use your plan. Default: stand-ins,
                                 which exist for Windows projects only.
-      --keep                    Keep accounts, settings and sessions of the last run.
+      --keep                    Keep accounts, settings and sessions of the last run. If it used a
+                                real AI, that one must be named with --real again.
   stop                          Close the app. Its temporary project is removed too.
   doctor                        Say whether the app runs and what blocks it.
 
@@ -47,7 +48,7 @@ Wait
 <terminal> is its name, its number from the left (1, 2, …) or its id. What there is to find: docs/FEATURES.md
 Answers are JSON. An error says what to do next, and ends with code 1.`;
 const TEST_ID='dev.scalelabs.txdrive',REAL_ID='dev.scalelabs.leanide',PORT=19478;
-const home=join(process.env.LOCALAPPDATA??tmpdir(),'tx-drive'),stateFile=join(home,'state.json'),here=dirname(fileURLToPath(import.meta.url));
+const home=join(process.env.LOCALAPPDATA??tmpdir(),'tx-drive'),stateFile=join(home,'state.json'),lastFile=join(home,'last.json'),here=dirname(fileURLToPath(import.meta.url));
 class Problem extends Error{constructor(message,next){super(message);this.next=next;}}
 const stop=(message,next)=>{throw new Problem(message,next);};
 const delay=ms=>new Promise(done=>setTimeout(done,ms));
@@ -103,6 +104,11 @@ const commands={
   if(options.project&&options.wsl)stop('Choose --project or --wsl, not both.');
   const real=(options.real??'').split(',').map(x=>x.trim()).filter(Boolean),odd=real.find(x=>!['claude','codex','grok'].includes(x));if(odd)stop(`"${odd}" is not claude, codex or grok.`);
   const wsl=options.wsl&&/^([\w.-]+):(\/.+)$/.exec(options.wsl);if(options.wsl&&!wsl)stop('Write --wsl as <distro>:</linux/folder>.');
+  // TX reopens the terminals of a project by itself. So what was real in the kept data needs the same yes again.
+  if(options.keep){
+   let last;try{last=JSON.parse(readFileSync(lastFile,'utf8'));}catch{stop('It is not known which AIs the kept data uses.','Start once without --keep.');}
+   const missing=last.real.filter(cli=>!real.includes(cli));if(missing.length)stop(`The last run used the real ${missing.join(' and ')}, and TX would open it again.`,`Add --real ${last.real.join(',')} to go on with it. It uses your plan. Or start without --keep.`);
+  }
   if(!options.keep)rmSync(join(home,'web'),{recursive:true,force:true});
   if(!options.keep)for(const place of [process.env.APPDATA,process.env.LOCALAPPDATA])if(place)rmSync(join(place,TEST_ID),{recursive:true,force:true});
   mkdirSync(home,{recursive:true});const base=mkdtempSync(join(realpathSync.native(tmpdir()),'tx-drive-'));let project=options.project&&resolve(options.project);
@@ -115,10 +121,16 @@ const commands={
   const key=Object.keys(env).find(k=>k.toUpperCase()==='PATH')??'PATH';env[key]=`${base};${env[key]??''}`;
   const child=spawn(app,wsl?[]:['--open',project],{env,detached:true,stdio:'ignore'});child.unref();
   if(!child.pid)stop('The app did not start.');
-  const now={pid:child.pid,app,base,project:wsl?options.wsl:project,real};writeFileSync(stateFile,JSON.stringify(now,null,1));
+  const now={pid:child.pid,app,base,project:wsl?options.wsl:project,real};writeFileSync(stateFile,JSON.stringify(now,null,1));writeFileSync(lastFile,JSON.stringify({real}));
   const {page}=await connect(),settings=await invoke(page,'read_settings');
   if(!settings.path.includes(TEST_ID)||settings.path.includes(REAL_ID)){process.kill(child.pid);stop('The app opened data that is not its own, so it was closed.');}
-  if(wsl){await page.locator('#welcome-open').waitFor();await page.locator('#file-actions-toggle').click();await page.locator('#open-wsl').click();await until(options,'the list of distributions',()=>page.locator('#wsl-open').isEnabled());await page.locator('#wsl-distro').selectOption(wsl[1]);await page.locator('#wsl-path').fill(wsl[2]);await page.locator('#wsl-open').click();}
+  if(wsl){
+   // Without a stand-in, a ready-made Claude or Codex entry would start the real one. So only the named ones stay.
+   const kept=settings.text?JSON.parse(settings.text):{version:1,terminal:{scrollback:3000,maxSessions:8,profiles:[]},language:{enabled:false,command:'tsc',args:['--lsp','--stdio']}};
+   kept.terminal.profiles=kept.terminal.profiles.filter(p=>!['claude','codex','grok'].includes(p.command));
+   await invoke(page,'write_settings',{text:JSON.stringify(kept),expected:settings.text});await page.reload();
+   await page.locator('#welcome-open').waitFor();await page.locator('#file-actions-toggle').click();await page.locator('#open-wsl').click();await until(options,'the list of distributions',()=>page.locator('#wsl-open').isEnabled());await page.locator('#wsl-distro').selectOption(wsl[1]);await page.locator('#wsl-path').fill(wsl[2]);await page.locator('#wsl-open').click();
+  }
   await until({timeout:options.timeout??40},'the project opens',async()=>!/No folder open/.test(await page.locator('#workspace-name').textContent()),async()=>`TX says: ${(await look(page)).notice}`);
   return {started:now.project,build:await invoke(page,'build_label').catch(()=>'unknown'),...await look(page)};
  },
@@ -149,9 +161,11 @@ const commands={
   if(cli==='grok'&&!real)stop('There is no stand-in for Grok.','Start with --real grok. It uses your plan.');
   const before=(await terminals(page)).length;await palette(page,'Add an AI account');const form=page.getByRole('dialog',{name:'Add AI account'});
   await form.getByRole('radio',{name:new RegExp(`^${label}`)}).check();await form.getByRole('radio',{name:real?/existing login/:/New sign-in/}).check();
+  // Its own name, so that the account just made is opened, with its permissions, and not a ready-made entry.
+  const name=`${label} real ${before+1}`;if(real)await form.getByLabel('Account name').fill(name);
   await form.getByLabel('Work without asking for permission').setChecked(!options.ask);await form.locator(real?'#agents-account-save':'#agents-account-signin').click();
   const problem=async()=>(await dialog(page))?.error;await until(options,`the ${label} account is saved`,async()=>!await form.count(),async()=>`The form says: ${await problem()??'nothing'}`);
-  if(real)await palette(page,`New terminal: ${label}`);
+  if(real)await palette(page,`New terminal: ${name}`);
   const t=await until({timeout:options.timeout??40},`${label} opens`,async()=>{const all=await terminals(page);return all.length>before&&['ready','waiting'].includes(all.at(-1).state)?all.at(-1):undefined;},async()=>`TX says: ${(await look(page)).notice}`);
   return {opened:t};
  },
