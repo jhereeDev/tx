@@ -38,7 +38,20 @@ npm run tauri -- dev
 npm run tauri -- build --bundles nsis -- --locked
 ```
 
-The installer is written beneath `src-tauri/target/release/bundle/nsis/`. No signing credentials are included. `npm run dev` by itself is only a browser preview.
+For a release, build from one exact commit instead of a working folder:
+
+```sh
+# In WSL:
+bash scripts/build-wsl-helper.sh <commit>
+```
+
+```powershell
+npm run build:windows -- <commit> --helper <path to lean-ide-bridge>
+```
+
+Both use clones of their own, and the commit must be on GitHub. The build stops when a file differs from the commit, before or after it, or when the helper is from another commit. Installed packages, parts compiled earlier and the build tools themselves are not checked. Installer, helper, `SHA256SUMS.txt` and `BUILD.json` are written together. **Settings** in TX shows the version and the commit; a build made in any other way says so. `--test-app <identity>` makes a debug app with data of its own for native checks. See `--help`.
+
+Without that script, The installer is written beneath `src-tauri/target/release/bundle/nsis/`. No signing credentials are included. `npm run dev` by itself is only a browser preview.
 
 For side-by-side native testing, pass a Tauri config override with a unique application identifier. Never run a test build against a user's normal app-data identity. Native tests and screenshots should use disposable projects and fake CLI accounts unless a human explicitly opts into real provider requests.
 
@@ -56,3 +69,7 @@ The generator needs installed npm packages and fetched Cargo sources. It copies 
 ## Bundled toolchain notices
 
 The Windows installer and Linux helper include code from Rust standard-library/toolchain components outside Cargo metadata. Their supplied notice document is kept in `third_party/rust-COPYRIGHT-library.html`; the musl notice is `third_party/musl-COPYRIGHT`. Both are bundled with the app and should accompany a standalone helper. These files are notices from the tested toolchain, not a claim that every listed component is present in every target.
+
+## Changes to main
+
+Pull requests run the browser tests and the Rust tests on Linux and Windows. `main` accepts a merge only when these pass and every review comment is resolved.

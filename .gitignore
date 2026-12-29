@@ -23,6 +23,8 @@ playwright-report/
 !/docs/VALIDATION.md
 /scripts/*
 !/scripts/build-wsl-helper.sh
+!/scripts/build-windows.mjs
+!/scripts/build-windows.test.mjs
 !/scripts/check-terminal-bridge.py
 !/scripts/generate-notices.py
 /tests/windows/

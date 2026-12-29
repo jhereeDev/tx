@@ -407,6 +407,13 @@ mod tests {
         #[cfg(not(windows))]
         let program = { use std::os::unix::fs::PermissionsExt; let p = dir.join("show"); fs::write(&p, "#!/bin/sh\necho \"$1|$2|$(cat)\"\n").unwrap(); fs::set_permissions(&p, fs::Permissions::from_mode(0o700)).unwrap(); p };
         let session = dir.join(if cfg!(windows) { "$HOME `x` & y.json" } else { "session.json" });
+        // Some drives have no short names, and then there is none that both shells run.
+        #[cfg(windows)]
+        if short(program.to_str().unwrap()).is_none_or(|p| p.contains(' ')) {
+            assert!(status_line(program.to_str().unwrap(), session.to_str().unwrap()).is_none());
+            fs::remove_dir_all(dir).unwrap();
+            return;
+        }
         let line = status_line(program.to_str().unwrap(), session.to_str().unwrap()).unwrap()["command"].as_str().unwrap().to_owned();
         let shells: &[(&str, &[&str])] = if cfg!(windows) { &[("powershell.exe", &["-NoProfile", "-Command"]), ("C:/Program Files/Git/bin/bash.exe", &["-c"])] } else { &[("sh", &["-c"])] };
         let mut ran = 0;
