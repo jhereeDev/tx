@@ -37,6 +37,17 @@ const say=text=>{if(!given.json)console.log(text);};
 // Git for Windows brings a link.exe that hides the one of Microsoft.
 const env={...process.env},pathKey=Object.keys(env).find(k=>k.toUpperCase()==='PATH')??'PATH';
 env[pathKey]=(env[pathKey]??'').split(';').filter(p=>!/\\Git\\(usr|mingw64)\\bin\\?$/i.test(p)).join(';');
+/** Rust does not find every Visual Studio by itself, so take the build environment of the newest one. */
+function visualStudio(){
+ const finder=join(process.env['ProgramFiles(x86)']??'C:\\Program Files (x86)','Microsoft Visual Studio','Installer','vswhere.exe'),next='Install the "Desktop development with C++" workload of Visual Studio or its Build Tools.';
+ if(!existsSync(finder))fail('Visual Studio was not found.',next);
+ const place=spawnSync(finder,['-latest','-products','*','-requires','Microsoft.VisualStudio.Component.VC.Tools.x86.x64','-property','installationPath','-utf8'],{encoding:'utf8'}).stdout?.trim().split(/\r?\n/)[0];
+ const script=place&&join(place,'VC','Auxiliary','Build','vcvars64.bat');if(!script||!existsSync(script))fail('the C++ tools of Visual Studio were not found.',next);
+ // cmd needs one more pair of quotes around the whole line when the path has quotes itself.
+ const done=spawnSync('cmd.exe',['/d','/s','/c',`"call "${script}" >nul && set"`],{env,encoding:'utf8',windowsVerbatimArguments:true});
+ if(done.status)fail('the C++ tools of Visual Studio could not be set up.',(done.stderr??'').trim());
+ for(const line of done.stdout.split(/\r?\n/)){const at=line.indexOf('=');if(at<1)continue;const name=line.slice(0,at);env[Object.keys(env).find(k=>k.toUpperCase()===name.toUpperCase())??name]=line.slice(at+1);}
+}
 const quote=arg=>/^[\w./:@=+\\-]+$/.test(arg)?arg:`"${arg.replaceAll('"','\\"')}"`;
 const run=(command,args,cwd,quiet=false)=>{
  // npm is a batch file, which needs the shell.
@@ -83,6 +94,7 @@ if(!existsSync(mark)||readFileSync(mark,'utf8')!==sha(lock)){say('Installing pac
 const version=JSON.parse(readFileSync(join(tree,'package.json'),'utf8')).version;
 if(given.check){exact('after preparing');if(given.json)console.log(JSON.stringify({commit,version,checked:true}));else say(`Ready to build TX ${version} from ${commit.slice(0,7)}`);process.exit(0);}
 
+visualStudio();
 env.TX_BUILD_STAMP=stamp;
 const mode=given.testApp?'debug':'release',target=join(tree,'src-tauri','target',mode),bundles=join(target,'bundle','nsis');
 rmSync(join(tree,'dist'),{recursive:true,force:true});rmSync(join(target,'lean-ide.exe'),{force:true});
