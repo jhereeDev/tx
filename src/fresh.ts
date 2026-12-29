@@ -40,13 +40,14 @@ export function createFresh(hooks:{sessions:()=>Item[];can:()=>boolean;idle:(id:
   if(!hooks.can()){if(!auto)hooks.notice('Wait until the project is open.',true);return;}
   const busyNow=()=>{if(!auto)hooks.notice(`${name(source)} is not free. Wait for its answer, and empty its message box.`,true);};
   moving.add(id);if(!await settled(id)){moving.delete(id);busyNow();return;}paint();const project=hooks.project(),here=()=>hooks.project()===project&&hooks.can(),wanted=()=>here()&&(!auto||mode()==='auto');
+  let asked=false,replaced=false;
   try{
    const ready=views.get(id)?.ready,done=await hooks.replace(source,async()=>{
-    const text=await ask<string>({action:'text',id}),free=await settled(id),v=views.get(id);
+    if(!wanted()||!await settled(id))return;asked=true;const text=await ask<string>({action:'text',id,ready}),v=views.get(id);
     // Meanwhile the user or another AI may have begun something, or the user switched this off.
-    return text&&wanted()&&ready&&v?.ready===ready&&!v.busy&&free&&hooks.idle(id)?text:undefined;
+    return text&&wanted()&&ready&&v?.ready===ready&&!v.busy&&hooks.idle(id)?text:undefined;
    });
-   if(!done){busyNow();return;}const {next,text}=done;waiting.set(next.id,text);views.delete(id);
+   if(!done){busyNow();return;}replaced=true;const {next,text}=done;waiting.set(next.id,text);views.delete(id);
    await ask({action:'link',from:id,to:next.id}).catch(e=>hooks.notice(`The earlier handoffs will not be listed: ${plain(e)}`,true));
    hooks.moved(id,next.id);void update();
    const touched=next.touched;for(const until=Date.now()+START;Date.now()<until&&here()&&next.running&&!next.removed&&waiting.has(next.id)&&next.touched===touched&&!hooks.idle(next.id);)await new Promise(r=>setTimeout(r,300));
@@ -57,7 +58,7 @@ export function createFresh(hooks:{sessions:()=>Item[];can:()=>boolean;idle:(id:
    if(sent==='refused'){paint();hooks.tell(`A fresh session of ${name(next)} is open. Click “Insert handoff” there to continue.`,'attention',next.id);return;}
    waiting.delete(next.id);if(sent==='sent')hooks.tell(`${name(next)} went on in a fresh session, because its chat was nearly full.`,'done',next.id,{label:'Handoffs',run:()=>void show(next.id)});
   }catch(e){hooks.notice(`No fresh session was started: ${plain(e)}`,true);}
-  finally{moving.delete(id);paint();}
+  finally{if(asked&&!replaced)void ask({action:'stay',id}).catch(()=>{});moving.delete(id);paint();}
  }
  async function update(){
   if(busy||!hooks.can())return;const open=hooks.sessions().filter(t=>t.running&&t.launched&&!t.profile.login&&t.profile.command==='claude');

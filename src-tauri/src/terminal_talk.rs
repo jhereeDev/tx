@@ -15,13 +15,15 @@ const MAX_TEXT: usize = 8000;
 const MAX_LOG: usize = 200;
 const EXPIRES: u64 = 30 * 60;
 const HANDOVER: u64 = 20;
+/// Longer than a move to a fresh session takes. After that a forgotten hold ends by itself.
+const HOLD: u64 = 60;
 /// The sender of notices. No terminal has this number.
 const TX: u64 = 0;
 pub const TOOLS: [&str; 3] = ["list_ais", "message_ai", "read_messages"];
 const OFF: &str = "The user has not switched on \"AIs can talk\" for this project. Do not work around it; tell the user if you need another AI.";
 
 #[derive(Default, Serialize, Deserialize)]
-struct Room { on: bool, workspace: PathBuf, members: Vec<Member>, messages: Vec<Message>, next: u64, counts: BTreeMap<u64, u32>, /** Every terminal this room has seen. The position is its address, so an address is never reused. */ known: Vec<(u64, String)> }
+struct Room { /** Terminals whose work moves to a fresh session, and until when nothing is given to them. */ #[serde(default)] holds: Vec<(u64, u64)>, on: bool, workspace: PathBuf, members: Vec<Member>, messages: Vec<Message>, next: u64, counts: BTreeMap<u64, u32>, /** Every terminal this room has seen. The position is its address, so an address is never reused. */ known: Vec<(u64, String)> }
 #[derive(Clone, Serialize, Deserialize)]
 struct Member { id: u64, provider: String, status: String, #[serde(default)] exchange: Option<u64>, /** Its subscription is used up until then. */ #[serde(default)] limited: Option<u64>, /** Changes with every Enter of the user there. */ #[serde(default)] input: u64 }
 #[derive(Clone, Serialize, Deserialize)]
@@ -44,6 +46,19 @@ impl Room {
             m.note = if m.state == State::Sending { format!("{note} It was already being handed over, so it may still arrive.") } else { note.into() };
             m.state = state;
         }
+    }
+    fn hold(&mut self, id: u64) -> bool {
+        let since = now().saturating_sub(HANDOVER);
+        if self.on && self.messages.iter().any(|m| m.to == id && (matches!(m.state, State::Waiting | State::Sending) || m.state == State::Delivered && m.taken > since)) { return false; }
+        self.holds.retain(|h| h.0 != id);
+        self.holds.push((id, now() + HOLD));
+        true
+    }
+    fn moved(&mut self, from: u64, to: u64) {
+        self.holds.retain(|h| h.0 != from);
+        // Kept until the window lists it, and not given to it between the handoff and its Enter.
+        self.holds.push((to, now() + 15));
+        for m in self.messages.iter_mut().filter(|m| m.to == from && m.state == State::Waiting) { m.to = to; }
     }
     fn off(&mut self) {
         self.on = false;
@@ -94,7 +109,7 @@ impl Room {
     /// Everything waiting for one terminal, as one text. The receiver now works in the newest of those exchanges, so
     /// what it sends next counts there. Only the user's Enter makes a new one, so AIs alone cannot renew their limit.
     fn take(&mut self, to: u64, state: State) -> Option<(Vec<u64>, String)> {
-        if !self.on { return None; }
+        if !self.on || self.holds.iter().any(|h| h.0 == to && h.1 > now()) { return None; }
         // Waking an AI at its limit would only fail, and the message would be gone.
         let member = self.members.iter_mut().find(|m| m.id == to && m.limited.is_none())?;
         let (mut notice, mut peer) = (false, false);
@@ -223,12 +238,13 @@ pub fn room(base: &Path) -> Result<PathBuf, String> {
     if room.is_none() { *room = Some(create(base, &bridge::new_uuid()?)?); }
     Ok(room.as_ref().map(|r| r.0.clone()).unwrap_or_default())
 }
-/// Whether something waits for this terminal, or was handed over so recently that its AI may not have begun to read it.
-pub fn on_the_way(base: &Path, id: u64) -> bool {
-    let Ok(path) = room(base) else { return false };
-    let since = now().saturating_sub(HANDOVER);
-    with(&path, |room| room.on && room.messages.iter().any(|m| m.to == id && (matches!(m.state, State::Waiting | State::Sending) || m.state == State::Delivered && m.taken > since))).ok().flatten().unwrap_or(false)
-}
+/// Holds back what other AIs send to this terminal, while its work moves to a fresh session. False, and nothing is held,
+/// when a message is on its way already, or was handed over so recently that its AI may not have begun to read it.
+pub fn hold(base: &Path, id: u64) -> bool { room(base).ok().and_then(|path| with(&path, |room| room.hold(id)).ok().flatten()).unwrap_or(true) }
+/// The move did not happen.
+pub fn release(base: &Path, id: u64) { if let Ok(path) = room(base) { let _ = with(&path, |room| room.holds.retain(|h| h.0 != id)); } }
+/// What arrived meanwhile goes to the terminal that took over, once the window lists it.
+pub fn moved(base: &Path, from: u64, to: u64) { if let Ok(path) = room(base) { let _ = with(&path, |room| room.moved(from, to)); } }
 pub fn off() {
     let path = ROOM.lock().ok().and_then(|r| r.as_ref().map(|r| r.0.clone()));
     if let Some(path) = path { let _ = with(&path, Room::off); }
@@ -293,7 +309,9 @@ fn update(room: &mut Room, workspace: &Path, on: Option<bool>, seen: Vec<(Seen, 
             members.push(Member { id: seen.id, provider, status: seen.status, exchange, limited, input });
         }
         room.members = members;
-        let open: Vec<u64> = room.members.iter().map(|m| m.id).collect();
+        // What is held belongs to work that goes on elsewhere in a moment.
+        room.holds.retain(|h| h.1 > now());
+        let open: Vec<u64> = room.members.iter().map(|m| m.id).chain(room.holds.iter().map(|h| h.0)).collect();
         room.close(|m| !open.contains(&m.to), State::Failed, "That terminal was closed.");
         // Grok ends a hook after 15 seconds, and typing takes less than one. What was stopped halfway has given nothing.
         for member in &room.members {
@@ -437,6 +455,28 @@ mod tests {
     fn send(path: &Path, id: u64, to: &str) -> Result<String, String> { call(&config(path, id), "message_ai", &json!({"to": to, "message": "hi"})) }
     fn take(path: &Path, id: u64) -> Option<String> { with(path, |r| r.take(id, State::Delivered)).unwrap().unwrap().map(|t| t.1) }
 
+    #[test]
+    fn a_message_during_the_move_to_a_fresh_session_reaches_the_new_one() {
+        let (base, path, owner) = fixture("moves");
+        let hold = |id| with(&path, |r| r.hold(id)).unwrap().unwrap();
+        on(&path, vec![seen(1, "A", "ready", false), seen(2, "B", "ready", false)]);
+        send(&path, 1, "B").unwrap();
+        // One that is on its way, or was handed over a moment ago, goes first.
+        assert!(!hold(2)); assert!(take(&path, 2).is_some()); assert!(!hold(2));
+        with(&path, |r| r.messages[0].taken = now() - HANDOVER - 1).unwrap();
+        assert!(hold(2));
+        send(&path, 1, "B").unwrap();
+        assert!(take(&path, 2).is_none());
+        // The old terminal is gone, and the new one is not listed yet.
+        on(&path, vec![seen(1, "A", "ready", false)]);
+        with(&path, |r| r.moved(2, 3)).unwrap();
+        on(&path, vec![seen(1, "A", "ready", false)]);
+        on(&path, vec![seen(1, "A", "ready", false), seen(3, "B", "ready", false)]);
+        assert!(take(&path, 3).is_none());
+        with(&path, |r| for h in &mut r.holds { h.1 = 0; }).unwrap();
+        assert!(take(&path, 3).unwrap().contains("hi"));
+        drop(owner); let _ = fs::remove_dir_all(base);
+    }
     #[test]
     fn an_ai_that_cannot_be_reached_gets_its_messages_typed() {
         let (base, path, owner) = fixture("typed");

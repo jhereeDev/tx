@@ -78,3 +78,11 @@ test('one click is enough, also while Claude is just drawing its box again',asyn
  await claude(page);await full(page);const offer=page.locator('.pane-fresh');await expect(offer).toHaveText('Continue fresh',{timeout:8000});
  await say(page,0,'\x1b[2J\x1b[H');await offer.click();await page.waitForTimeout(400);await say(page,0,BOX);await expect.poll(async()=>(await started(page)).length,{timeout:8000}).toBe(2);
 });
+test('when TX itself knows better than the window, nothing is stopped, and messages flow again',async({page})=>{
+ await claude(page);await page.evaluate(()=>{(window as any).refuseText='A message from another AI is on its way to this terminal.';});await full(page);await page.locator('.pane-fresh').click({timeout:8000});
+ await expect(page.locator('#notice')).toContainText('on its way');expect(await calls(page,'stop_terminal')).toHaveLength(0);await expect.poll(async()=>(await calls(page,'terminal_fresh')).filter((a:any)=>a.given.action==='stay').length).toBe(1);
+});
+test('a letter typed at a question is not taken for the suggestion behind it',async({page})=>{
+ await claude(page);await say(page,0,'\x1b[2J\x1b[HDo you want to proceed?\r\n❯ 1. Yes\r\n  2. No\r\n');await expect(page.locator('.pane-status')).toHaveText('Needs you');await page.locator('.xterm-helper-textarea').first().focus();await page.keyboard.type('q');
+ await say(page,0,BOX+'q\x1b[2muit now\x1b[22m');await expect(page.locator('.pane-status')).toHaveText('Ready');await full(page);await page.waitForTimeout(2200);await page.locator('.pane-fresh').click({timeout:8000});await expect(page.locator('#notice')).toContainText('is not free',{timeout:8000});expect(await started(page)).toHaveLength(1);
+});

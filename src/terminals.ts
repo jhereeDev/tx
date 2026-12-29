@@ -10,7 +10,7 @@ import type {Terminal} from '@xterm/xterm';import type {FitAddon} from '@xterm/a
  * launching: start_terminal was called and has not answered, so the backend may or may not know this id.
  * launched: it answered with success. closing: remove the tab once nothing is left running.
  */
-export type Item={/** The last character they typed. */typed?:string;/** The user typed something here that was not sent yet, as far as TX can tell. */draft?:boolean;/** When they last did anything here. */touched?:number;/** TX itself is typing. */own?:boolean;/** How many prompts the user sent here. Answers to questions do not count. */prompts?:number;/** One message at a time. */delivering?:boolean;displayName?:string;/** Open the find bar. */find?:()=>void;pasteText?:(text:string)=>Promise<boolean>;id:number;profile:Profile;host:HTMLElement;term?:Terminal;fit?:FitAddon;starting:boolean;running:boolean;cancelled:boolean;launching?:boolean;launched?:boolean;closing?:boolean;removed?:boolean;workspace:string;stopWarning?:string;cleanupConfirmed?:boolean;cleanupIncomplete?:boolean;stopping?:Promise<boolean>;pending:number;input:Promise<void>;resize:Promise<void>;closed?:string;error?:boolean;status:AgentStatus;title:string;progress?:boolean;used?:boolean;entered?:boolean;resumed?:number;exitCode?:number;conversation?:string};
+export type Item={/** The last character they typed. */typed?:string;/** The user typed something here that was not sent yet, as far as TX can tell. */draft?:boolean;/** Any letter since the last Enter or Ctrl+C, also at a question. */wrote?:boolean;/** When they last did anything here. */touched?:number;/** TX itself is typing. */own?:boolean;/** How many prompts the user sent here. Answers to questions do not count. */prompts?:number;/** One message at a time. */delivering?:boolean;displayName?:string;/** Open the find bar. */find?:()=>void;pasteText?:(text:string)=>Promise<boolean>;id:number;profile:Profile;host:HTMLElement;term?:Terminal;fit?:FitAddon;starting:boolean;running:boolean;cancelled:boolean;launching?:boolean;launched?:boolean;closing?:boolean;removed?:boolean;workspace:string;stopWarning?:string;cleanupConfirmed?:boolean;cleanupIncomplete?:boolean;stopping?:Promise<boolean>;pending:number;input:Promise<void>;resize:Promise<void>;closed?:string;error?:boolean;status:AgentStatus;title:string;progress?:boolean;used?:boolean;entered?:boolean;resumed?:number;exitCode?:number;conversation?:string};
 type Hooks={onNewTerminal?:()=>void|Promise<void>;canStart?:()=>boolean;onSplitAccount?:(item:Item)=>Promise<void>;canSplitAccount?:(item:Item)=>boolean;onToggleMaximized?:()=>void;isMaximized?:()=>boolean;panel?:()=>{position:'left'|'right'|'bottom';alignment:'center'|'justify'};onMovePanel?:(position:'left'|'right'|'bottom')=>void;onAlignPanel?:(alignment:'center'|'justify')=>void;onHidePanel?:()=>void;workspace?:()=>string;checkpoint?:(item:Item,text:string)=>void;gridOpened?:()=>void;notice:(message:unknown,error?:boolean)=>void;changed:()=>void;activity:()=>void;confirm:(message:string)=>Promise<boolean>;openFile:(path:string,line?:number)=>void;status?:(item:Item,previous:AgentStatus)=>void;exited?:(item:Item)=>void;reopen?:(item:Item)=>void;conversation?:(item:Item)=>void;picture?:(item:Item,file:File)=>void;openSite?:(url:string)=>void;/** The user pressed Enter in this terminal, outside a question. */asked?:(item:Item)=>Promise<void>|undefined};
 const MAX_INPUT=256*1024;
 /** Drop everything a terminal could act on; an embedded ESC [ 201 ~ would end the paste early. Tabs and line breaks stay. */
@@ -20,6 +20,7 @@ function noteTyping(item:Item,data:string){
  const own=data.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1bP[^\x1b]*\x1b\\|\x1b\[M[\s\S]{3}|\x1b\[(?:[<?>=][\d;]*[ -/]*[@-~]|[\d;]+[ -/]*[Rcnty]|[IO])/g,'');
  if(!own)return;
  item.touched=Date.now();
+ if(/[\r\x03]$/.test(own))item.wrote=false;else if(/[^\x00-\x1f\x7f]/.test(own))item.wrote=true;
  // An answer to a question on the screen is not the beginning of a prompt.
  if(item.status==='waiting'){item.draft=false;return;}
  // Enter sends it, Ctrl+C clears it. With Shift or Alt, or after a backslash, Enter is only a new line. Up and
@@ -105,7 +106,7 @@ export function createTerminals(host:HTMLElement,tabs:HTMLElement,hooks:Hooks,se
    const from=box[0].length,shown=(x:number)=>line.getCell(x)?.getChars().trim();
    let first=from;while(first<term.cols&&!shown(first))first++;
    // Without the focus Claude draws the first letter of its faint suggestion like normal text.
-   if(!item.draft&&shown(first+1)&&line.getCell(first+1)?.isDim())first++;else first=from;
+   if(!item.draft&&!item.wrote&&shown(first+1)&&line.getCell(first+1)?.isDim())first++;else first=from;
    for(let x=first;x<Math.min(line.length,term.cols);x++){const cell=line.getCell(x),text=cell?.getChars().trim();if(cell&&text&&!/^[│┃]$/.test(text)&&!cell.isDim()&&!cell.isInverse())return false;}
    return true;
   }
