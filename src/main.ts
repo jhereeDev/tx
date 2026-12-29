@@ -16,12 +16,14 @@ import { initLayout } from './layout';
 import {createDialog} from './ui';
 import {createPalette,type Command} from './palette';
 import {createToasts} from './toasts';
+import {createResume} from './resume';
+import {createAwake} from './awake';
 import {recentProjects,rememberProject,forgetProject,projectName,projectPlace} from './projects';
 import {isAi,launchSet,chooseLaunch,includeInLaunch,isAiCommand} from './launch';
 import {loadSession,saveSession,reopens,setReopens,sameTerminal,type SavedTerminal} from './session';
 import {createTalk} from './talk';
 import {createSince} from './since';
-import {createUsage} from './usage';
+import {createUsage,clock as atTime} from './usage';
 import {createBoard} from './board';
 import {createAsks} from './asks';
 import {fillLong,resetLong} from './long-list';
@@ -298,7 +300,7 @@ async function chooseWorkspace(selected?: string, here = false) {
     if (!place) return;
     if (place === 'window') { switching = false; await newWindow(chosen); return true; }
     if(languageClient)await disableLanguage();
-    await talk.leave(); await challenge.leave(); await asks.leave();
+    resume.leave(); await talk.leave(); await challenge.leave(); await asks.leave();
     const opened = await invoke<string>('open_workspace', { path: chosen });
     if(root!==opened)agents?.workspaceChanged();
     sessionReady = ''; openedNow = true; root = opened; wslDisconnected = false; $('wsl-connection').hidden = true; renderProfiles(appSettings.get()); forgetView(); showProject(); rememberProject(root);
@@ -318,7 +320,7 @@ async function closeProject() {
     $('source').inert = true;
     if (!(await leaveProject())) return;
     if (languageClient) await disableLanguage();
-    await talk.leave(); await challenge.leave(); await asks.leave();
+    resume.leave(); await talk.leave(); await challenge.leave(); await asks.leave();
     await invoke('close_workspace');
     // Nothing unsaved is left here, so the next start must not offer this project's old snapshot.
     sessionReady = ''; root = ''; watchGeneration++; watchAvailable = false; wslDisconnected = false; $('wsl-connection').hidden = true;
@@ -1258,7 +1260,7 @@ $('launch-choose').onclick=()=>void (async()=>{if(!root){notice('Open a project 
 type Terminal=ReturnType<typeof terminals.sessions>[number];
 const aiSessions=()=>terminals.sessions().filter(t=>t.running&&isAiCommand(t.profile.command));
 const talk=createTalk($<HTMLButtonElement>('talk-toggle'),$<HTMLButtonElement>('talk-log'),{project:()=>root,ready:()=>!switching&&!closing,sessions:()=>terminals.sessions(),notice,
- idle:id=>terminals.idle(id),type:(id,text)=>terminals.deliver(id,text),
+ idle:id=>terminals.idle(id),type:async(id,text,wanted)=>(await terminals.deliver(id,text,undefined,wanted))!=='refused',
  needsUser:(text,id)=>toasts.show({text,tone:'attention',action:{label:'Show',run:()=>{layout.toggleTerminal(true);terminals.focus(id);}}})});
 const sinceView=createSince($('since-bar'),{project:()=>root,visible:()=>mode==='changes',refresh:()=>void refresh(),open:(tree,path)=>void showSince(tree,path),row:(path,status,run)=>fileButton(path,status,run),notice});
 const challenge=createChallenge($<HTMLButtonElement>('challenge-open'),{project:()=>root,sessions:()=>aiSessions().filter(t=>!t.profile.copy),inCopies:()=>aiSessions().some(t=>t.running&&!!t.profile.copy),notice,send:sendTo,refresh:()=>void refresh(),
@@ -1289,25 +1291,34 @@ function startNewProject(){
 }
 const NOTIFY='ax.notify.v1';
 const notifies=()=>localStorage.getItem(NOTIFY)!=='off';
+const resume=createResume({sessions:()=>terminals.sessions(),talks:()=>talk.on(),reading:id=>usage.reading(id),idle:id=>terminals.idle(id),type:(id,text,wanted)=>terminals.deliver(id,text,'Your request to continue',wanted),changed:()=>{board.paint();keepAwake();},
+ tell:(text,tone,id)=>{toasts.show({text,tone,action:{label:'Show',run:()=>{layout.toggleTerminal(true);terminals.focus(id);}}});if(desktop&&notifies()&&(away||!document.hasFocus()))void invoke('notify_user',{title:`AI usage · ${projectName(root)}`,body:text}).catch(()=>{});}});
+function goOnLater(id:number){const name=terminals.sessions().find(t=>t.id===id)?.profile.label,why=resume.plan(id);notice(why??`${name} goes on by itself a minute after ${atTime(resume.planned(id)!)}. Keep TX open and do not type there, or it is called off.`,!!why);}
+const AWAKE='ax.awake.v1',staysAwake=()=>localStorage.getItem(AWAKE)==='on';
+/** Windows may still turn off the screen, and closing the lid or choosing Sleep still works. Closing TX ends it. */
+const awake=createAwake({wanted:()=>desktop&&(resume.any()||staysAwake()&&aiSessions().some(t=>t.status==='working')),set:on=>invoke('keep_awake',{on}),
+ failed:e=>notice(`Windows did not agree to stay awake, so the PC may go to sleep: ${e}`,true)});
+const keepAwake=()=>void awake.check();
 const usage=createUsage($<HTMLButtonElement>('status-usage'),{sessions:()=>terminals.sessions(),tell:(text,tone,title,body,limited)=>{
- toasts.show({text,tone,...(limited!==undefined?{action:{label:'Continue in another AI',run:()=>continuity?.continueFrom(limited)}}:{})});
+ const own=limited?resume.cut(limited):[];
+ toasts.show({text,tone,...(limited?{action:{label:'Continue in another AI',run:()=>continuity?.continueFrom(limited[0])}}:{}),...(own.length?{more:{label:'Continue when it resets',run:()=>own.forEach(goOnLater)}}:{})});
  if(title&&desktop&&notifies()&&(away||!document.hasFocus()))void invoke('notify_user',{title,body}).catch(()=>{});
 }});
 const asks=createAsks({project:()=>root,sessions:aiSessions,usage:label=>usage.of(label),notice,send:sendTo,changed:()=>board?.paint(),
  accounts:async()=>{await loadAccountProfiles();return accountProfiles.filter(p=>p.accountId&&['claude','codex'].includes(p.command));},
  tell:(text,attention)=>{toasts.show({text,tone:attention?'attention':'done',action:{label:'Show',run:()=>board.show()}});if(desktop&&notifies()&&(away||!document.hasFocus()))void invoke('notify_user',{title:`Team · ${projectName(root)}`,body:text}).catch(()=>{});}});
 const board=createBoard($<HTMLButtonElement>('status-team'),{project:()=>root,unseen:()=>away||document.hidden,sessions:aiSessions,limits:()=>usage.limits(),results:()=>asks.results(),openResult:id=>void asks.plans(id),ask:()=>void asks.show(),plans:()=>void asks.plans(),changes:()=>latestChanges.map(c=>c.path),notice,send:sendTo,
- focus:id=>{layout.toggleTerminal(true);terminals.focus(id);},goOn:id=>continuity?.continueFrom(id),
+ focus:id=>{layout.toggleTerminal(true);terminals.focus(id);},goOn:id=>continuity?.continueFrom(id),later:{cut:ids=>resume.cut(ids),planned:id=>resume.planned(id),all:()=>resume.all(),plan:goOnLater,cancel:id=>resume.cancel(id)},
  tell:text=>{toasts.show({text,tone:'attention',action:{label:'Show',run:()=>board.show()}});if(desktop&&notifies()&&(away||!document.hasFocus()))void invoke('notify_user',{title:`Team · ${projectName(root)}`,body:text}).catch(()=>{});}});
 const workingSince=new Map<number,number>();
 function paintAiStatus(){
- board.paint();
+ resume.tick();board.paint();keepAwake();
  const list=aiSessions(),host=$('status-ai'),count=(s:string)=>list.filter(t=>t.status===s).length;host.replaceChildren();
  for(const [status,label] of [['waiting','need you'],['working','working'],['ready','ready'],['unknown','unknown']] as const){const n=count(status);if(!n)continue;const b=document.createElement('span');b.dataset.status=status;b.textContent=`${n} ${status==='waiting'&&n===1?'needs you':label}`;host.append(b);}
 }
 function aiStatusChanged(item:Terminal,previous:string){
  paintAiStatus();
- if(item.status==='working'){if(!workingSince.has(item.id))workingSince.set(item.id,Date.now());return;}
+ if(item.status==='working'){resume.started(item.id);if(!workingSince.has(item.id))workingSince.set(item.id,Date.now());return;}
  const worked=Date.now()-(workingSince.get(item.id)??Date.now());if(item.status!=='waiting')workingSince.delete(item.id);
  const finished=item.status==='ready'&&previous==='working';if(finished)challenge.finished(item);if(item.status!=='waiting'&&!finished)return;
  const watching=!away&&document.hasFocus()&&!!item.host.offsetParent;if(watching)return;
@@ -1365,6 +1376,8 @@ function commands():Command[]{
   {id:'plans',label:'Scheduled tasks…',detail:'An AI looks at the project at a planned time',group:'AI',icon:'agents',disabled:noProject,run:()=>void asks.plans()},
   {id:'copies',label:'Separate copies…',detail:'Give an AI its own branch and folder, then bring its work in',group:'AI',icon:'branch',disabled:noProject,run:()=>copies.show()},
   {id:'usage',label:'AI usage and limits',detail:'What each subscription has used, and when it resets',group:'AI',icon:'send',run:()=>usage.show()},
+  {id:'awake',label:`Keep the PC awake while an AI works: ${staysAwake()?'on':'off'}`,detail:'Not when you close the lid or choose Sleep. The screen may turn off',group:'AI',icon:'send',run:()=>{localStorage.setItem(AWAKE,staysAwake()?'off':'on');keepAwake();notice(staysAwake()?'TX asks Windows not to go to sleep by itself while an AI works in this window.':'Windows may go to sleep while an AI works.');}},
+  {id:'terminal-find',label:'Find in terminal',detail:'Ctrl+F in a terminal',group:'Terminal',icon:'search',disabled:terminals.active()?.find?false:'Open a terminal first.',run:()=>terminals.active()?.find?.()},
   {id:'notify',label:`Windows notifications: ${notifies()?'on':'off'}`,detail:'When an AI finishes or needs you',group:'AI',icon:'send',run:()=>{localStorage.setItem(NOTIFY,notifies()?'off':'on');notice(notifies()?'TX will notify you when an AI finishes or needs you.':'TX will not send Windows notifications.');}},
   {id:'next-ai',label:'Go to the AI that needs you',group:'AI',icon:'terminal',keys:'F8',run:nextAi},
   {id:'send',label:'Send selection to an AI',group:'AI',icon:'send',keys:'Ctrl L',disabled:editor?.current()?false:'Open a file first',run:sendSelection},

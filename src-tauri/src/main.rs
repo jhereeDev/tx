@@ -721,6 +721,9 @@ async fn notify_user(title: String, body: String, app: tauri::AppHandle) -> Resu
     let short = |text: String| text.chars().filter(|c| !c.is_control()).take(120).collect::<String>();
     app.notification().builder().title(short(title)).body(short(body)).show().map_err(|e| e.to_string())
 }
+/// Whether Windows has to stay awake for work in this window.
+#[tauri::command]
+fn keep_awake(on: bool) -> Result<(), String> { lean_ide::awake::set(on) }
 /// Start another TX window as its own process, so projects cannot affect each other.
 #[tauri::command]
 async fn open_window(path: Option<String>, recover: Option<bool>) -> Result<(), String> {
@@ -1443,6 +1446,7 @@ fn main() {
             checkpoints,
             checkpoint_restore,
             notify_user,
+            keep_awake,
             startup_folder,
             abandoned_drafts,
             create_entry,

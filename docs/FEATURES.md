@@ -69,6 +69,7 @@ What: run shells and AI CLIs, alone or in a visible group.
 Reach: select `#profile` and click `#start-terminal`; F10 / `#launch-ais` launches chosen AIs. Terminal > `#launch-choose` chooses the launch set. Ctrl+J shows/hides the panel.
 Drive: `#terminal-tabs [data-terminal="<id>"]` selects a session; `.terminal-pane` contains `.terminal-instance`, `.pane-status` and `.xterm-helper-textarea`. Scope by the intended pane, focus its input, then send keys. `#stop-terminal` stops the active session; a tab's `Close terminal <name>` button removes it.
 Arrange: Terminal menu `#grid-terminal`, `#split-terminal`, `#stack-terminal`. Check `#terminal[data-split]` (`grid`, `columns`, `rows`, `none`), visible panes and their bounds. F6 zooms; `#maximize-terminals` maximizes the area; `#hide-terminal` only hides it. F8 cycles AIs, favoring one waiting for input. F4 launches Lazygit if installed.
+Find: Ctrl+F in a terminal, its menu `terminal-find` or the palette opens `.terminal-find` in that pane; Enter goes to the older match, Shift+Enter to the newer one, Escape closes. It searches what the terminal still holds, and Ctrl+F no longer reaches the program.
 Menu: right-click terminal/tab; `terminal-new`, `terminal-split`, `terminal-copy`, `terminal-paste`, `terminal-select-all`, `terminal-rename`, `terminal-clear`, `terminal-kill`. Rename uses label `Terminal name`, `#terminal-rename-save`, `#terminal-rename-cancel`.
 Check: session count, selected tab, `#session-state`, `#session-detail`, visible prompt/output and requested command result. A pane appearing does not prove the CLI authenticated or finished startup.
 Traps: IDs are runtime values; tabs are rebuilt. Shell split starts a new process; AI split needs another eligible account. Login prompts are inside the terminal. Multiline paste can ask for confirmation; bracketed paste and changed-screen guards may refuse insertion. Failed cleanup can leave a stopped tab visible. Clear removes screen history, not the process.
@@ -92,6 +93,15 @@ Reach: terminal pane headers, footer, Team, and `#status-usage` / palette “AI 
 Drive/check: `.terminal-pane[data-status]`, `#terminal-tabs [data-terminal][data-status]`, `.pane-status`, `#status-ai [data-status]`, `#session-state`, `#session-detail`, `#status-usage`. Status values include `starting`, `ready`, `working`, `waiting`, `unknown`, `exited`.
 Traps: CLI statuses are inferred from screen contents, not proof of task success. Read the actual prompt/output for questions and completion. Unknown usage is not zero usage. F8 or a toast's `Show` finds the terminal needing attention; limit offers do not themselves start a replacement account.
 Evidence: `src/agent-status.ts`, `src/terminals.ts`, `src/usage.ts`, `src/main.ts`; `tests/agent-status.spec.ts`, `tests/usage.spec.ts`, `tests/board.spec.ts`.
+
+## Continue after a usage limit, and keep the PC awake
+
+What: when a limit cut off Codex's own task, go on with it by itself after the reset, once. Claude Code continues by itself, and with “AIs can talk” on TX already tells Codex to, so neither gets the offer.
+Reach: the toast about the limit, or its card in Team (`article[data-kind=limit]`): `Continue <name> when it resets`; the plan then has its own card (`article[data-kind=later]`) with `Do not continue`. Only for Codex terminals whose last task the limit ended.
+Check: a minute after the reset, `The usage limit has reset. Continue where you stopped.` stands in that conversation once, and a toast says it goes on. `#notice` names the time when the plan is made.
+Traps: this is one try at the time the CLI named, not proof that the AI may work again. It needs an empty message box: a limit menu, a half-written prompt or a question stops it, and after ten minutes a toast says so. It cannot be planned while such a screen is up. A key typed there, work started there, AIs can talk, another conversation or limit, closing the project or six hours of delay end the plan. No real limit was driven yet.
+Awake: palette “Keep the PC awake while an AI works”, off by default; a planned continue always keeps Windows awake. It does not stop Sleep, the lid or a laptop's battery rules. `powercfg /requests` (as administrator) shows “An AI is working in TX”.
+Evidence: `src/resume.ts`, `src/awake.ts`, `src/usage.ts`, `src/board.ts`, `src-tauri/src/awake.rs`; `tests/limits.spec.ts`.
 
 ## AIs can talk and Messages
 

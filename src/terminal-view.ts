@@ -1,6 +1,8 @@
 import {plainText} from './paste';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
+import { SearchAddon } from '@xterm/addon-search';
+import { createFind } from './find';
 import '@xterm/xterm/css/xterm.css';
 
 export const terminalTheme = {
@@ -29,11 +31,13 @@ export function createTerminal(parent: HTMLElement, notice: (message: string) =>
     windowsPty: buildNumber === null ? undefined : { backend: 'conpty', buildNumber }, theme: terminalTheme,
   });
   const fit = new FitAddon(); terminal.loadAddon(fit); terminal.open(parent); void accelerate(terminal);
+  const search = new SearchAddon(); terminal.loadAddon(search); const find = createFind(parent.parentElement ?? parent, terminal, search);
   // Terminal output must not write the OS clipboard through OSC 52.
   terminal.parser.registerOscHandler(52, () => true);
   terminal.attachCustomKeyEventHandler(event => {
     if (event.type !== 'keydown' || event.isComposing || event.getModifierState('AltGraph')) return true;
     if (event.ctrlKey && event.key.toLowerCase() === 'v') return false; // Let the browser deliver a real paste event.
+    if (event.ctrlKey && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'f') { event.preventDefault(); find.open(); return false; }
     if (event.ctrlKey && event.key.toLowerCase() === 'c' && terminal.hasSelection()) {
       event.preventDefault();
       void navigator.clipboard.writeText(terminal.getSelection()).catch(() => notice('Clipboard copy was unavailable.'));
@@ -67,5 +71,5 @@ export function createTerminal(parent: HTMLElement, notice: (message: string) =>
     if(!plainText(text)){const file=[...event.clipboardData?.files??[]].find(f=>f.type.startsWith('image/'));if(file&&canPaste())picture?.(file);return;}
     void pasteText(text).catch(error=>notice(String(error)));
   },true);
-  return { terminal, fit, pasteText };
+  return { terminal, fit, pasteText, find: find.open };
 }

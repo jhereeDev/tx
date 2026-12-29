@@ -191,3 +191,7 @@ dialog[open]{animation:rise .14s ease-out}@keyframes rise{from{opacity:0;transfo
 .workbench:is([data-panel=left],[data-panel=right]):not(.terminal-maximized) #challenge-open>span{display:none}
 .workbench:is([data-panel=left],[data-panel=right]):not(.terminal-maximized) #terminal-handoff>span{display:none}
 .workbench:is([data-panel=left],[data-panel=right]):not(.terminal-maximized) #terminal-handoff .ui-icon{display:inline-block}
+/* The find bar floats over the top right of its terminal. */
+.terminal-pane{position:relative}.terminal-find{position:absolute;top:32px;right:18px;z-index:5;display:flex;align-items:center;gap:4px;padding:4px 6px;background:var(--raised);border:1px solid var(--border);border-radius:6px;max-width:calc(100% - 24px)}
+.terminal-find input{width:170px;min-width:60px;background:var(--bg);border:1px solid var(--border);color:var(--text);padding:3px 7px;font-size:12px}
+.terminal-find [role=status]{font-size:11px;color:var(--yellow);white-space:nowrap}.terminal-find .up .ui-icon{transform:rotate(180deg)}

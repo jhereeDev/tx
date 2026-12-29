@@ -10,7 +10,7 @@ import type {Terminal} from '@xterm/xterm';import type {FitAddon} from '@xterm/a
  * launching: start_terminal was called and has not answered, so the backend may or may not know this id.
  * launched: it answered with success. closing: remove the tab once nothing is left running.
  */
-export type Item={/** The last character they typed. */typed?:string;/** The user typed something here that was not sent yet, as far as TX can tell. */draft?:boolean;/** When they last did anything here. */touched?:number;/** TX itself is typing. */own?:boolean;displayName?:string;pasteText?:(text:string)=>Promise<boolean>;id:number;profile:Profile;host:HTMLElement;term?:Terminal;fit?:FitAddon;starting:boolean;running:boolean;cancelled:boolean;launching?:boolean;launched?:boolean;closing?:boolean;removed?:boolean;workspace:string;stopWarning?:string;cleanupConfirmed?:boolean;cleanupIncomplete?:boolean;stopping?:Promise<boolean>;pending:number;input:Promise<void>;resize:Promise<void>;closed?:string;error?:boolean;status:AgentStatus;title:string;progress?:boolean;used?:boolean;entered?:boolean;resumed?:number;exitCode?:number;conversation?:string};
+export type Item={/** The last character they typed. */typed?:string;/** The user typed something here that was not sent yet, as far as TX can tell. */draft?:boolean;/** When they last did anything here. */touched?:number;/** TX itself is typing. */own?:boolean;/** One message at a time. */delivering?:boolean;displayName?:string;/** Open the find bar. */find?:()=>void;pasteText?:(text:string)=>Promise<boolean>;id:number;profile:Profile;host:HTMLElement;term?:Terminal;fit?:FitAddon;starting:boolean;running:boolean;cancelled:boolean;launching?:boolean;launched?:boolean;closing?:boolean;removed?:boolean;workspace:string;stopWarning?:string;cleanupConfirmed?:boolean;cleanupIncomplete?:boolean;stopping?:Promise<boolean>;pending:number;input:Promise<void>;resize:Promise<void>;closed?:string;error?:boolean;status:AgentStatus;title:string;progress?:boolean;used?:boolean;entered?:boolean;resumed?:number;exitCode?:number;conversation?:string};
 type Hooks={onNewTerminal?:()=>void|Promise<void>;canStart?:()=>boolean;onSplitAccount?:(item:Item)=>Promise<void>;canSplitAccount?:(item:Item)=>boolean;onToggleMaximized?:()=>void;isMaximized?:()=>boolean;panel?:()=>{position:'left'|'right'|'bottom';alignment:'center'|'justify'};onMovePanel?:(position:'left'|'right'|'bottom')=>void;onAlignPanel?:(alignment:'center'|'justify')=>void;onHidePanel?:()=>void;workspace?:()=>string;checkpoint?:(item:Item,text:string)=>void;gridOpened?:()=>void;notice:(message:unknown,error?:boolean)=>void;changed:()=>void;activity:()=>void;confirm:(message:string)=>Promise<boolean>;openFile:(path:string,line?:number)=>void;status?:(item:Item,previous:AgentStatus)=>void;exited?:(item:Item)=>void;reopen?:(item:Item)=>void;conversation?:(item:Item)=>void;picture?:(item:Item,file:File)=>void;openSite?:(url:string)=>void;/** The user pressed Enter in this terminal, outside a question. */asked?:(item:Item)=>Promise<void>|undefined};
 const MAX_INPUT=256*1024;
 /** Drop everything a terminal could act on; an embedded ESC [ 201 ~ would end the paste early. Tabs and line breaks stay. */
@@ -64,6 +64,7 @@ export function createTerminals(host:HTMLElement,tabs:HTMLElement,hooks:Hooks,se
    const selected=item.term?.getSelection()??'';
    entries.push({id:'terminal-copy',label:'Copy',shortcut:'Ctrl+C',enabled:()=>ready()&&!!selected,run:()=>navigator.clipboard.writeText(selected)},
     {id:'terminal-paste',label:'Paste',shortcut:'Ctrl+V',enabled:live,run:async()=>{const text=await navigator.clipboard.readText();if(live())await item.pasteText?.(text);}},
+    {id:'terminal-find',label:'Find…',shortcut:'Ctrl+F',enabled:ready,run:()=>item.find?.()},
     {id:'terminal-select-all',label:'Select All',enabled:ready,run:()=>item.term?.selectAll()});
    if(tab)entries.push({id:'terminal-rename',label:'Rename...',enabled:exists,run:()=>rename(item)});
    entries.push({separator:true},{id:'terminal-clear',label:'Clear',enabled:ready,run:()=>item.term?.clear()},
@@ -188,7 +189,7 @@ export function createTerminals(host:HTMLElement,tabs:HTMLElement,hooks:Hooks,se
   if(items.length===4&&profile.command!=='lazygit'){split='grid';hooks.gridOpened?.();}
   panel.addEventListener('focusin',()=>{if(active!==item.id){active=item.id;render();}});render();
   let timeout:ReturnType<typeof setTimeout>|undefined;let toolsWarning:string|null=null,exitedEarly=false;
-  try{const {createTerminal}=await import('./terminal-view');build??=invoke<number|null>('windows_build_number').catch(e=>{build=undefined;throw e;});const number=await build;if(item.removed)return;const made=createTerminal(body,m=>hooks.notice(m,true),number,hooks.confirm,settings().terminal.scrollback,isAgent(item)?file=>hooks.picture?.(item,file):undefined,()=>!item.removed&&item.running&&!item.starting&&!item.closing&&!item.cancelled);item.term=made.terminal;item.fit=made.fit;item.pasteText=made.pasteText;item.term.onData(data=>input(item,data));
+  try{const {createTerminal}=await import('./terminal-view');build??=invoke<number|null>('windows_build_number').catch(e=>{build=undefined;throw e;});const number=await build;if(item.removed)return;const made=createTerminal(body,m=>hooks.notice(m,true),number,hooks.confirm,settings().terminal.scrollback,isAgent(item)?file=>hooks.picture?.(item,file):undefined,()=>!item.removed&&item.running&&!item.starting&&!item.closing&&!item.cancelled);item.term=made.terminal;item.fit=made.fit;item.pasteText=made.pasteText;item.find=made.find;item.term.onData(data=>input(item,data));
    item.term.onTitleChange(title=>{item.title=title.slice(0,200);
     // TX asks Codex to show its conversation id, so the same conversation can be reopened. Claude reports it through its own hook.
     const id=item.profile.command==='codex'&&!item.profile.login?/\b[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{1,12}/.exec(title)?.[0]:undefined;
@@ -244,19 +245,27 @@ export function createTerminals(host:HTMLElement,tabs:HTMLElement,hooks:Hooks,se
   const item=items.find(t=>t.id===id);if(!item||refusal(item)||item.draft||item.pending||Date.now()-(item.touched??0)<2000)return false;
   updateStatus(item);return item.status==='ready'&&acceptsMessage(bottomRows(item))&&emptyBox(item);
  }
- /** Type a message of another AI and send it, as if its own CLI had taken it. The user allowed that with "AIs can talk". */
- async function deliver(id:number,text:string){
-  const item=items.find(t=>t.id===id),clean=plainText(text);if(!item||!clean.trim()||clean.length>MAX_INPUT-16)return false;
-  if(item.term)await new Promise<void>(done=>item.term!.write('',done));
-  if(!idle(id))return false;
-  const own=(run:()=>void)=>{item.own=true;try{run();}finally{item.own=false;}};
-  own(()=>item.term!.paste(clean));
-  // A CLI may take an Enter that comes too soon for a part of the pasted text.
-  await new Promise(done=>setTimeout(done,400));
-  // A question may have come up meanwhile. This Enter must never answer it.
-  updateStatus(item);
-  if(refusal(item)||item.draft||item.status==='waiting'){hooks.notice(`A message from another AI is in the prompt of ${name(item)}. Press Enter there to send it.`);return true;}
-  own(()=>input(item,'\r'));return true;
+ /**
+  * Type a message and send it for the user, who allowed that with "AIs can talk" or asked TX to go on after a limit.
+  * `refused`: nothing was typed. `pasted`: it stands in the prompt, and the Enter is left to the user.
+  */
+ async function deliver(id:number,text:string,what='A message from another AI',wanted:()=>boolean=()=>true):Promise<'refused'|'pasted'|'sent'>{
+  const item=items.find(t=>t.id===id),clean=plainText(text);if(!item||item.delivering||!clean.trim()||clean.length>MAX_INPUT-16)return'refused';
+  item.delivering=true;
+  try{
+   if(item.term)await new Promise<void>(done=>item.term!.write('',done));
+   if(!wanted()||!idle(id))return'refused';
+   const own=(run:()=>void)=>{item.own=true;try{run();}finally{item.own=false;}},touched=item.touched;
+   own(()=>item.term!.paste(clean));
+   // A CLI may take an Enter that comes too soon for a part of the pasted text. Then TX waits until it sees the message
+   // box: a screen it does not know can be a question. Meanwhile the user may have typed, sent it or called it off, and
+   // this Enter must never answer or repeat anything.
+   const lost=()=>!!refusal(item)||!!item.draft||item.touched!==touched||item.status==='waiting'||item.status==='working'||!wanted();
+   for(let i=0;i<25;i++){await new Promise(done=>setTimeout(done,i?100:400));updateStatus(item);if(lost()||item.status==='ready')break;}
+   if(lost()||item.status!=='ready'){
+    if(!item.removed&&item.status!=='working')hooks.notice(`${what} is in the prompt of ${name(item)}. Press Enter there to send it.`);return'pasted';}
+   own(()=>input(item,'\r'));return'sent';
+  }finally{item.delivering=false;}
  }
  function arrange(mode:'none'|'columns'|'rows'|'grid'){zoom=false;split=mode;if(mode==='grid')hooks.gridOpened?.();items.forEach(t=>t.host.style.flex='1 1 0px');render();}
  return {spawn,insert,idle,deliver,arrange,split:()=>split,discard:(id:number)=>{const item=items.find(t=>t.id===id);if(item&&!item.running&&!item.starting&&item.cleanupConfirmed!==false)discard(item);},
