@@ -223,6 +223,12 @@ pub fn room(base: &Path) -> Result<PathBuf, String> {
     if room.is_none() { *room = Some(create(base, &bridge::new_uuid()?)?); }
     Ok(room.as_ref().map(|r| r.0.clone()).unwrap_or_default())
 }
+/// Whether something waits for this terminal, or was handed over so recently that its AI may not have begun to read it.
+pub fn on_the_way(base: &Path, id: u64) -> bool {
+    let Ok(path) = room(base) else { return false };
+    let since = now().saturating_sub(HANDOVER);
+    with(&path, |room| room.on && room.messages.iter().any(|m| m.to == id && (matches!(m.state, State::Waiting | State::Sending) || m.state == State::Delivered && m.taken > since))).ok().flatten().unwrap_or(false)
+}
 pub fn off() {
     let path = ROOM.lock().ok().and_then(|r| r.as_ref().map(|r| r.0.clone()));
     if let Some(path) = path { let _ = with(&path, Room::off); }

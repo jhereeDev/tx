@@ -155,6 +155,8 @@ export function createChallenge(button:HTMLButtonElement,hooks:Hooks){
   /** Another project is open, or none. */
   changed(){const own=hooks.project();if(own===project)return;project=own;list=[];running=false;given.clear();clearTimeout(timer);dialogClose?.();paint();if(own)void load().then(()=>{if(running)watch();}).catch(()=>{});},
   leave:()=>running?call({action:'stop'}).then(()=>{},()=>{}):Promise.resolve(),
+  /** Its work went on in another terminal. */
+  moved(from:number,to:number){const id=given.get(from);if(id){given.delete(from);given.set(to,id);}},
   /** An AI finished what it was asked. */
   finished(item:Item){const id=given.get(item.id);if(!id)return;if(running||hooks.ready())return;given.delete(item.id);void again(id).catch(e=>hooks.notice(e,true));}};
 }

@@ -53,3 +53,24 @@ test('AIs that finished while the user looked elsewhere stay marked until they w
  await expect(mark).toHaveText('1 finished');await expect(page.locator('#terminal-tabs [data-finished]')).toHaveCount(1);await page.waitForTimeout(7000);await expect(mark).toBeVisible();
  await page.evaluate(()=>{(window as any).focused=true;});await expect(mark).toBeHidden();
 });
+test('what runs in the background is not ended, and TX says so by offering nothing',async({page})=>{
+ await claude(page,'auto');await full(page,{busy:true});await page.waitForTimeout(6500);expect(await started(page)).toHaveLength(1);expect(await calls(page,'stop_terminal')).toHaveLength(0);await expect(page.locator('.pane-fresh')).toHaveCount(0);
+});
+test('switched off or typed while TX reads the handoff: nothing is stopped',async({page})=>{
+ await claude(page,'auto');await page.evaluate(()=>{(window as any).slowText=2500;});await full(page);
+ await expect.poll(async()=>(await calls(page,'terminal_fresh')).some((a:any)=>a.given.action==='text'),{timeout:9000}).toBe(true);
+ await page.evaluate(()=>localStorage.setItem('ax.fresh.v1','off'));await page.waitForTimeout(4000);expect(await calls(page,'stop_terminal')).toHaveLength(0);expect(await started(page)).toHaveLength(1);
+});
+test('switched off while the new session starts: the handoff waits for a click',async({page})=>{
+ await claude(page,'auto');await page.evaluate(()=>{(window as any).firstScreen='\x1b[?2004hstarting';});await full(page);await expect.poll(async()=>(await started(page)).length,{timeout:12000}).toBe(2);
+ await page.evaluate(()=>localStorage.setItem('ax.fresh.v1','off'));await say(page,1,BOX);await page.waitForTimeout(4000);expect(await typed(page)).toBe('');await expect(page.locator('.pane-fresh')).toHaveText('Insert handoff');
+});
+test('two clicks insert the handoff once',async({page})=>{
+ await claude(page);await full(page);await page.evaluate(()=>{(window as any).firstScreen='\x1b[?2004h\x1b[2J\x1b[HDo you trust the files in this folder?\r\n❯ 1. Yes\r\n  2. No\r\n';});await page.locator('.pane-fresh').click({timeout:8000});await expect.poll(async()=>(await started(page)).length,{timeout:8000}).toBe(2);
+ const more=page.locator('.pane-fresh');await expect(more).toHaveText('Insert handoff',{timeout:8000});await say(page,1,BOX);await expect(page.locator('.pane-status')).toHaveText('Ready');await more.evaluate(b=>{(b as HTMLButtonElement).click();(b as HTMLButtonElement).click();});
+ await page.waitForTimeout(3000);expect((await typed(page)).split('HANDOFF TEXT')).toHaveLength(2);
+});
+test('the faint suggestion in an empty message box is not something the user typed',async({page})=>{
+ // Without the focus Claude draws its first letter like normal text.
+ await claude(page);await say(page,0,BOX+'N\x1b[2mext number, please.\x1b[22m');await full(page);await page.locator('.pane-fresh').click({timeout:8000});await expect.poll(async()=>(await started(page)).length,{timeout:8000}).toBe(2);
+});

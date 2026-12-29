@@ -521,7 +521,7 @@ pub fn main_if_requested()->bool{
         return true;
     }
     if mode.as_deref()==Some(std::ffi::OsStr::new("--ax-fresh")){
-        if let Some(answer)=args.next().and_then(|path|crate::terminal_fresh::hook(Path::new(&path),std::io::stdin().lock(),stamp())){println!("{answer}");}
+        if let Some(answer)=args.next().and_then(|path|crate::terminal_fresh::hook(Path::new(&path),std::io::stdin().lock())){println!("{answer}");}
         return true;
     }
     if mode.as_deref()==Some(std::ffi::OsStr::new("--ax-talk-wait")){

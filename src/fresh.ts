@@ -13,9 +13,9 @@ const thousands=(n:number)=>`${Math.round(n/1000)}K`;
  * Continues work in a fresh session before a chat is full. The size and the handoff come from Claude's hooks, so this only
  * looks. Nothing is stopped before TX has the text for the next session, and never while the AI works or the user types.
  */
-export function createFresh(hooks:{sessions:()=>Item[];can:()=>boolean;idle:(id:number)=>boolean;/** Types for the user and sends it. */send:(id:number,text:string)=>Promise<string>;/** Leaves it in the message box. */insert:(id:number,text:string)=>Promise<void>;replace:(item:Item)=>Promise<Item>;moved:(from:number,to:number)=>void;notice:(message:unknown,error?:boolean)=>void;tell:(text:string,tone:'attention'|'done',id:number,action?:{label:string;run:()=>void})=>void}){
+export function createFresh(hooks:{sessions:()=>Item[];can:()=>boolean;idle:(id:number)=>boolean;/** Which project is open. */project:()=>string;/** Types for the user and sends it, as long as `wanted`. */send:(id:number,text:string,wanted:()=>boolean)=>Promise<string>;/** Leaves it in the message box. */insert:(id:number,text:string)=>Promise<void>;/** `prepare` gives the text, or nothing when this may not happen any more. It is asked right before the stop. */replace:(item:Item,prepare:()=>Promise<string|undefined>)=>Promise<{next:Item;text:string}|undefined>;moved:(from:number,to:number)=>void;notice:(message:unknown,error?:boolean)=>void;tell:(text:string,tone:'attention'|'done',id:number,action?:{label:string;run:()=>void})=>void}){
  let views=new Map<number,View>(),busy=false;
- const told=new Map<number,string>(),moving=new Set<number>();
+ const told=new Map<number,string>(),moving=new Set<number>(),placing=new Set<number>();
  /** The text for a session that did not show its message box yet. */
  const waiting=new Map<number,string>();
  const mode=():FreshMode=>{const m=localStorage.getItem(MODE);return m==='off'||m==='auto'?m:'ask';};
@@ -27,31 +27,33 @@ export function createFresh(hooks:{sessions:()=>Item[];can:()=>boolean;idle:(id:
  function paint(){
   for(const t of hooks.sessions()){
    const title=t.host.querySelector<HTMLElement>('.terminal-pane-title'),v=views.get(t.id);if(!title)continue;
-   const parts=v?.parts??1,offered=waiting.has(t.id)?'Insert handoff':v?.ready&&!moving.has(t.id)?'Continue fresh':'';
+   const parts=v?.parts??1,offered=waiting.has(t.id)?'Insert handoff':v?.ready&&!v.busy&&!moving.has(t.id)?'Continue fresh':'';
    if(parts>1){const b=button(title,'pane-part');b.textContent=`Part ${parts}`;b.title='This work went on in a fresh session. Click for the earlier handoffs.';b.onclick=()=>void show(t.id);}else title.querySelector('.pane-part')?.remove();
    if(offered){const b=button(title,'pane-fresh');b.textContent=offered;b.title=waiting.has(t.id)?'Puts the handoff into the message box. You press Enter.':'Opens a fresh session with the saved handoff. You press Enter.';b.onclick=()=>void(waiting.has(t.id)?place(t.id):go(t.id,false));}else title.querySelector('.pane-fresh')?.remove();
   }
  }
- async function place(id:number){const text=waiting.get(id),t=find(id);if(!text||!t)return;try{await hooks.insert(id,text);waiting.delete(id);paint();hooks.notice(`The handoff is in the message box of ${name(t)}. Press Enter to continue.`);}catch(e){hooks.notice(plain(e),true);}}
+ async function place(id:number){const text=waiting.get(id),t=find(id);if(!text||!t||placing.has(id))return;if(!hooks.idle(id)){hooks.notice(`Empty the message box of ${name(t)} first, or answer its question.`,true);return;}placing.add(id);try{await hooks.insert(id,text);waiting.delete(id);paint();hooks.notice(`The handoff is in the message box of ${name(t)}. Press Enter to continue.`);}catch(e){hooks.notice(plain(e),true);}finally{placing.delete(id);}}
  async function go(id:number,auto:boolean){
   const source=find(id);if(!source||moving.has(id))return;
   if(!hooks.can()){if(!auto)hooks.notice('Wait until the project is open.',true);return;}
   if(!hooks.idle(id)){if(!auto)hooks.notice(`${name(source)} is not free. Wait for its answer, and empty its message box.`,true);return;}
-  moving.add(id);paint();
+  moving.add(id);paint();const project=hooks.project(),here=()=>hooks.project()===project&&hooks.can(),wanted=()=>here()&&(!auto||mode()==='auto');
   try{
-   const ready=views.get(id)?.ready,text=await ask<string>({action:'text',id});
-   // The user or another AI may have begun something while TX read the handoff.
-   if(!text||!hooks.idle(id)||views.get(id)?.ready!==ready)return;
-   const next=await hooks.replace(source);waiting.set(next.id,text);views.delete(id);
+   const ready=views.get(id)?.ready,done=await hooks.replace(source,async()=>{
+    const text=await ask<string>({action:'text',id}),v=views.get(id);
+    // Meanwhile the user or another AI may have begun something, or the user switched this off.
+    return text&&wanted()&&ready&&v?.ready===ready&&!v.busy&&hooks.idle(id)?text:undefined;
+   });
+   if(!done)return;const {next,text}=done;waiting.set(next.id,text);views.delete(id);
    await ask({action:'link',from:id,to:next.id}).catch(e=>hooks.notice(`The earlier handoffs will not be listed: ${plain(e)}`,true));
    hooks.moved(id,next.id);void update();
-   const touched=next.touched;for(const until=Date.now()+START;Date.now()<until&&next.running&&!next.removed&&waiting.has(next.id)&&next.touched===touched&&!hooks.idle(next.id);)await new Promise(r=>setTimeout(r,300));
-   if(!next.running||next.removed||!waiting.has(next.id))return;
+   const touched=next.touched;for(const until=Date.now()+START;Date.now()<until&&here()&&next.running&&!next.removed&&waiting.has(next.id)&&next.touched===touched&&!hooks.idle(next.id);)await new Promise(r=>setTimeout(r,300));
+   if(!here()||!next.running||next.removed||!waiting.has(next.id))return;
    if(next.touched!==touched||!hooks.idle(next.id)){paint();hooks.tell(`A fresh session of ${name(next)} is open. Answer its question first, then click “Insert handoff”.`,'attention',next.id);return;}
    if(!auto){await place(next.id);return;}
-   const done=await hooks.send(next.id,text);
-   if(done==='refused'){paint();hooks.tell(`A fresh session of ${name(next)} is open. Click “Insert handoff” there to continue.`,'attention',next.id);return;}
-   waiting.delete(next.id);if(done==='sent')hooks.tell(`${name(next)} went on in a fresh session, because its chat was nearly full.`,'done',next.id,{label:'Handoffs',run:()=>void show(next.id)});
+   if(placing.has(next.id))return;placing.add(next.id);const sent=await hooks.send(next.id,text,wanted).finally(()=>placing.delete(next.id));
+   if(sent==='refused'){paint();hooks.tell(`A fresh session of ${name(next)} is open. Click “Insert handoff” there to continue.`,'attention',next.id);return;}
+   waiting.delete(next.id);if(sent==='sent')hooks.tell(`${name(next)} went on in a fresh session, because its chat was nearly full.`,'done',next.id,{label:'Handoffs',run:()=>void show(next.id)});
   }catch(e){hooks.notice(`No fresh session was started: ${plain(e)}`,true);}
   finally{moving.delete(id);paint();}
  }
@@ -65,7 +67,7 @@ export function createFresh(hooks:{sessions:()=>Item[];can:()=>boolean;idle:(id:
    paint();
    for(const v of list){
     const t=find(v.id);if(!t||moving.has(v.id))continue;
-    if(v.ready&&mode()==='auto')void go(v.id,true);
+    if(v.ready&&!v.busy&&mode()==='auto')void go(v.id,true);
     const state=v.ready?`ready ${v.ready}`:v.missed?'missed':'';if(told.get(v.id)===state)continue;told.set(v.id,state);
     if(v.ready&&mode()!=='auto')hooks.tell(`The chat of ${name(t)} is nearly full (${thousands(v.tokens)} tokens). Its handoff is saved.`,'attention',v.id,{label:'Continue fresh',run:()=>void go(v.id,false)});
     if(v.missed)hooks.tell(`${name(t)} did not save a handoff, so its chat goes on. TX asks again later.`,'attention',v.id);
@@ -77,7 +79,7 @@ export function createFresh(hooks:{sessions:()=>Item[];can:()=>boolean;idle:(id:
   const t=id===undefined?undefined:find(id);if(!t||t.profile.command!=='claude'||!t.running){hooks.notice('Choose a running Claude terminal first.',true);return;}
   if(waiting.has(t.id)){await place(t.id);return;}if(views.get(t.id)?.ready){await go(t.id,false);return;}
   if(!hooks.idle(t.id)){hooks.notice(`${name(t)} is not free. Wait for its answer, and empty its message box.`,true);return;}
-  try{if(mode()==='off')throw Error('Fresh sessions are off. Switch them on in the command list first.');const text=await ask<string>({action:'ask',id:t.id});if(await hooks.send(t.id,text)==='sent')hooks.notice(`${name(t)} writes the handoff. Then you can continue fresh.`);}catch(e){hooks.notice(plain(e),true);}
+  try{if(mode()==='off')throw Error('Fresh sessions are off. Switch them on in the command list first.');const text=await ask<string>({action:'ask',id:t.id});if(await hooks.send(t.id,text,()=>true)==='sent')hooks.notice(`${name(t)} writes the handoff. Then you can continue fresh.`);}catch(e){hooks.notice(plain(e),true);}
  }
  async function show(id:number){
   const t=find(id);if(!t)return;let parts:Part[];try{parts=await ask<Part[]>({action:'parts',id})??[];}catch(e){hooks.notice(plain(e),true);return;}

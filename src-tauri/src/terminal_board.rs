@@ -258,7 +258,8 @@ mod tests {
     #[test]
     fn one_owner_per_task_and_no_silent_takeover() {
         let dir = Temp::new(); let base = dir.0.join("s"); let ws = dir.0.clone();
-        let (a, b) = (config(&ws, 1, "Ana"), config(&ws, 2, "Ben"));
+        // Numbers of its own: other tests run terminals 1 and 2 at the same time.
+        let (a, b) = (config(&ws, 7101, "Ana"), config(&ws, 7102, "Ben"));
         let id = say(&base, &a, "update_task", json!({"title": "Fix cart", "state": "doing", "files": ["src/", ws.join("a.ts")]})).unwrap()["id"].as_u64().unwrap();
         assert!(say(&base, &a, "update_task", json!({"title": "fix CART"})).unwrap_err().contains("already"));
         assert!(say(&base, &b, "update_task", json!({"id": id, "state": "doing"})).unwrap_err().contains("only the user"));

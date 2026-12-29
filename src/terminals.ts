@@ -102,7 +102,11 @@ export function createTerminals(host:HTMLElement,tabs:HTMLElement,hooks:Hooks,se
   for(let y=buffer.baseY+term.rows-1;y>=buffer.baseY;y--){
    const line=buffer.getLine(y),box=/^\s*[│┃]?\s*[❯›>](?=\s|$)/.exec(line?.translateToString(true)??'');if(!line||!box)continue;
    // Beyond the last column a line keeps what was there before the pane became narrower.
-   for(let x=box[0].length;x<Math.min(line.length,term.cols);x++){const cell=line.getCell(x),text=cell?.getChars().trim();if(cell&&text&&!/^[│┃]$/.test(text)&&!cell.isDim()&&!cell.isInverse())return false;}
+   const from=box[0].length,shown=(x:number)=>line.getCell(x)?.getChars().trim();
+   let first=from;while(first<term.cols&&!shown(first))first++;
+   // Without the focus Claude draws the first letter of its faint suggestion like normal text.
+   if(!item.draft&&shown(first+1)&&line.getCell(first+1)?.isDim())first++;else first=from;
+   for(let x=first;x<Math.min(line.length,term.cols);x++){const cell=line.getCell(x),text=cell?.getChars().trim();if(cell&&text&&!/^[│┃]$/.test(text)&&!cell.isDim()&&!cell.isInverse())return false;}
    return true;
   }
   return false;
