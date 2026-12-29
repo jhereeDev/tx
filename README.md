@@ -1,13 +1,13 @@
 # TX
 
-Formerly AX. TX 1.6.2 is available as an experimental Windows preview.
+Formerly AX. TX 1.7.0 is available as an experimental Windows preview.
 
 A Windows coding workspace built around real Claude Code, Codex and Grok terminals.
 Edit files, work in Windows or WSL, and prepare a handoff when switching AI accounts.
 
 **Experimental preview.** The Windows installer is unsigned. TX is not affiliated with OpenAI, Anthropic or xAI. Bring your own installed CLIs and accounts.
 
-[Download the Windows preview](https://github.com/jhereeDev/tx/releases/tag/v1.6.2) · [Install](docs/INSTALL.md) · [Terminal workflow](docs/TERMINALS.md) · [Build from source](docs/DEVELOPMENT.md)
+[Download the Windows preview](https://github.com/jhereeDev/tx/releases/tag/v1.7.0) · [Install](docs/INSTALL.md) · [Terminal workflow](docs/TERMINALS.md) · [Build from source](docs/DEVELOPMENT.md)
 
 ## What it does
 
@@ -17,6 +17,8 @@ Edit files, work in Windows or WSL, and prepare a handoff when switching AI acco
 - **Launch AIs** (F10) opens every AI account you choose in one grid. Each pane shows whether that AI is working, ready or needs your answer.
 - Send selected code to an AI (Ctrl+L), then review its changes side by side and accept or revert each file.
 - Reopen a project with the same terminals and the same AI conversations.
+- Give one task to several AIs, each in its own copy, then compare and bring one in.
+- Watch a project's GitHub builds and hand a failed one to an AI. Give an AI a key through a private file. Search in a terminal (Ctrl+F). Cover names while you record.
 - Right-click menus as in VS Code, for files, tabs and terminals. Put the terminals at the bottom, left or right.
 - Add several Claude, Codex and Grok accounts in a few clicks. Each has one plain choice: **Asks first** or **Works without asking**. New ones work without asking unless you untick it, so use them on projects you trust.
 - **Challenge**: one AI builds, another has to break it with a failing test. TX runs the test itself, and runs the same one again after the fix.

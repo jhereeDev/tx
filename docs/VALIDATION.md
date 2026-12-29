@@ -2,6 +2,16 @@
 
 TX (formerly AX) is an experimental preview, not a production assurance claim.
 
+## TX 1.7.0
+
+One task for several AIs, secrets through a private file, failed GitHub builds, recording mode, find in a terminal, keeping the PC awake, and continuing Codex after a usage limit.
+
+- 340 browser tests with mocked IPC. Linux Rust: 292 core and one integration, seven ignored. Windows Rust: 250 core and seven desktop, four ignored.
+- In the native Windows app with stand-in AIs: find in a terminal, one task for two AIs and the comparison, a secret of two lines and its deletion, a real failed GitHub build with and without a log, and recording mode in the main window.
+- In a WSL project with a real Codex 0.179.0: a secret of two lines reached a file only the user can read, and only its path came into the prompt. Nothing was submitted. The file was gone after the button, and after closing the project. While Codex asked whether to trust the folder, TX inserted nothing.
+- Keep awake: Windows reported a request to stay awake only while a stand-in worked, not before and not after.
+- Not tested: a real usage limit, and so continuing Codex after its reset; one task with several real AIs; updating an installed 1.6.2.
+
 ## TX 1.6.2
 
 AI terminals can build native code again, Settings names the commit a build was made from, and two display fixes.
