@@ -784,7 +784,7 @@ async function keepRunning() {
   away = true;
   try {
     await invoke('hide_window', { label: `TX · ${projectName(root)}${ais ? ` · ${ais} ${ais === 1 ? 'AI' : 'AIs'}` : ''}` });
-    if (!localStorage.getItem('ax.background.v1')) { localStorage.setItem('ax.background.v1', 'shown'); void invoke('notify_user', { title: `${projectName(root)} keeps running`, body: 'Open TX again, or click its icon near the clock, to come back.' }).catch(() => {}); }
+    if (!localStorage.getItem('ax.background.v1') && !recording.on()) { localStorage.setItem('ax.background.v1', 'shown'); void invoke('notify_user', { title: `${projectName(root)} keeps running`, body: 'Open TX again, or click its icon near the clock, to come back.' }).catch(() => {}); }
   } catch (e) { away = false; notice(e, true); }
 }
 if (desktop) {

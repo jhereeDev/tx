@@ -14,3 +14,7 @@ test('names of projects and accounts are covered in the main window, also in too
 test('it stays on after a restart, from the first moment',async({page})=>{
  await opened(page);await toggle(page);await page.reload();await expect(page.locator('body')).toHaveAttribute('data-recording','');await expect(page.locator('#recording')).toBeVisible();expect(await shown(page,['shop'])).toEqual([]);
 });
+test('the Agents pane and the tooltips of a split are covered too',async({page})=>{
+ await opened(page);await page.keyboard.press('F10');await expect(page.locator('.pane-status').last()).toHaveText('Ready');await toggle(page);await page.locator('.pane-focus').first().hover();await expect(page.locator('.pane-focus').first()).not.toHaveAttribute('title',/.+/);
+ await page.locator('#agents-open').click();await expect(page.locator('.agents-account-name').first()).toBeVisible();expect(await shown(page,['fixture','Claude One','Claude Two','Codex One','Codex Two'])).toEqual([]);
+});
