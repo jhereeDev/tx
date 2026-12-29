@@ -3,7 +3,7 @@ import {createDialog} from './ui';
 import type {Item} from './terminals';
 import type {Profile} from './settings';
 import type {Copy} from './copies';
-type Race={task:string;copies:{name:string;ai:string}[]};
+type Race={/** When it began. */at:number;task:string;copies:{name:string;ai:string}[]};
 type Hooks={project:()=>string;ready:()=>string|undefined;room:()=>number;sessions:()=>Item[];ais:()=>Promise<Profile[]>;open:(profile:Profile,copy:string)=>Promise<Item|undefined>;idle:(id:number)=>boolean;type:(id:number,text:string,wanted:()=>boolean)=>Promise<'refused'|'pasted'|'sent'>;copies:()=>void;notice:(message:unknown,error?:boolean)=>void;tell:(text:string,id:number)=>void};
 const KEY='ax.races.v1',MOST=4,WAIT=30*60_000;
 /** What each AI is told besides the task. The dialog shows it. */
@@ -47,11 +47,13 @@ export function createRace(hooks:Hooks){
   const dialog=createDialog({id:'race-dialog',title:'One task, several AIs',description:'Each AI starts on the task at once, in its own copy of your last commit. You compare the results and bring in one. Each uses its own plan.',body,actions:[{id:'race-cancel',label:'Cancel',cancel:true},{id:'race-start',label:'Start',variant:'primary',run:async()=>{
    const text=task.value.trim(),who=chosen(),short=shortName(text);
    if(!text)throw Error('Write the task first.');if(who.length<2)throw Error('Choose at least two AIs.');if(!short)throw Error('Begin the task with a few plain words. They become the name of the copies.');
-   const begun:Race={task:text,copies:[]};let failed='';
+   const begun:Race={at:Date.now(),task:text,copies:[]};let failed='';
    for(const profile of who){
     if(hooks.project()!==own||mark!==generation)return;
     try{
-     const copy=await fresh(own,short,profile.label,begun.copies[0]?.name);begun.copies.push({name:copy,ai:profile.label});keep(own,[...mine(own).filter(r=>r!==begun&&r.copies[0]?.name!==begun.copies[0].name),begun]);
+     const copy=await fresh(own,short,profile.label,begun.copies[0]?.name);begun.copies.push({name:copy,ai:profile.label});
+     // An earlier task whose removed copy had this name must not show the new one.
+     keep(own,[...mine(own).filter(r=>r.at!==begun.at).map(r=>({...r,copies:r.copies.map(c=>c.name===copy?{...c,name:''}:c)})),begun]);
      // It stays as a copy of that project, but nothing opens in another one.
      if(hooks.project()!==own||mark!==generation)return;
      const item=await hooks.open(profile,copy);if(hooks.project()!==own||mark!==generation)return;if(!item?.running)throw Error('its terminal did not open');waiting.set(item.id,{text:`${text}\n\n${NOTE}`,since:Date.now()});
@@ -72,7 +74,7 @@ export function createRace(hooks:Hooks){
    const now=++turn,race=all[Number(pick.value)];
    try{
     const found=await call<Copy[]>(own,{action:'list'}),cards=await Promise.all(race.copies.map(async({name,ai})=>{
-     const card=node('article','','copy-card'),copy=(Array.isArray(found)?found:[]).find(c=>c.name===name);card.dataset.copy=name;card.append(node('strong',ai));
+     const card=node('article','','copy-card'),copy=(Array.isArray(found)?found:[]).find(c=>c.name===name);card.dataset.copy=name;/* An empty name belongs to a copy whose name was used again. */card.append(node('strong',ai));
      if(!copy||copy.missing){card.append(node('p','Its copy was removed.'));return card;}
      const live=hooks.sessions().find(t=>t.running&&t.profile.copy===name),seen=copy.files.length||copy.open.length?await call<{text:string;cut:boolean}>(own,{action:'diff',name}):{text:'',cut:false},lines=seen.text.split('\n');
      const added=lines.filter(l=>l[0]==='+'&&!l.startsWith('+++')).length,gone=lines.filter(l=>l[0]==='-'&&!l.startsWith('---')).length,files=new Set([...copy.files,...copy.open.map(l=>l.slice(3))]).size;
