@@ -30,8 +30,8 @@ Claude reports its conversation through a hook that TX passes for that launch on
 
 - One exchange ends after six messages in total. Pressing Enter in a terminal starts a new one.
 - TX never types into a terminal. Claude is woken by a hook that TX passes for that launch; Codex receives messages through `codex queue`.
-- **Grok cannot be woken.** It reads its messages at the end of its next answer, so ask it something to pass them on. TX tells the sender and shows it under **Messages**.
-- A message waits while the receiver is asking you something, and for Codex also while it is working. A new Codex terminal takes messages only after you have sent it a first prompt; TX tells the sender, and shows you which terminal needs one. A message not delivered within 30 minutes is dropped.
+- **An idle AI starts on a message by itself.** Grok, and a Codex without a conversation, cannot be reached from outside, so TX types the message into their terminal and presses Enter. It does that only while **AIs can talk** is on, the AI is idle, and you have nothing typed there. Otherwise the message waits and TX tells you.
+- A message waits while the receiver is asking you something, and for Codex also while it is working. A message not delivered within 30 minutes is dropped.
 - Switching off cancels waiting messages. It does not stop an AI that is already working, and a message Codex was taking at that moment may still arrive.
 - AIs in bypass mode take part. A message from one AI can then make another edit files or run commands without asking you.
 - Messages use your subscriptions like any prompt. They stay on this computer and are deleted after the window closes.

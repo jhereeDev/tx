@@ -4,11 +4,13 @@ TX (formerly AX) is an experimental preview, not a production assurance claim.
 
 ## TX 1.6.1
 
-Two fixes. An AI that writes to a Codex terminal without a conversation is told that the message waits for the user's first prompt there, and TX tells the user which terminal needs one. The Team count also follows the board in a window without running AIs.
+Messages between AIs no longer need a first prompt from the user, and the Team count follows the board in a window without running AIs.
 
-- 285 browser tests with mocked IPC. Linux Rust: 283 core, seven ignored. Windows Rust: 243 core and seven desktop, four ignored.
-- Native Windows app with stand-in CLIs: the sender and the user were told, nothing was delivered before the first prompt, the message arrived after it, and later messages were reported as sent.
-- Not tested: the 1.6.1 installer, two real windows of one project side by side, and this fix with a real Codex.
+- 286 browser tests with mocked IPC. Linux Rust: 283 core, seven ignored. Windows Rust: 243 core and seven desktop, four ignored.
+- Real Codex 0.179.0 and real Grok 2.0.25 in the native Windows app, both freshly opened and with nothing typed in them: each took a message from a stand-in Claude, worked on it and answered through TX.
+- TX types a message only while AIs can talk is on, the AI is idle and nothing is typed there. Browser tests cover a half-written prompt, a question on the screen, an answer of one key, and that the Enter of TX does not renew the message limit.
+- Limits: TX judges from the screen whether an AI is idle. If the user types in the 0.4 seconds between the message and its Enter, TX leaves the Enter to them.
+- Not tested: two real windows of one project side by side, and this in a WSL project.
 
 ## TX 1.6.0
 
@@ -18,7 +20,7 @@ Grok as a third AI, one plain permission choice, right-click menus and a movable
 - Real Grok 2.0.25 in the native Windows app, beside a fake Codex: its folder question showed as Needs you, it used the TX tools, read a message at the end of its answer and replied through TX, and came back in the same conversation after a restart.
 - Grok's permission rule for the TX command, checked with the real CLI outside the app: the command alone ran, also with an apostrophe and a list in its arguments. With `;`, `&&`, a line break, a pipe, a redirect or `$(…)` added, Grok asked instead of running it.
 - Menus in the native Windows app with real files, on a Windows and on a WSL project: copy, paste, cut, a free name beside the original, a shell opened in a folder, Reveal in File Explorer, the clipboard, and the panel on the right and at full width.
-- Limits: that Grok has read a message is not confirmed by Grok; TX marks it when it has handed it over. Grok cannot be woken.
+- Limits: that Grok has read a message is not confirmed by Grok; TX marks it when it has handed it over.
 - The author installed 1.6.0 on his own PC. Claude Code, Codex and Grok, all working without asking, exchanged messages there with real accounts.
 - Known issue: a new Codex terminal receives messages from other AIs only after a first message from the user, and the sending AI is not told this.
 - Not tested: Grok in WSL, a separate Grok sign-in, and a real Grok limit.

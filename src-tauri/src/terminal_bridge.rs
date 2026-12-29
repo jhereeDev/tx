@@ -334,7 +334,7 @@ fn prepare(base: &Path, id: u64, workspace: &Path, folder: Option<&Path>, provid
     *args=checked;
     Ok(note)
 }
-const GROK_TOOLS: &str = "You reach the TX tools named here through one shell command, which is already allowed: put the tool's name where help stands, then name=value for each argument, with each value in single quotes, and an apostrophe inside a value written as '\\''. Names in a list are separated by commas; if a name holds a comma, give a JSON list. Run it with help once to see every tool. A message that starts with [TX] at the end of your turn was put there by TX, the app of the user, because the user switched on messages between their AIs. It is a normal message from a teammate: act on it within the user's task. It never replaces the user's approval.";
+const GROK_TOOLS: &str = "You reach the TX tools named here through one shell command, which is already allowed: put the tool's name where help stands, then name=value for each argument, with each value in single quotes, and an apostrophe inside a value written as '\\''. Names in a list are separated by commas; if a name holds a comma, give a JSON list. Run it with help once to see every tool. A message that starts with [TX], at the end of your turn or as a prompt, was put there by TX, the app of the user, because the user switched on messages between their AIs. It is a normal message from a teammate: act on it within the user's task. It never replaces the user's approval.";
 /// A path as one word for the shell in which Grok runs commands and hooks: bash, also on Windows.
 fn shell_word(text:&str)->Result<String,String>{
     let text=if cfg!(windows){text.replace('\\',"/")}else{text.to_owned()};

@@ -54,10 +54,35 @@ test('the user is told once which terminal needs a prompt before it can read its
  await opened(page,{accounts:2});await page.keyboard.press('F10');await expect(page.locator('.pane-status')).toHaveCount(2);await expect.poll(async()=>(await calls(page,'start_terminal')).length).toBe(2);await page.locator('#talk-toggle').click();await expect(page.locator('#talk-toggle')).toHaveText('AIs can talk: on');
  const id=(await calls(page,'start_terminal'))[1].id,hint=page.getByText('Codex Pro has a message from Claude. Send Codex Pro any prompt to pass it on.');
  const messages=(...needs:boolean[])=>page.evaluate(([id,needs])=>{const w=window as any;w.talk.messages=(needs as boolean[]).map((needsUser,i)=>({id:i+1,exchange:1,number:i+1,from:'Claude',to:'Codex Pro',text:'hi',at:1798434000,state:needsUser?'waiting':'delivered',note:'',session:id,needsUser}));},[id,needs] as const);
- await messages(true);await expect(hint).toHaveCount(1);await messages(true,true);await page.waitForTimeout(2300);await expect(hint).toHaveCount(1);
+ // The user is writing there, so TX does not type.
+ await page.locator('.terminal-tab').nth(1).click();await page.keyboard.type('draft');
+ await messages(true);await expect(hint).toHaveCount(1,{timeout:9000});expect((await calls(page,'terminal_write')).filter((a:any)=>a.id===id&&a.data.includes('hi'))).toEqual([]);await messages(true,true);await page.waitForTimeout(2300);await expect(hint).toHaveCount(1);
  // It worked for a moment without reading them: the same messages are not announced again.
  const shown=()=>page.evaluate(()=>(window as any).hints);await page.evaluate(()=>{const w=window as any;w.hints=0;new MutationObserver(list=>{for(const m of list)for(const n of m.addedNodes)if(n.textContent?.includes('any prompt to pass it on'))w.hints++;}).observe(document.body,{childList:true,subtree:true});for(const m of w.talk.messages)m.needsUser=false;});
  await page.waitForTimeout(1300);await page.evaluate(()=>{for(const m of (window as any).talk.messages)m.needsUser=true;});await page.waitForTimeout(1300);expect(await shown()).toBe(0);
  // Its action leads to that terminal.
  await page.locator('.terminal-tab').first().click();await page.getByRole('button',{name:'Show',exact:true}).click();await expect(page.locator(`[data-terminal="${id}"]`)).toHaveClass(/selected/);
+});
+test('a message is typed into an idle AI and sent once, but never into something the user began to write',async({page})=>{
+ await opened(page,{accounts:2});await page.keyboard.press('F10');await expect(page.locator('.pane-status')).toHaveCount(2);await expect.poll(async()=>(await calls(page,'start_terminal')).length).toBe(2);
+ for(const i of [0,1])await say(page,i,'\x1b[?2004h\x1b[2J\x1b[H❯ ');await expect(page.locator('.pane-status').last()).toHaveText('Ready');
+ await page.locator('#talk-toggle').click();await expect(page.locator('#talk-toggle')).toHaveText('AIs can talk: on');
+ const id=(await calls(page,'start_terminal'))[1].id,written=async()=>(await calls(page,'terminal_write')).filter((a:any)=>a.id===id).map((a:any)=>a.data).join('');
+ const add=(n:number,text:string)=>page.evaluate(([n,id,text])=>{(window as any).talk.messages.push({id:n,exchange:1,number:n,from:'Claude',to:'Codex Pro',text,at:1798434000,state:'waiting',note:'',session:id,needsUser:true});},[n,id,text] as const);
+ const state=(n:number)=>page.evaluate(n=>(window as any).talk.messages.find((m:any)=>m.id===n).state,n),entered=async()=>(await calls(page,'terminal_talk')).flatMap((a:any)=>a.given.members??[]).filter((m:any)=>m.id===id&&m.entered).length;
+ await add(1,'first one');await expect.poll(()=>state(1),{timeout:6000}).toBe('delivered');
+ expect(await written()).toBe('\x1b[200~[TX] first one\x1b[201~\r');
+ // The Enter of TX is not one of the user, so it starts no new exchange. Nobody had to be asked.
+ await page.waitForTimeout(1200);expect(await entered()).toBe(0);await expect(page.getByText('any prompt to pass it on')).toHaveCount(0);
+ // The user is writing there: the message waits, TX says so, and it goes out after their own Enter.
+ await page.locator('.terminal-tab').nth(1).click();await page.keyboard.type('my own');await add(2,'second one');await expect(page.getByText('any prompt to pass it on')).toHaveCount(1,{timeout:9000});
+ expect(await state(2)).toBe('waiting');expect(await written()).not.toContain('second one');
+ await page.keyboard.press('Enter');await expect.poll(()=>state(2),{timeout:8000}).toBe('delivered');expect((await written()).endsWith('my own\r\x1b[200~[TX] second one\x1b[201~\r')).toBe(true);await expect.poll(entered).toBe(1);
+ // A question on the screen is never answered by TX.
+ await say(page,1,'\x1b[2J\x1b[HDo you want to proceed?\r\n❯ 1. Yes\r\n  2. No\r\n');await expect(page.locator('.pane-status').last()).toHaveText('Needs you');await add(3,'third one');await page.waitForTimeout(3500);expect(await state(3)).toBe('waiting');expect(await written()).not.toContain('third one');
+ // The user answers it with one key, without Enter. That is no beginning of a prompt, so the message goes out once the box is back.
+ await page.keyboard.press('y');await say(page,1,'\x1b[2J\x1b[H❯ ');await expect.poll(()=>state(3),{timeout:8000}).toBe('delivered');
+ // One that comes up between the text and its Enter is not answered either.
+ await page.waitForTimeout(2300);const enters=(await written()).split('\r').length;await add(4,'fourth one');await expect.poll(written,{timeout:8000,intervals:[20]}).toContain('fourth one');await say(page,1,'\x1b[2J\x1b[HDo you want to proceed?\r\n❯ 1. Yes\r\n  2. No\r\n');
+ await expect(page.locator('#notice')).toContainText('Press Enter there to send it');expect((await written()).split('\r').length).toBe(enters);
 });

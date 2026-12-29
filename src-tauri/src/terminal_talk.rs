@@ -60,9 +60,7 @@ impl Room {
         let name = self.known.iter().find(|k| k.0 == id).map_or("", |k| &k.1);
         if self.known.iter().filter(|k| k.1.eq_ignore_ascii_case(name)).count() > 1 { format!("{name} ({})", self.address(id)) } else { name.into() }
     }
-    /// The answer for the sender. For a Codex terminal also the one to give when it has no conversation yet, which is
-    /// looked up afterwards, because that can take a while and everybody waits for this room.
-    fn send(&mut self, from: u64, to: &str, text: &str) -> Result<(String, Option<(u64, String)>), String> {
+    fn send(&mut self, from: u64, to: &str, text: &str) -> Result<String, String> {
         let sender = self.member(from)?.clone();
         let limited = |room: &Room, id: u64| room.members.iter().find(|m| m.id == id).and_then(|m| m.limited);
         // A name counts only if one terminal ever had it, so a message never moves to a newer one with that name.
@@ -89,13 +87,9 @@ impl Room {
             self.messages.remove(at);
         }
         if let Some(until) = limited(self, target) {
-            return Ok((format!("{} has reached its usage limit. TX delivers this message (message {number} of {MAX_EXCHANGE} in this exchange) after the reset, in about {} minutes, if it is still open then. Go on without it or tell the user.", self.name(target), until.saturating_sub(now()).div_ceil(60)), None));
+            return Ok(format!("{} has reached its usage limit. TX delivers this message (message {number} of {MAX_EXCHANGE} in this exchange) after the reset, in about {} minutes, if it is still open then. Go on without it or tell the user.", self.name(target), until.saturating_sub(now()).div_ceil(60)));
         }
-        if self.members.iter().any(|m| m.id == target && m.provider == "grok" && m.status != "working") {
-            return Ok((format!("Left for {} (message {number} of {MAX_EXCHANGE} in this exchange). Grok cannot be woken: it reads this at the end of its next answer, so the user has to ask it something first. Tell the user, and do not wait.", self.name(target)), None));
-        }
-        let codex = self.members.iter().any(|m| m.id == target && m.provider == "codex").then(|| (target, format!("Left for {} (message {number} of {MAX_EXCHANGE} in this exchange). It is not delivered yet: TX finds no conversation in this Codex terminal, and it takes messages only after the user has sent it a first prompt there. Tell the user, and do not wait.", self.name(target))));
-        Ok((format!("Sent to {} (message {number} of {MAX_EXCHANGE} in this exchange). A reply arrives by itself as a new message, so finish your turn instead of waiting or checking repeatedly.", self.name(target)), codex))
+        Ok(format!("Sent to {} (message {number} of {MAX_EXCHANGE} in this exchange). TX passes it on as soon as that AI is free. A reply arrives by itself as a new message, so finish your turn instead of waiting or checking repeatedly.", self.name(target)))
     }
     /// Everything waiting for one terminal, as one text. The receiver now works in the newest of those exchanges, so
     /// what it sends next counts there. Only the user's Enter makes a new one, so AIs alone cannot renew their limit.
@@ -126,6 +120,20 @@ impl Room {
     }
 }
 
+impl Room {
+    /// The messages for an idle terminal that cannot be reached in any other way. The window types them there.
+    fn type_in(&mut self, id: u64) -> Option<String> {
+        self.waits_for_prompt(id).then(|| self.take(id, State::Sending))?.map(|(_, text)| text)
+    }
+    fn typed(&mut self, id: u64, done: bool) {
+        for m in self.messages.iter_mut().filter(|m| m.to == id && m.state == State::Sending) { m.state = if done { State::Delivered } else { State::Waiting }; }
+    }
+    /// Codex without a conversation, or a Grok that has ended its answer: only a prompt in its terminal passes them on.
+    fn waits_for_prompt(&self, id: u64) -> bool {
+        self.members.iter().any(|x| x.id == id && x.limited.is_none() && x.status == "ready"
+            && self.messages.iter().any(|m| m.to == id && m.state == State::Waiting && (m.held || x.provider == "grok")))
+    }
+}
 impl Message {
     fn drop_notice(&mut self) { self.state = State::Cancelled; self.note = "Not needed any more: something else was started there.".into(); }
 }
@@ -221,7 +229,11 @@ pub fn off() {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Sync { #[serde(default)] on: Option<bool>, #[serde(default)] members: Vec<Seen> }
+pub struct Sync { #[serde(default)] on: Option<bool>, #[serde(default)] members: Vec<Seen>,
+    /** The window can type into this idle terminal now, and asks for what waits there. */ #[serde(default)] take: Option<u64>,
+    /** Whether it could type what it took. */ #[serde(default)] typed: Option<Typed> }
+#[derive(Deserialize)]
+struct Typed { id: u64, done: bool }
 /// `entered`: the user pressed Enter in that terminal since the last call, outside a question.
 #[derive(Deserialize)]
 struct Seen { id: u64, name: String, status: String, #[serde(default)] entered: bool }
@@ -233,7 +245,15 @@ pub fn sync(base: &Path, workspace: &Path, given: Sync) -> Result<Value, String>
         .filter_map(|m| bridge::config(base, m.id).filter(|c| c.workspace == workspace).map(|c| (m, c.provider))).collect();
     let sessions: Vec<_> = seen.iter().filter_map(|(m, _)| Some((m.id, bridge::config(base, m.id)?))).collect();
     let limits: Vec<_> = crate::terminal_usage::known(base, &sessions, now()).into_iter().map(|k| (k.id, k.until, k.cut)).collect();
-    let view = with(&path, |room| { update(room, &workspace, given.on, seen); room.limits(&limits); view(room) })?.ok_or("TX lost its message room. Reopen the project.")?;
+    let view = with(&path, |room| {
+        update(room, &workspace, given.on, seen);
+        room.limits(&limits);
+        if let Some(typed) = given.typed { room.typed(typed.id, typed.done); }
+        let text = given.take.and_then(|id| room.type_in(id));
+        let mut view = view(room);
+        view["take"] = json!(text);
+        view
+    })?.ok_or("TX lost its message room. Reopen the project.")?;
     if view["on"] == true && !PUMP.swap(true, Ordering::AcqRel) {
         let base = base.to_path_buf();
         std::thread::spawn(move || {
@@ -268,10 +288,10 @@ fn update(room: &mut Room, workspace: &Path, on: Option<bool>, seen: Vec<(Seen, 
         room.members = members;
         let open: Vec<u64> = room.members.iter().map(|m| m.id).collect();
         room.close(|m| !open.contains(&m.to), State::Failed, "That terminal was closed.");
-        for member in room.members.iter().filter(|m| m.provider == "grok") {
-            // Grok ends a hook after 15 seconds. One that was stopped halfway has given nothing.
-            for m in room.messages.iter_mut().filter(|m| m.to == member.id && m.state == State::Sending && m.taken + HANDOVER < now()) { m.state = State::Waiting; }
-            for m in room.messages.iter_mut().filter(|m| m.to == member.id && m.state == State::Waiting) { m.note = "Grok reads this at the end of its next answer. Ask it something to pass it on.".into(); }
+        // Grok ends a hook after 15 seconds, and typing takes less than one. What was stopped halfway has given nothing.
+        for member in &room.members {
+            for m in room.messages.iter_mut().filter(|m| m.to == member.id && (m.held || member.provider == "grok") && m.state == State::Sending && m.taken + HANDOVER < now()) { m.state = State::Waiting; }
+            for m in room.messages.iter_mut().filter(|m| m.to == member.id && member.provider == "grok" && m.state == State::Waiting) { m.note = "Grok gets this at the end of its answer, or when it is idle and nothing is typed there.".into(); }
         }
         let oldest = now().saturating_sub(EXPIRES);
         let held: Vec<u64> = room.members.iter().filter(|m| m.limited.is_some()).map(|m| m.id).collect();
@@ -281,8 +301,8 @@ fn update(room: &mut Room, workspace: &Path, on: Option<bool>, seen: Vec<(Seen, 
 }
 fn view(room: &Room) -> Value {
     json!({"on": room.on, "limit": MAX_EXCHANGE, "messages": room.messages.iter().map(|m| json!({"id": m.id, "exchange": m.exchange, "number": m.number, "from": m.from_name, "to": m.to_name, "text": m.text, "at": m.at, "state": m.state, "note": m.note, "session": m.to,
-        // It waits for the user: only a prompt from them there passes it on.
-        "needsUser": m.state == State::Waiting && room.members.iter().any(|x| x.id == m.to && x.limited.is_none() && (m.held || x.provider == "grok") && matches!(x.status.as_str(), "ready" | "unknown"))})).collect::<Vec<_>>()})
+        // Only a prompt in that terminal passes it on. TX types it, or the user has to when something is in the way.
+        "needsUser": m.state == State::Waiting && room.waits_for_prompt(m.to)})).collect::<Vec<_>>()})
 }
 /// Hand waiting messages to Codex terminals. A busy one is left alone, so switching off can still cancel.
 fn pump(base: &Path, path: &Path) {
@@ -290,7 +310,7 @@ fn pump(base: &Path, path: &Path) {
     for id in waiting.ok().flatten().unwrap_or_default() {
         let Some(config) = bridge::config(base, id) else { continue };
         let Some(thread) = bridge::conversation(base, id) else {
-            let _ = with(path, |room| for m in room.messages.iter_mut().filter(|m| m.to == id && m.state == State::Waiting) { m.note = "Codex takes messages once you have sent it a first one.".into(); m.held = true; });
+            let _ = with(path, |room| for m in room.messages.iter_mut().filter(|m| m.to == id && m.state == State::Waiting) { m.note = "Codex has no conversation yet. TX types this when it is idle and nothing is typed there.".into(); m.held = true; });
             continue;
         };
         // Also while it is still working on that first one, so nobody is asked for another.
@@ -352,21 +372,13 @@ pub fn tools() -> Vec<Value> { vec![
     json!({"name":"message_ai","description":"Send a message to another open AI. `to` is its id from list_ais, such as ai-2. Use it for example to share a finding, ask a question or agree who edits which files. It sees only what you write. Its reply arrives by itself as a new message. An exchange ends after six messages in total, so make each one count. Never send secrets.","inputSchema":{"type":"object","properties":{"to":{"type":"string"},"message":{"type":"string"}},"required":["to","message"],"additionalProperties":false}}),
     json!({"name":"read_messages","description":"Read messages from other AIs that have not reached you yet. Usually unnecessary, because they arrive by themselves.","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}),
 ] }
-/// The same check the pump makes before it delivers.
-fn fresh(room: &Path, id: u64) -> bool {
-    room.parent().and_then(Path::parent).is_some_and(|base| bridge::config(base, id).is_some() && bridge::conversation(base, id).is_none())
-}
 /// Runs in the tool process of one terminal, which is therefore the sender.
 pub fn call(config: &Config, name: &str, args: &Value) -> Result<String, String> {
     let path = config.room.as_ref().ok_or(OFF)?;
     let me = config.session;
-    if name == "message_ai" {
-        let (to, text) = (args["to"].as_str().ok_or("Give the id of the AI to message.")?, args["message"].as_str().ok_or("Write a message.")?);
-        let (sent, codex) = with(path, |room| room.send(me, to, text))?.ok_or(OFF)??;
-        return Ok(codex.filter(|(id, _)| fresh(path, *id)).map_or(sent, |(_, held)| held));
-    }
     with(path, |room| match name {
         "list_ais" => { room.member(me)?; Ok(json!(room.members.iter().filter(|m| m.id != me).map(|m| json!({"id": room.address(m.id), "name": room.name(m.id), "provider": m.provider, "status": if m.limited.is_some() { "usage limit reached" } else { &m.status }, "limit_resets_in_minutes": m.limited.map(|t| t.saturating_sub(now()).div_ceil(60))})).collect::<Vec<_>>()).to_string()) }
+        "message_ai" => room.send(me, args["to"].as_str().ok_or("Give the id of the AI to message.")?, args["message"].as_str().ok_or("Write a message.")?),
         _ => { room.member(me)?; Ok(room.take(me, State::Delivered).map_or("No new messages.".into(), |(_, text)| text)) }
     })?.ok_or(OFF)?
 }
@@ -419,32 +431,48 @@ mod tests {
     fn take(path: &Path, id: u64) -> Option<String> { with(path, |r| r.take(id, State::Delivered)).unwrap().unwrap().map(|t| t.1) }
 
     #[test]
-    fn a_sender_learns_that_a_new_codex_terminal_needs_its_first_prompt() {
-        let (base, path, owner) = fixture("fresh");
-        let codex = |status: &str| { let mut all = vec![seen(1, "A", "ready", false), seen(2, "B", status, false)]; all[1].1 = "codex".into(); all };
-        on(&path, codex("ready"));
+    fn an_ai_that_cannot_be_reached_gets_its_messages_typed() {
+        let (base, path, owner) = fixture("typed");
+        let two = |provider: &str, status: &str| { let mut all = vec![seen(1, "A", "ready", false), seen(2, "B", status, false)]; all[1].1 = provider.into(); all };
+        let type_in = || with(&path, |r| r.type_in(2)).unwrap().unwrap();
+        let state = |at: usize| with(&path, |r| r.messages[at].state).unwrap().unwrap();
+        on(&path, two("codex", "ready"));
         // Its configuration as the terminal bridge writes it, without a conversation.
         let place = base.join("2");
         fs::create_dir_all(&place).unwrap();
         fs::write(place.join("session.json"), json!({"workspace": "/p", "session": 2, "peers": [], "provider": "codex"}).to_string()).unwrap();
-        assert!(bridge::config(&base, 2).is_some(), "the bridge keeps it elsewhere now");
-        let told = send(&path, 1, "B").unwrap();
-        assert!(told.starts_with("Left for B") && told.contains("first prompt") && !told.contains("arrives by itself"), "{told}");
-        assert_eq!(on(&path, codex("ready"))["messages"][0]["needsUser"], false);
+        send(&path, 1, "B").unwrap();
+        // Not before the pump has found that there is no other way.
+        assert!(type_in().is_none());
         pump(&base, &path);
-        let view = on(&path, codex("ready"));
+        let view = on(&path, two("codex", "ready"));
         assert_eq!((&view["messages"][0]["needsUser"], &view["messages"][0]["session"]), (&json!(true), &json!(2)));
-        for busy in ["working", "waiting", "starting"] { assert_eq!(on(&path, codex(busy))["messages"][0]["needsUser"], false, "{busy}"); }
-        // Its conversation appears while it works on the first prompt: from then on nobody is asked for another one.
-        bridge::remember(&place, "01a2bb0d-425b-7ef2-91ad-1889f85deec8");
-        assert!(!super::fresh(&path, 2));
+        for busy in ["working", "waiting", "starting", "unknown"] { on(&path, two("codex", busy)); assert!(type_in().is_none(), "{busy}"); }
+        on(&path, two("codex", "ready"));
+        assert!(type_in().unwrap().contains("Message 1 of 6 from A"));
+        assert!(type_in().is_none() && state(0) == State::Sending);
+        // Something was in the way: it keeps waiting. Then it is typed, once.
+        with(&path, |r| r.typed(2, false)).unwrap();
+        assert_eq!(state(0), State::Waiting);
+        assert!(type_in().is_some());
+        with(&path, |r| r.typed(2, true)).unwrap();
+        assert!(state(0) == State::Delivered && type_in().is_none());
+        // What it sends now counts in the same exchange: TX pressing Enter does not renew the limit.
+        assert!(send(&path, 2, "A").unwrap().contains("message 2 of 6"));
+        // With a conversation the pump delivers, and nothing is typed.
+        send(&path, 1, "B").unwrap();
         pump(&base, &path);
-        let view = on(&path, codex("ready"));
-        assert_eq!((&view["messages"][0]["needsUser"], &view["messages"][0]["note"], &view["messages"][0]["state"]), (&json!(false), &json!(""), &json!("waiting")));
-        assert!(send(&path, 1, "B").unwrap().starts_with("Sent to B"));
-        // Another kind of AI is not held up by this.
-        on(&path, vec![seen(1, "A", "ready", false), seen(2, "B", "ready", false)]);
-        assert!(send(&path, 1, "B").unwrap().starts_with("Sent to B"));
+        bridge::remember(&place, "01a2bb0d-425b-7ef2-91ad-1889f85deec8");
+        on(&path, two("codex", "working"));
+        pump(&base, &path);
+        on(&path, two("codex", "ready"));
+        assert!(type_in().is_none() && state(2) == State::Waiting);
+        // An idle Grok has no other way either. Claude has.
+        on(&path, two("grok", "ready"));
+        assert!(type_in().is_some());
+        with(&path, |r| { r.messages[2].state = State::Waiting; r.messages[2].held = false; }).unwrap();
+        on(&path, two("claude", "ready"));
+        assert!(type_in().is_none());
         drop(owner);
         fs::remove_dir_all(base).unwrap();
     }
