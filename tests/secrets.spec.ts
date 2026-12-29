@@ -1,5 +1,5 @@
 import {expect,test,type Page} from '@playwright/test';
-import {calls,opened} from './shell-fixture';
+import {boot,calls,opened} from './shell-fixture';
 const VALUE='made-up-value-123';
 const show=async(page:Page)=>{await page.keyboard.press('Control+Shift+P');await page.keyboard.type('Give an AI a secret');await page.keyboard.press('Enter');return page.locator('#secret-dialog');};
 const written=async(page:Page)=>(await calls(page,'terminal_write')).map((a:any)=>a.data).join('');
@@ -20,4 +20,9 @@ test('a failure keeps the dialog and types nothing',async({page})=>{
 test('the files go with the project, and on request',async({page})=>{
  await opened(page,{accounts:1});expect(await given(page)).toEqual([{sweep:true}]);await page.keyboard.press('F10');await expect(page.locator('.pane-status')).toHaveText('Ready');const dialog=await show(page);await dialog.locator('#secret-forget').click();await expect(page.locator('#notice')).toContainText('All secret files of this project are deleted');expect((await given(page)).at(-1)).toEqual({forget:true});
  await page.locator('.terminal-tab').first().waitFor();await page.evaluate(()=>document.getElementById('close-project')!.click());const ask=page.locator('dialog[open]');await ask.getByRole('button',{name:/stop|close/i}).first().click();await expect(page.locator('#workspace-name')).toContainText('No folder');expect((await given(page)).filter((g:any)=>g.forget)).toHaveLength(2);
+});
+test('old files also go after a crash recovery and while a project stays open',async({page})=>{
+ await page.clock.install();await boot(page,{recovery:JSON.stringify({version:1,root:'C:\\fixture',active:'file:a.ts',tabs:[{path:'a.ts',text:'const a = 9;',baseline:'const a = 1;\nconst b = 2;\n',dirty:true}]})});
+ await page.locator('#restore-yes').click();await expect(page.locator('#workspace-name')).toContainText('fixture');await expect.poll(()=>given(page)).toEqual([{sweep:true}]);
+ await page.clock.fastForward(3601_000);await expect.poll(async()=>(await given(page)).length).toBeGreaterThan(1);
 });

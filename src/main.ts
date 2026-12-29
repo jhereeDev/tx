@@ -1081,7 +1081,7 @@ async function initialize() {
     try{
       const opened=await invoke<string>('open_workspace',{path:saved.root});
       if(closing)return;
-      root=opened;renderProfiles(appSettings.get());directory='';showProject();void loadAccountProfiles();
+      root=opened;secrets.sweep();renderProfiles(appSettings.get());directory='';showProject();void loadAccountProfiles();
       const source=await ensureEditor(); if(closing)return;
       for(const tab of saved.tabs){
         if(tab.dirty){
@@ -1437,4 +1437,4 @@ function renderWelcome(){
  for(const p of items){const b=document.createElement('button');b.className='recent-project';const name=document.createElement('strong'),place=document.createElement('span');name.textContent=projectName(p.path);place.textContent=projectPlace(p.path);b.append(uiIcon('folder'),name,place);b.onclick=()=>void chooseWorkspace(p.path);host.append(b);}
 }
 const clock=()=>{const now=new Date();$('status-clock').textContent=now.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',hour12:false});setTimeout(clock,60000-now.getSeconds()*1000);};clock();
-setInterval(paintAiStatus,1000);showProject();renderWelcome();buttons();talk.paint();challenge.paint();
+setInterval(paintAiStatus,1000);setInterval(()=>secrets.sweep(),3600_000);showProject();renderWelcome();buttons();talk.paint();challenge.paint();

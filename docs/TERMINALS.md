@@ -100,7 +100,7 @@ Copies separate source files only. They share the Git repository, installed pack
 
 ## Give an AI a secret
 
-**Give an AI a secret…** in the command palette puts a key into a private file and only the path of that file into the prompt. The value then does not stand in the conversation or in your terminal history. **The AI can still read the file, and what it reads goes to its provider**, so use keys with few rights that you can replace. TX deletes the files when you close the project, or when it opens again after a day.
+**Give an AI a secret…** in the command palette puts a key into a file in TX's data folder and only the path of that file into the prompt. The value then does not stand in the conversation or in your terminal history. **The AI can still read the file, and what it reads goes to its provider**, so use keys with few rights that you can replace. TX deletes the files when you close the project, or after a day, as soon as TX has that project open. Programs that run as you can read them until then.
 
 ## Find in a terminal
 

@@ -11,7 +11,8 @@ fn own(name: &str) -> bool { name.len() == 16 && name.chars().all(|c| matches!(c
 fn private(folder: &Path) -> Result<(), String> {
     #[cfg(unix)]
     { use std::os::unix::fs::DirBuilderExt; fs::DirBuilder::new().recursive(true).mode(0o700).create(folder).map_err(|e| e.to_string()) }
-    // The app data folder of a Windows user is already closed to other users.
+    // The app data folder of a Windows user is closed to other people. Codex's own sandbox account can read it, which
+    // a sandboxed Codex needs.
     #[cfg(not(unix))]
     { fs::create_dir_all(folder).map_err(|e| e.to_string()) }
 }
