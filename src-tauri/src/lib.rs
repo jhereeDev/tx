@@ -27,6 +27,7 @@ pub mod terminal_talk;
 pub mod asks;
 pub mod awake;
 pub mod terminal_board;
+pub mod terminal_fresh;
 pub mod terminal_usage;
 pub mod challenge;
 pub mod images;

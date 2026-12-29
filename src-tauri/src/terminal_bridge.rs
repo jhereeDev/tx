@@ -237,6 +237,7 @@ fn prepare(base: &Path, id: u64, workspace: &Path, folder: Option<&Path>, provid
     let path=directory.join("session.json");
     let mut file=fs::OpenOptions::new().write(true).create_new(true).open(&path).map_err(error)?;
     serde_json::to_writer(&mut file,&config).map_err(error)?;file.sync_all().map_err(error)?;
+    if let Some(source)=resume {crate::terminal_fresh::carry(base,source,id);}
     #[cfg(target_os="linux")]
     let command=format!("/proc/{}/exe",std::process::id());
     #[cfg(not(target_os="linux"))]
@@ -255,8 +256,10 @@ fn prepare(base: &Path, id: u64, workspace: &Path, folder: Option<&Path>, provid
             fs::write(&hooks,{
                 // Waits in the background for a message from another AI. Started at every prompt, so an interrupted turn does not end it.
                 let wait=json!({"type":"command","command":command,"args":["--ax-talk-wait",tool_args[1]],"asyncRewake":true,"timeout":604800});
-                let allow:Vec<_>=crate::terminal_talk::TOOLS.iter().chain(&crate::terminal_board::TOOLS).map(|t|format!("mcp__ax_terminal__{t}")).collect();
-                let mut settings=json!({"permissions":{"allow":allow},"hooks":{"StopFailure":[{"matcher":"rate_limit","hooks":[{"type":"command","command":command,"args":["--ax-usage",tool_args[1]],"timeout":10}]}],"SessionStart":[{"hooks":[{"type":"command","command":command,"args":["--ax-session-hook",tool_args[1]],"timeout":10},wait]}],"UserPromptSubmit":[{"hooks":[wait]}],"Stop":[{"hooks":[wait]}]}});
+                // Tells TX how full the chat is, and gives Claude what TX answers.
+                let fresh=json!({"type":"command","command":command,"args":["--ax-fresh",tool_args[1]],"timeout":15});
+                let allow:Vec<_>=["save_handoff"].iter().chain(&crate::terminal_talk::TOOLS).chain(&crate::terminal_board::TOOLS).map(|t|format!("mcp__ax_terminal__{t}")).collect();
+                let mut settings=json!({"permissions":{"allow":allow},"hooks":{"StopFailure":[{"matcher":"rate_limit","hooks":[{"type":"command","command":command,"args":["--ax-usage",tool_args[1]],"timeout":10}]}],"SessionStart":[{"hooks":[{"type":"command","command":command,"args":["--ax-session-hook",tool_args[1]],"timeout":10},wait]}],"PostToolUse":[{"hooks":[fresh]}],"UserPromptSubmit":[{"hooks":[wait,fresh]}],"Stop":[{"hooks":[wait,fresh]}]}});
                 if !crate::terminal_usage::has_status_line(config.at(),config.home.as_deref()){if let Some(line)=crate::terminal_usage::status_line(&command,&tool_args[1]){settings["statusLine"]=line;}}
                 settings}.to_string()).map_err(error)?;
             extra.extend(["--settings".into(),dunce::simplified(&hooks).to_string_lossy().into_owned()]);
@@ -515,6 +518,10 @@ pub fn main_if_requested()->bool{
     }
     if mode.as_deref()==Some(std::ffi::OsStr::new("--ax-usage")){
         if let Some(directory)=args.next().map(PathBuf::from).as_deref().and_then(Path::parent){let _=crate::terminal_usage::record(directory,std::io::stdin().lock(),crate::terminal_talk::now());}
+        return true;
+    }
+    if mode.as_deref()==Some(std::ffi::OsStr::new("--ax-fresh")){
+        if let Some(answer)=args.next().and_then(|path|crate::terminal_fresh::hook(Path::new(&path),std::io::stdin().lock(),stamp())){println!("{answer}");}
         return true;
     }
     if mode.as_deref()==Some(std::ffi::OsStr::new("--ax-talk-wait")){

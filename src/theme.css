@@ -203,3 +203,8 @@ body[data-recording] #workspace-name,body[data-recording] #status-project,body[d
 body[data-recording] #workspace-name *,body[data-recording] #status-project *,body[data-recording] #status-branch *,body[data-recording] #runtime-status *,body[data-recording] #directory-path *,body[data-recording] #notice *,body[data-recording] #status-usage *,body[data-recording] #session-detail *,body[data-recording] .recent-project *,body[data-recording] .pane-label *,body[data-recording] .terminal-tab *,body[data-recording] .agents-location *,body[data-recording] .agents-accounts *,body[data-recording] .agents-history *,body[data-recording] .ax-chat [data-pool] *,body[data-recording] .agents-backups *{color:transparent!important;fill:transparent!important;stroke:transparent!important}
 #recording{color:var(--red);font-weight:600}
 #secret-value{-webkit-text-security:disc;resize:vertical;font-family:var(--mono)}
+
+/* Fresh sessions, and AIs that finished while the user looked elsewhere. */
+.pane-part,.pane-fresh{border:0;font:inherit;font-weight:400;cursor:pointer}.pane-part{color:var(--muted)}.pane-fresh{color:var(--accent);font-weight:600}.pane-part:hover,.pane-fresh:hover{text-decoration:underline}
+#status-finished{color:var(--green)}#status-finished[hidden]{display:none}.terminal-tabs [data-finished]{color:var(--green)}
+.fresh-parts details{border-top:1px solid var(--border);padding:8px 0}.fresh-parts summary{cursor:pointer}.fresh-parts pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0 0;font:12px/1.5 var(--mono)}

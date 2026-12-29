@@ -1322,6 +1322,14 @@ async fn terminal_usage(ids:Vec<u64>,app:tauri::AppHandle)->Result<Value,String>
     if let Some(r)=remote(&state){return r.client.call("terminal_usage",json!({"ids":ids}));}
     lean_ide::terminal_usage::view(&data_dir(&app)?.join("terminal-sessions"),workspace(&state)?.root(),&ids,lean_ide::terminal_talk::now())}).await.map_err(|e|e.to_string())?
 }
+/// How full the chats are, and the handoff to a fresh session.
+#[tauri::command]
+async fn terminal_fresh(given:Value,app:tauri::AppHandle,window:tauri::Webview)->Result<Value,String>{
+    if window.label()!="main"{return Err("Main window only.".into());}
+    tauri::async_runtime::spawn_blocking(move||{let state=app.state::<AppState>();
+    if let Some(r)=remote(&state){return r.client.call("terminal_fresh",given);}
+    lean_ide::terminal_fresh::run(&data_dir(&app)?.join("terminal-sessions"),workspace(&state)?.root(),&given,lean_ide::terminal_talk::now())}).await.map_err(|e|e.to_string())?
+}
 #[tauri::command]
 async fn terminal_peer_authorize(id:u64,account_id:String,allow:bool,app:tauri::AppHandle,window:tauri::Webview)->Result<(),String>{
     if window.label()!="main"{return Err("Main window only.".into());}
@@ -1498,6 +1506,7 @@ fn main() {
             asks,
             terminal_board,
             terminal_usage,
+            terminal_fresh,
             challenge,
             project_look,
             copies,

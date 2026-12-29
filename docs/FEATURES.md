@@ -86,6 +86,13 @@ Traps: new accounts default to bypass; missing permission on an existing account
 Workflows: `.agents-view`, `#agents-task`, `.agents-step`, labels `Role name`, `Account`, `Access`, `Saved workflows`; `.agents-run[data-agent-row="run:<id>"]` and scoped `Details / review`. Review actions include `#agents-run-approve`, `#agents-run-reject`, `#agents-run-review-again`; inspect review output and project diff after apply. Account/run rows refresh; a workflow is distinct from ordinary terminal work.
 Evidence: `src/account-form.ts`, `src/agents-view.ts`, `src/permissions.ts`; `tests/accounts-integration.spec.ts`, `tests/agents-view.spec.ts`.
 
+## Fresh sessions and finished AIs
+
+What: before a Claude chat is full, Claude saves a handoff and the work goes on in a fresh session, as the next part of the same terminal. A mark counts the AIs that finished while you looked elsewhere.
+Reach: `.pane-fresh` in the title of a terminal, palette “Continue this Claude chat in a fresh session” and “Fresh session before a Claude chat is full” (off, I start it, by itself); `.pane-part` opens `#fresh-dialog` with the earlier handoffs; `#status-finished` in the footer.
+Drive/check: Claude’s `PostToolUse`, `UserPromptSubmit` and `Stop` hooks run TX with `--ax-fresh`. The size comes from the chat’s own file. TX asks at 300,000 tokens, or at 70% of a smaller window, and again after 40,000 more. The offer appears only when a handoff newer than the request was saved.
+Traps: only Claude so far. “I start it” leaves the Enter to the user; “by itself” also asks Claude to pause a long turn. Nothing is replaced while the AI works, asks, has background tasks or wake-ups, or while something stands in its message box. An unknown size counts as not full.
+
 ## Status and usage
 
 What: report whether an AI appears ready, working, waiting or stopped, plus available usage information.

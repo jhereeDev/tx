@@ -1,0 +1,93 @@
+import {invoke} from '@tauri-apps/api/core';
+import {createDialog} from './ui';
+import type {Item} from './terminals';
+/** `ask`: the handoff is written, and the user starts the fresh session. `auto`: TX does that too. */
+export type FreshMode='off'|'ask'|'auto';
+type View={id:number;tokens:number;point:number;busy:boolean;/** When the new handoff was saved. */ready:number|null;missed:boolean;parts:number};
+type Part={part:number;at:number;summary:string|null};
+const MODE='ax.fresh.v1',NAMES:Record<FreshMode,string>={off:'off',ask:'I start it',auto:'by itself'};
+/** How long a new session may take to show its message box, for example behind a question about trust. */
+const START=120_000;
+const thousands=(n:number)=>`${Math.round(n/1000)}K`;
+/**
+ * Continues work in a fresh session before a chat is full. The size and the handoff come from Claude's hooks, so this only
+ * looks. Nothing is stopped before TX has the text for the next session, and never while the AI works or the user types.
+ */
+export function createFresh(hooks:{sessions:()=>Item[];can:()=>boolean;idle:(id:number)=>boolean;/** Types for the user and sends it. */send:(id:number,text:string)=>Promise<string>;/** Leaves it in the message box. */insert:(id:number,text:string)=>Promise<void>;replace:(item:Item)=>Promise<Item>;moved:(from:number,to:number)=>void;notice:(message:unknown,error?:boolean)=>void;tell:(text:string,tone:'attention'|'done',id:number,action?:{label:string;run:()=>void})=>void}){
+ let views=new Map<number,View>(),busy=false;
+ const told=new Map<number,string>(),moving=new Set<number>();
+ /** The text for a session that did not show its message box yet. */
+ const waiting=new Map<number,string>();
+ const mode=():FreshMode=>{const m=localStorage.getItem(MODE);return m==='off'||m==='auto'?m:'ask';};
+ const name=(t:Item)=>t.displayName??t.profile.label;
+ const find=(id:number)=>hooks.sessions().find(t=>t.id===id);
+ const ask=<T>(given:object)=>invoke<T>('terminal_fresh',{given});
+ const plain=(e:unknown)=>String(e).replace(/^Error: /,'');
+ function button(title:HTMLElement,kind:string){let b=title.querySelector<HTMLButtonElement>('.'+kind);if(!b){b=document.createElement('button');b.type='button';b.className=kind;title.insertBefore(b,title.querySelector('.pane-focus'));}return b;}
+ function paint(){
+  for(const t of hooks.sessions()){
+   const title=t.host.querySelector<HTMLElement>('.terminal-pane-title'),v=views.get(t.id);if(!title)continue;
+   const parts=v?.parts??1,offered=waiting.has(t.id)?'Insert handoff':v?.ready&&!moving.has(t.id)?'Continue fresh':'';
+   if(parts>1){const b=button(title,'pane-part');b.textContent=`Part ${parts}`;b.title='This work went on in a fresh session. Click for the earlier handoffs.';b.onclick=()=>void show(t.id);}else title.querySelector('.pane-part')?.remove();
+   if(offered){const b=button(title,'pane-fresh');b.textContent=offered;b.title=waiting.has(t.id)?'Puts the handoff into the message box. You press Enter.':'Opens a fresh session with the saved handoff. You press Enter.';b.onclick=()=>void(waiting.has(t.id)?place(t.id):go(t.id,false));}else title.querySelector('.pane-fresh')?.remove();
+  }
+ }
+ async function place(id:number){const text=waiting.get(id),t=find(id);if(!text||!t)return;try{await hooks.insert(id,text);waiting.delete(id);paint();hooks.notice(`The handoff is in the message box of ${name(t)}. Press Enter to continue.`);}catch(e){hooks.notice(plain(e),true);}}
+ async function go(id:number,auto:boolean){
+  const source=find(id);if(!source||moving.has(id))return;
+  if(!hooks.can()){if(!auto)hooks.notice('Wait until the project is open.',true);return;}
+  if(!hooks.idle(id)){if(!auto)hooks.notice(`${name(source)} is not free. Wait for its answer, and empty its message box.`,true);return;}
+  moving.add(id);paint();
+  try{
+   const ready=views.get(id)?.ready,text=await ask<string>({action:'text',id});
+   // The user or another AI may have begun something while TX read the handoff.
+   if(!text||!hooks.idle(id)||views.get(id)?.ready!==ready)return;
+   const next=await hooks.replace(source);waiting.set(next.id,text);views.delete(id);
+   await ask({action:'link',from:id,to:next.id}).catch(e=>hooks.notice(`The earlier handoffs will not be listed: ${plain(e)}`,true));
+   hooks.moved(id,next.id);void update();
+   const touched=next.touched;for(const until=Date.now()+START;Date.now()<until&&next.running&&!next.removed&&waiting.has(next.id)&&next.touched===touched&&!hooks.idle(next.id);)await new Promise(r=>setTimeout(r,300));
+   if(!next.running||next.removed||!waiting.has(next.id))return;
+   if(next.touched!==touched||!hooks.idle(next.id)){paint();hooks.tell(`A fresh session of ${name(next)} is open. Answer its question first, then click “Insert handoff”.`,'attention',next.id);return;}
+   if(!auto){await place(next.id);return;}
+   const done=await hooks.send(next.id,text);
+   if(done==='refused'){paint();hooks.tell(`A fresh session of ${name(next)} is open. Click “Insert handoff” there to continue.`,'attention',next.id);return;}
+   waiting.delete(next.id);if(done==='sent')hooks.tell(`${name(next)} went on in a fresh session, because its chat was nearly full.`,'done',next.id,{label:'Handoffs',run:()=>void show(next.id)});
+  }catch(e){hooks.notice(`No fresh session was started: ${plain(e)}`,true);}
+  finally{moving.delete(id);paint();}
+ }
+ async function update(){
+  if(busy||!hooks.can())return;const open=hooks.sessions().filter(t=>t.running&&t.launched&&!t.profile.login&&t.profile.command==='claude');
+  if(!open.length){if(views.size){views.clear();paint();}return;}
+  busy=true;
+  try{
+   const list=await ask<View[]>({action:'view',ids:open.map(t=>t.id),mode:mode()});if(!Array.isArray(list))return;views=new Map(list.map(v=>[v.id,v]));
+   for(const id of waiting.keys())if(!find(id))waiting.delete(id);
+   paint();
+   for(const v of list){
+    const t=find(v.id);if(!t||moving.has(v.id))continue;
+    if(v.ready&&mode()==='auto')void go(v.id,true);
+    const state=v.ready?`ready ${v.ready}`:v.missed?'missed':'';if(told.get(v.id)===state)continue;told.set(v.id,state);
+    if(v.ready&&mode()!=='auto')hooks.tell(`The chat of ${name(t)} is nearly full (${thousands(v.tokens)} tokens). Its handoff is saved.`,'attention',v.id,{label:'Continue fresh',run:()=>void go(v.id,false)});
+    if(v.missed)hooks.tell(`${name(t)} did not save a handoff, so its chat goes on. TX asks again later.`,'attention',v.id);
+   }
+  }catch{/* Work goes on without it. */}finally{busy=false;}
+ }
+ /** The user wants it now, whatever the size. */
+ async function now(id:number|undefined){
+  const t=id===undefined?undefined:find(id);if(!t||t.profile.command!=='claude'||!t.running){hooks.notice('Choose a running Claude terminal first.',true);return;}
+  if(waiting.has(t.id)){await place(t.id);return;}if(views.get(t.id)?.ready){await go(t.id,false);return;}
+  if(!hooks.idle(t.id)){hooks.notice(`${name(t)} is not free. Wait for its answer, and empty its message box.`,true);return;}
+  try{if(mode()==='off')throw Error('Fresh sessions are off. Switch them on in the command list first.');const text=await ask<string>({action:'ask',id:t.id});if(await hooks.send(t.id,text)==='sent')hooks.notice(`${name(t)} writes the handoff. Then you can continue fresh.`);}catch(e){hooks.notice(plain(e),true);}
+ }
+ async function show(id:number){
+  const t=find(id);if(!t)return;let parts:Part[];try{parts=await ask<Part[]>({action:'parts',id})??[];}catch(e){hooks.notice(plain(e),true);return;}
+  const body=document.createElement('div');body.className='fresh-parts';if(!parts.length)body.textContent='This work is still in its first session.';
+  for(const p of [...parts].reverse()){
+   const row=document.createElement('details'),head=document.createElement('summary'),text=document.createElement('pre');row.open=p===parts.at(-1);
+   head.textContent=`Handoff ${p.part} · ${new Date(p.at*1000).toLocaleString([],{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})}`;text.textContent=p.summary??'This handoff is no longer saved.';row.append(head,text);body.append(row);
+  }
+  const dialog=createDialog({id:'fresh-dialog',title:`${name(t)} · part ${parts.length+1}`,description:'Each fresh session began with the handoff of the one before it.',body,actions:[{id:'fresh-close',label:'Close',cancel:true}],onClose:()=>dialog.destroy()});dialog.open();
+ }
+ setInterval(()=>void update(),3000);
+ return {update,now,show,mode,label:()=>NAMES[mode()],/** off, I start it, by itself. */next(){const all:FreshMode[]=['ask','auto','off'],m=all[(all.indexOf(mode())+1)%3];localStorage.setItem(MODE,m);void update();return m;}};
+}

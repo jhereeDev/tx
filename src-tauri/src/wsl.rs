@@ -1501,6 +1501,7 @@ pub mod helper {
                 }
                 "terminal_board" => crate::terminal_board::user(&crate::terminal_bridge::linux_base()?,self.open_workspace(&Value::Null)?.root(),given),
                 "terminal_usage" => crate::terminal_usage::view(&crate::terminal_bridge::linux_base()?,self.open_workspace(&Value::Null)?.root(),&args::<Vec<u64>>(&given["ids"])?,crate::terminal_talk::now()),
+                "terminal_fresh" => crate::terminal_fresh::run(&crate::terminal_bridge::linux_base()?,self.open_workspace(&Value::Null)?.root(),given,crate::terminal_talk::now()),
                 "terminal_talk" => crate::terminal_talk::sync(&crate::terminal_bridge::linux_base()?,self.open_workspace(&Value::Null)?.root(),args(given)?),
                 "terminal_peer_authorize" => {
                     let id=given["id"].as_u64().ok_or("Missing terminal ID.")?;
