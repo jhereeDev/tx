@@ -44,7 +44,7 @@ fn ask(root: &Path, program: &str, args: &[&str]) -> Option<String> {
 /// The newest run of each workflow. `gh` lists the newest first.
 fn newest(all: &Value) -> Vec<Value> {
     let mut seen = HashSet::new();
-    all.as_array().into_iter().flatten().filter(|r| r["databaseId"].as_u64().is_some() && seen.insert(r["workflowName"].as_str().unwrap_or("").to_owned()))
+    all.as_array().into_iter().flatten().filter(|r| r["databaseId"].as_u64().is_some() && seen.insert(r["workflowDatabaseId"].to_string()))
         .map(|r| json!({"id": r["databaseId"], "attempt": r["attempt"], "name": r["workflowName"], "url": r["url"], "done": r["status"] == "completed", "failed": matches!(r["conclusion"].as_str(), Some("failure" | "timed_out" | "startup_failure"))})).collect()
 }
 /// Without colours, control characters, and the job, step and time that `gh` puts before each line.
@@ -62,7 +62,8 @@ fn tidy(log: &str) -> String {
     }
     let mut from = text.len().saturating_sub(LOG);
     while !text.is_char_boundary(from) { from += 1; }
-    if from > 0 { from += text[from..].find('\n').map_or(0, |n| n + 1); }
+    // From a whole line on, unless the last line alone is longer than that.
+    if from > 0 { from += text[from..].find('\n').filter(|n| !text[from + n..].trim().is_empty()).map_or(0, |n| n + 1); }
     text[from..].trim().to_owned()
 }
 pub fn run(ws: &Workspace, given: &Value) -> Result<Value, String> {
@@ -73,7 +74,7 @@ pub fn run(ws: &Workspace, given: &Value) -> Result<Value, String> {
         return Ok(json!({"text": tidy(&log.unwrap_or_default())}));
     }
     let branch = ask(ws.root(), "git", &["branch", "--show-current"]).map(|b| b.trim().to_owned()).filter(|b| !b.is_empty()).ok_or("Builds are watched for a branch, and none is checked out here.")?;
-    let found = ask(ws.root(), "gh", &["run", "list", &format!("--branch={branch}"), "--limit", "20", "--json", "databaseId,attempt,workflowName,status,conclusion,url"]).ok_or(HELP)?;
+    let found = ask(ws.root(), "gh", &["run", "list", &format!("--branch={branch}"), "--limit", "20", "--json", "databaseId,attempt,workflowDatabaseId,workflowName,status,conclusion,url"]).ok_or(HELP)?;
     Ok(json!({"branch": branch, "runs": newest(&serde_json::from_str(&found).map_err(|_| HELP)?)}))
 }
 
@@ -82,9 +83,9 @@ mod tests {
     use super::*;
     #[test]
     fn only_the_newest_run_of_each_workflow_counts() {
-        let run = |id: u64, name: &str, status: &str, conclusion: &str| json!({"databaseId": id, "attempt": 1, "workflowName": name, "status": status, "conclusion": conclusion, "url": "u"});
-        let all = newest(&json!([run(4, "Test", "in_progress", ""), run(3, "Test", "completed", "failure"), run(2, "Lint", "completed", "failure"), run(1, "Lint", "completed", "success"), {"workflowName": "broken"}]));
-        assert_eq!(all.iter().map(|r| (r["id"].as_u64().unwrap(), r["done"] == true, r["failed"] == true)).collect::<Vec<_>>(), [(4, false, false), (2, true, true)]);
+        let run = |id: u64, name: &str, status: &str, conclusion: &str| json!({"databaseId": id, "workflowDatabaseId": name.len(), "attempt": 1, "workflowName": name, "status": status, "conclusion": conclusion, "url": "u"});
+        let all = newest(&json!([run(4, "Test", "in_progress", ""), run(3, "Test", "completed", "failure"), run(2, "Test", "completed", "success"), {"workflowName": "broken"}, {"databaseId": 9, "workflowDatabaseId": 77, "workflowName": "Lint", "status": "completed", "conclusion": "failure"}]));
+        assert_eq!(all.iter().map(|r| (r["id"].as_u64().unwrap(), r["done"] == true, r["failed"] == true)).collect::<Vec<_>>(), [(4, false, false), (9, true, true)]);
         assert!(newest(&json!({"message": "no"})).is_empty());
     }
     #[cfg(unix)]
@@ -103,5 +104,7 @@ mod tests {
         assert_eq!(tidy(log), "error: it broke\nno time\nplain");
         let long = tidy(&format!("{}\nlast é", "x".repeat(50).repeat(1000).as_bytes().chunks(99).map(|c| std::str::from_utf8(c).unwrap()).collect::<Vec<_>>().join("\n")));
         assert!(long.len() <= LOG && long.ends_with("last é"));
+        let one = tidy(&format!("{} it broke", "x".repeat(13_000)));
+        assert!(one.len() <= LOG && one.ends_with("it broke"));
     }
 }
