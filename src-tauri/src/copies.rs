@@ -164,8 +164,10 @@ fn start(ws: &Workspace, at: &Path) -> Option<String> {
     let (here, there) = (read(ws.root(), &["rev-parse", "HEAD"])?, read(at, &["rev-parse", "HEAD"])?);
     read(ws.root(), &["merge-base", here.trim(), there.trim()]).map(|s| s.trim().to_owned())
 }
-pub fn create(base: &Path, ws: &Workspace, name: &str) -> Result<String, String> {
+/// `beside`: another copy that this one has to start from the same commit as, whatever was committed since.
+pub fn create(base: &Path, ws: &Workspace, name: &str, beside: &str) -> Result<String, String> {
     let name = slug(name)?;
+    let from = if beside.is_empty() { "HEAD".to_owned() } else { start(ws, &folder(base, ws, beside)?).ok_or("This copy has no common start with the project.")? };
     if read(ws.root(), &["rev-parse", "--show-toplevel"]).and_then(|t| fs::canonicalize(t.trim()).ok()).is_none_or(|t| t != ws.root()) { return Err("Copies need the main folder of a Git repository to be open.".into()); }
     if read(ws.root(), &["rev-parse", "--verify", "-q", "HEAD"]).is_none() { return Err("Make a first commit, so there is something to copy.".into()); }
     let place = store(base, ws);
@@ -174,7 +176,7 @@ pub fn create(base: &Path, ws: &Workspace, name: &str) -> Result<String, String>
     if fs::read_dir(&place).map_err(error)?.count() >= MOST { return Err(format!("There are already {MOST} copies. Remove one first.")); }
     let at = place.join(&name);
     if fs::symlink_metadata(&at).is_ok() { return Err(format!("A copy named {name} already exists.")); }
-    write(ws.root(), &["worktree", "add", "-q", "-b", &format!("tx/{name}"), &dunce::simplified(&at).to_string_lossy(), "HEAD"])?;
+    write(ws.root(), &["worktree", "add", "-q", "-b", &format!("tx/{name}"), &dunce::simplified(&at).to_string_lossy(), &from])?;
     // Without its packages most projects cannot run their tests. A link that fails is not worth losing the copy.
     let tracked = lines(read(&at, &["ls-files"]));
     for link in challenge::dependencies(ws.root(), tracked.iter()) {
@@ -300,7 +302,7 @@ pub fn run(base: &Path, ws: &Workspace, given: &Value) -> Result<Value, String> 
     }
     let _one = CHANGING.try_lock().map_err(|_| "TX is still busy with another copy. Try again when that is done.")?;
     match text("action") {
-        "create" => Ok(json!(create(base, ws, text("name"))?)),
+        "create" => Ok(json!(create(base, ws, text("name"), text("beside"))?)),
         "commit" => commit(base, ws, text("name"), text("message"), text("seen")).map(|_| Value::Null),
         "bring" => Ok(json!(bring(base, ws, text("name"), text("seen"))?)),
         "remove" => remove(base, ws, text("name"), text("seen")),
@@ -330,8 +332,8 @@ mod tests {
     #[test]
     fn work_in_a_copy_reaches_the_project_only_when_asked() {
         let (base, ws) = project("bring");
-        assert_eq!(create(&base, &ws, " Fix: the Coupon! ").unwrap(), "fix-the-coupon");
-        assert!(create(&base, &ws, "fix the coupon").unwrap_err().contains("already exists") && create(&base, &ws, "../..").is_err());
+        assert_eq!(create(&base, &ws, " Fix: the Coupon! ", "").unwrap(), "fix-the-coupon");
+        assert!(create(&base, &ws, "fix the coupon", "").unwrap_err().contains("already exists") && create(&base, &ws, "../..", "").is_err());
         let (name, at) = ("fix-the-coupon", folder(&base, &ws, "fix-the-coupon").unwrap());
         assert_eq!(fs::read_to_string(at.join("node_modules/dep")).unwrap(), "x");
         let c = only(&base, &ws);
@@ -388,7 +390,7 @@ mod tests {
     #[test]
     fn a_conflict_changes_nothing_and_unmerged_work_keeps_its_branch() {
         let (base, ws) = project("conflict");
-        create(&base, &ws, "x").unwrap();
+        create(&base, &ws, "x", "").unwrap();
         let at = folder(&base, &ws, "x").unwrap();
         fs::write(at.join("a.txt"), "theirs\n").unwrap();
         commit(&base, &ws, "x", "Theirs", &seen(&base, &ws, "x")).unwrap();
@@ -408,7 +410,7 @@ mod tests {
     #[test]
     fn removing_a_copy_loses_only_what_was_shown() {
         let (base, ws) = project("remove");
-        create(&base, &ws, "x").unwrap();
+        create(&base, &ws, "x", "").unwrap();
         let at = folder(&base, &ws, "x").unwrap();
         // Ignored files are deleted too, so they are named; the linked packages are not.
         fs::write(at.join(".gitignore"), "node_modules\nlocal.txt\ncache/\n").unwrap();
@@ -444,7 +446,7 @@ mod tests {
         assert!(!at.exists() && ws.root().join("node_modules/dep").exists());
         // Names that Git would quote.
         #[cfg(unix)] {
-            create(&base, &ws, "q").unwrap();
+            create(&base, &ws, "q", "").unwrap();
             let at = folder(&base, &ws, "q").unwrap();
             fs::write(at.join(".gitignore"), "node_modules\nca*/\n").unwrap();
             fs::create_dir(at.join("ca\"o\tld")).unwrap();
@@ -454,13 +456,27 @@ mod tests {
             assert!(remove(&base, &ws, "q", ask["stamp"].as_str().unwrap()).unwrap()["lost"].is_array() && at.exists());
         }
         // A copy that became a link to another worktree is not that worktree.
-        create(&base, &ws, "one").unwrap();
-        create(&base, &ws, "two").unwrap();
+        create(&base, &ws, "one", "").unwrap();
+        create(&base, &ws, "two", "").unwrap();
         let (one, two) = (folder(&base, &ws, "one").unwrap(), folder(&base, &ws, "two").unwrap());
         challenge::unlink(&one.join("node_modules")).unwrap();
         fs::remove_dir_all(&one).unwrap();
         challenge::point(&two, &one).unwrap();
         assert!(folder(&base, &ws, "one").unwrap_err().contains("replaced by a link") && remove(&base, &ws, "one", "").unwrap() == json!({"kept": "tx/one"}) && two.join("a.txt").exists() && fs::symlink_metadata(&one).is_err());
         fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn copies_of_one_task_start_from_the_same_commit() {
+        let (base, ws) = project("beside");
+        let first = create(&base, &ws, "one a", "").unwrap();
+        fs::write(ws.root().join("later.txt"), "later").unwrap();
+        git(ws.root(), &["add", "later.txt"]);
+        git(ws.root(), &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "later"]);
+        let second = create(&base, &ws, "one b", &first).unwrap();
+        let third = create(&base, &ws, "one c", "").unwrap();
+        let has = |name: &str| folder(&base, &ws, name).unwrap().join("later.txt").exists();
+        assert!(!has(&first) && !has(&second) && has(&third));
+        assert!(create(&base, &ws, "one d", "missing").is_err());
     }
 }

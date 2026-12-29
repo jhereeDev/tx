@@ -11,7 +11,7 @@ async function start(page:Page,task='Fix the coupon rounding in checkout\nand ad
 }
 test('each AI gets its own copy and the task once, after any question about the folder',async({page})=>{
  await opened(page);await slow(page);await expect(await start(page)).toHaveCount(0);
- expect((await calls(page,'copies')).map((a:any)=>a.given).filter((g:any)=>g.action==='create').map((g:any)=>g.name)).toEqual(['fix the coupon Claude One','fix the coupon Codex One']);
+ expect((await calls(page,'copies')).map((a:any)=>a.given).filter((g:any)=>g.action==='create').map((g:any)=>[g.name,g.beside])).toEqual([['fix the coupon Claude One',undefined],['fix the coupon Codex One','fix the coupon Claude One']]);
  await expect.poll(()=>terms(page)).toBe(2);const started=await calls(page,'start_terminal');expect(started.map((a:any)=>[a.accountId,a.copy])).toEqual([['c1','fix the coupon Claude One'],['x1','fix the coupon Codex One']]);
  await say(page,0,TRUST);await say(page,1,BOX);await expect.poll(async()=>(await written(page))[started[1].id]??'',{timeout:9000}).toMatch(/Fix the coupon rounding[\s\S]*add a test[\s\S]*your own copy[\s\S]*\r$/);expect((await written(page))[started[0].id]).toBeUndefined();
  await say(page,0,BOX);await expect.poll(async()=>(await written(page))[started[0].id]??'',{timeout:9000}).toMatch(/before you finish\.[^\r]*\r$/);

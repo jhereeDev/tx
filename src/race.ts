@@ -46,7 +46,7 @@ export function createRace(hooks:Hooks){
    for(const profile of who){
     if(hooks.project()!==own||mark!==generation)return;
     try{
-     const copy=await call<string>({action:'create',name:`${short} ${profile.label}`});begun.copies.push({name:copy,ai:profile.label});keep([...mine().filter(r=>r!==begun&&r.copies[0]?.name!==begun.copies[0].name),begun]);
+     const copy=await call<string>({action:'create',name:`${short} ${profile.label}`,...(begun.copies.length?{beside:begun.copies[0].name}:{})});begun.copies.push({name:copy,ai:profile.label});keep([...mine().filter(r=>r!==begun&&r.copies[0]?.name!==begun.copies[0].name),begun]);
      const item=await hooks.open(profile,copy);if(mark!==generation)return;if(!item?.running)throw Error('its terminal did not open');waiting.set(item.id,{text:`${text}\n\n${NOTE}`,since:Date.now()});
     }catch(e){failed+=`${failed?' ':''}${profile.label}: ${String(e).replace(/^Error: /,'')}`;}
    }
