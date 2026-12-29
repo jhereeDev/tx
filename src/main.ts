@@ -31,6 +31,7 @@ import {openAccountForm,type AccountList} from './account-form';
 import {createChallenge} from './challenge';
 import {createSetup,newProject,setTalksHere,talksHere} from './setup';
 import {createCopies} from './copies';
+import {createRace} from './race';
 import {createSite,quoted,siteAddress} from './site';
 import {getCurrentWebview} from '@tauri-apps/api/webview';
 import './style.css';
@@ -300,7 +301,7 @@ async function chooseWorkspace(selected?: string, here = false) {
     if (!place) return;
     if (place === 'window') { switching = false; await newWindow(chosen); return true; }
     if(languageClient)await disableLanguage();
-    resume.leave(); await talk.leave(); await challenge.leave(); await asks.leave();
+    resume.leave(); race.leave(); await talk.leave(); await challenge.leave(); await asks.leave();
     const opened = await invoke<string>('open_workspace', { path: chosen });
     if(root!==opened)agents?.workspaceChanged();
     sessionReady = ''; openedNow = true; root = opened; wslDisconnected = false; $('wsl-connection').hidden = true; renderProfiles(appSettings.get()); forgetView(); showProject(); rememberProject(root);
@@ -320,7 +321,7 @@ async function closeProject() {
     $('source').inert = true;
     if (!(await leaveProject())) return;
     if (languageClient) await disableLanguage();
-    resume.leave(); await talk.leave(); await challenge.leave(); await asks.leave();
+    resume.leave(); race.leave(); await talk.leave(); await challenge.leave(); await asks.leave();
     await invoke('close_workspace');
     // Nothing unsaved is left here, so the next start must not offer this project's old snapshot.
     sessionReady = ''; root = ''; watchGeneration++; watchAvailable = false; wslDisconnected = false; $('wsl-connection').hidden = true;
@@ -1271,8 +1272,13 @@ const challenge=createChallenge($<HTMLButtonElement>('challenge-open'),{project:
 const setup=createSetup($('project-setup'),{project:()=>root,ais:()=>launchSet(availableProfiles(appSettings.get())).filter(p=>p.accountId).length,checkpoints:()=>sinceView.auto(),notice,refresh:()=>void refresh(),challenge:()=>challenge.show(),addAccount:()=>void addAccount(),
  talk:async on=>{setTalksHere(root,on);if(talk.on()!==on)await talk.set(on);}});
 const copies=createCopies({project:()=>root,notice,sessions:()=>terminals.sessions(),refresh:()=>void refresh(),ready:()=>!switching&&!closing&&!dirty()&&!saves.size,
- ais:async()=>{await loadAccountProfiles();const all=availableProfiles(appSettings.get()).filter(isAi),own=all.filter(p=>p.accountId);return own.length?own:all;},
- open:async(profile,copy)=>{layout.toggleTerminal(true);const item=await terminals.spawn(inPlace(profile,{copy}));if(item)terminals.arrange(terminals.count()>2?'grid':terminals.count()>1?'columns':'none');}});
+ ais:aiProfiles,open:async(profile,copy)=>{await openInCopy(profile,copy);}});
+async function aiProfiles(){await loadAccountProfiles();const all=availableProfiles(appSettings.get()).filter(isAi),own=all.filter(p=>p.accountId);return own.length?own:all;}
+async function openInCopy(profile:import('./settings').Profile,copy:string){layout.toggleTerminal(true);const item=await terminals.spawn(inPlace(profile,{copy}));if(item)terminals.arrange(terminals.count()>2?'grid':terminals.count()>1?'columns':'none');return item;}
+const race=createRace({project:()=>root,notice,sessions:()=>terminals.sessions(),room:()=>appSettings.get().terminal.maxSessions-terminals.count(),ais:aiProfiles,open:openInCopy,copies:()=>copies.show(),
+ ready:()=>!root?'Open a project first.':switching||closing?'Wait until the project is ready.':wslDisconnected?'WSL is disconnected. Reconnect first.':dirty()||saves.size?'Save your files first.':undefined,
+ idle:id=>terminals.idle(id),type:(id,text,wanted)=>terminals.deliver(id,text,'Your task',wanted),
+ tell:(text,id)=>toasts.show({text,tone:'attention',action:{label:'Show',run:()=>{layout.toggleTerminal(true);terminals.focus(id);}}})});
 const site=createSite($('layout'),{project:()=>root,sessions:aiSessions,send:sendTo,notice,resized:()=>{fitTerminal();queueResize();}});
 $('web-preview-open').onclick=()=>{if(!previewGuard())void site.toggle();};
 /** A picture pasted or dropped on an AI: it gets the path of a stored copy. */
@@ -1312,7 +1318,7 @@ const board=createBoard($<HTMLButtonElement>('status-team'),{project:()=>root,un
  tell:text=>{toasts.show({text,tone:'attention',action:{label:'Show',run:()=>board.show()}});if(desktop&&notifies()&&(away||!document.hasFocus()))void invoke('notify_user',{title:`Team · ${projectName(root)}`,body:text}).catch(()=>{});}});
 const workingSince=new Map<number,number>();
 function paintAiStatus(){
- resume.tick();board.paint();keepAwake();
+ resume.tick();race.tick();board.paint();keepAwake();
  const list=aiSessions(),host=$('status-ai'),count=(s:string)=>list.filter(t=>t.status===s).length;host.replaceChildren();
  for(const [status,label] of [['waiting','need you'],['working','working'],['ready','ready'],['unknown','unknown']] as const){const n=count(status);if(!n)continue;const b=document.createElement('span');b.dataset.status=status;b.textContent=`${n} ${status==='waiting'&&n===1?'needs you':label}`;host.append(b);}
 }
@@ -1372,6 +1378,8 @@ function commands():Command[]{
   {id:'talk',label:`AIs can talk: ${talk.on()?'on':'off'}`,detail:'Let the AIs in this project message each other',group:'AI',icon:'swap',disabled:noProject,run:()=>talk.set(!talk.on())},
   {id:'challenge',label:'Challenge this change…',detail:'Another AI tries to break it, with a failing test as proof',group:'AI',icon:'spark',disabled:noProject,run:()=>challenge.show()},
   {id:'team',label:'Team board and inbox',detail:'Who works on what, and what waits for you',group:'AI',icon:'agents',disabled:noProject,run:()=>board.show()},
+  {id:'race',label:'One task, several AIs…',detail:'Each works in its own copy. You compare and bring in one',group:'AI',icon:'branch',disabled:noProject,run:()=>race.show()},
+  {id:'race-compare',label:'Compare what several AIs did…',detail:'Their changes side by side',group:'AI',icon:'split',disabled:noProject,run:()=>race.compare()},
   {id:'ask-several',label:'Ask several AIs…',detail:'One question, their answers side by side',group:'AI',icon:'split',disabled:noProject,run:()=>void asks.show()},
   {id:'plans',label:'Scheduled tasks…',detail:'An AI looks at the project at a planned time',group:'AI',icon:'agents',disabled:noProject,run:()=>void asks.plans()},
   {id:'copies',label:'Separate copies…',detail:'Give an AI its own branch and folder, then bring its work in',group:'AI',icon:'branch',disabled:noProject,run:()=>copies.show()},

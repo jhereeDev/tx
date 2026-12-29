@@ -94,6 +94,8 @@ Both start a fresh, separate run of an account's CLI that can read the project a
 
 One AI at a time works in a copy. Challenge works on the project itself, so bring the work in first.
 
+**One task, several AIs…** in the command palette gives two to four AIs the same task, each in a new copy. TX sends the task as soon as an AI's message box is free, so answer it if it asks whether to trust the folder. **Compare what several AIs did…** shows their changes side by side. You bring one in under Separate copies, as always. Every AI uses its own plan.
+
 Copies separate source files only. They share the Git repository, installed packages, ports and databases.
 
 ## Find in a terminal

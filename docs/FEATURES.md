@@ -157,6 +157,15 @@ Check: copy card shows branch, files and commit count; its AI terminal carries t
 Traps: copies start from the last commit, not unsaved edits. Commit/Bring in use the exact previewed contents and may reject later changes. Stop its AI before removal. Loss warnings include uncommitted/ignored files; a second Remove can discard them. These are real repository mutations, not disposable UI state.
 Evidence: `src/copies.ts`; `tests/copies.spec.ts`.
 
+## One task, several AIs
+
+What: give two to four AIs the same task at once, each in its own copy, then compare and bring one in.
+Reach: palette “One task, several AIs…” and “Compare what several AIs did…”.
+Drive: `#race-dialog` with `#race-task`, `.race-who input[type=checkbox]` by account name, `#race-start`, `#race-cancel`. `#race-compare` with `#race-pick`, `.race-columns .copy-card[data-copy]`, `#race-refresh`, `#race-copies`, `#race-close`.
+Check: one copy and one terminal per AI, and the task once in each. The dialog shows the sentence TX adds. Compare counts files and lines and shows the changes; bringing in happens in Separate copies.
+Traps: a new folder can bring up a trust question, and the task waits up to 30 minutes until it is answered. A prompt the user gives first replaces the task. Copies start from the last commit. Every AI uses its own plan. The list of tasks is kept on this PC only.
+Evidence: `src/race.ts`; `tests/race.spec.ts`.
+
 ## File checkpoints and AI handoffs
 
 What: file checkpoints compare/restore project contents; AI handoffs carry recovery context to another terminal.
