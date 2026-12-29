@@ -21,6 +21,10 @@ export function createRace(hooks:Hooks){
  const call=<T>(project:string,request:object)=>invoke<T>('copies',{given:{...request,workspaceRoot:project}});
  const mine=(project:string)=>races()[project]??[];
  const keep=(project:string,list:Race[])=>{const all=races();all[project]=list.slice(-10);localStorage.setItem(KEY,JSON.stringify(all));};
+ /** The same task again, or names that are alike once shortened, get a number before the name of the AI. */
+ async function fresh(project:string,short:string,ai:string,beside?:string){
+  for(let n=1;;n++)try{return await call<string>(project,{action:'create',name:`${short}${n>1?` ${n}`:''} ${ai}`,...(beside?{beside}:{})});}catch(e){if(n>8||hooks.project()!==project||!/already exists/.test(String(e)))throw e;}
+ }
  /** A new terminal may first ask whether its folder can be trusted. The task waits until its message box is free. */
  function tick(now=Date.now()){
   for(const [id,job] of waiting){
@@ -47,7 +51,7 @@ export function createRace(hooks:Hooks){
    for(const profile of who){
     if(hooks.project()!==own||mark!==generation)return;
     try{
-     const copy=await call<string>(own,{action:'create',name:`${short} ${profile.label}`,...(begun.copies.length?{beside:begun.copies[0].name}:{})});begun.copies.push({name:copy,ai:profile.label});keep(own,[...mine(own).filter(r=>r!==begun&&r.copies[0]?.name!==begun.copies[0].name),begun]);
+     const copy=await fresh(own,short,profile.label,begun.copies[0]?.name);begun.copies.push({name:copy,ai:profile.label});keep(own,[...mine(own).filter(r=>r!==begun&&r.copies[0]?.name!==begun.copies[0].name),begun]);
      // It stays as a copy of that project, but nothing opens in another one.
      if(hooks.project()!==own||mark!==generation)return;
      const item=await hooks.open(profile,copy);if(hooks.project()!==own||mark!==generation)return;if(!item?.running)throw Error('its terminal did not open');waiting.set(item.id,{text:`${text}\n\n${NOTE}`,since:Date.now()});
