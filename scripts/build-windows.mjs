@@ -1,20 +1,21 @@
 #!/usr/bin/env node
-// Builds the Windows installer from one exact commit, in a clone of its own, and proves that nothing else went in.
-// Your working folder is never read, so an edit that was not committed, or an old copy, cannot end up in a release.
+// Builds the Windows installer from one exact commit, in a clone of its own that it checks before and after.
+// Your working folder is not used, so an edit that was not committed, or an old copy, cannot end up in a release.
+// It checks the source. Installed packages, compiled parts from earlier builds and the tools stay outside that.
 import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {copyFileSync,existsSync,mkdirSync,readFileSync,readdirSync,rmSync,statSync,writeFileSync} from 'node:fs';
-import {join,resolve} from 'node:path';
+import {copyFileSync,existsSync,lstatSync,mkdirSync,readFileSync,readdirSync,realpathSync,rmSync,statSync,writeFileSync} from 'node:fs';
+import {dirname,join,resolve} from 'node:path';
 
 const HELP=`Usage: node scripts/build-windows.mjs <commit> --helper <file> [options]
 
-  <commit>           A commit, tag or branch that is on the remote. Use a full commit for a release.
-  --helper <file>    lean-ide-bridge, built with scripts/build-wsl-helper.sh from the same commit.
+  <commit>           A full commit, a branch or a tag that is on the remote.
+  --helper <file>    lean-ide-bridge from the same commit: bash scripts/build-wsl-helper.sh <commit>
   --work <folder>    Where the clone is kept between builds. Default: %LOCALAPPDATA%\\tx-build
   --out <folder>     Where the results go. Default: <work>\\out\\<commit>
   --repo <url>       Default: https://github.com/jhereeDev/tx.git
   --test-app <id>    Build a debug app with its own identity and data for native checks, without an installer.
-  --check            Prepare and check everything, but build nothing.
+  --check            Check everything, but install and build nothing.
   --json             Print the result as JSON.
   --help             This text.`;
 const flags={'--helper':'helper','--work':'work','--out':'out','--repo':'repo','--test-app':'testApp'},given={};
@@ -33,14 +34,28 @@ if(process.platform!=='win32')fail('this builds on Windows only.','In WSL, build
 if(given.testApp&&!/^[a-z][a-z0-9]*(\.[a-z][a-z0-9]*){2,}$/.test(given.testApp))fail('--test-app needs an identity such as dev.example.txtest.');
 if(given.testApp==='dev.scalelabs.leanide')fail('--test-app must not be the identity of the real TX.','A test app would then use your own accounts and settings.');
 
+// Everything that can be wrong with the request comes before anything is touched.
+const again=`In WSL: bash scripts/build-wsl-helper.sh ${wanted}`;
+if(!given.helper)fail('--helper is missing.',again);
+if(!existsSync(given.helper)||!statSync(given.helper).isFile())fail(`${given.helper} does not exist.`,again);
+const linux=readFileSync(given.helper);
+if(linux.subarray(0,4).toString('latin1')!=='\x7fELF')fail(`${given.helper} is not a Linux program.`,again);
+const helperStamp=(()=>{const at=linux.indexOf('tx-commit:');return at<0?undefined:/^tx-commit:([0-9a-f]{40})(?!\+)/.exec(linux.subarray(at,at+60).toString('latin1'))?.[1];})();
+if(!helperStamp)fail('the helper was not built from one exact commit.',again);
+
 const say=text=>{if(!given.json)console.log(text);};
 // Git for Windows brings a link.exe that hides the one of Microsoft.
-const env={...process.env},pathKey=Object.keys(env).find(k=>k.toUpperCase()==='PATH')??'PATH';
+const env={...process.env};
+// Some terminals, those of TX among them, do not pass these on. Without them Windows' build tools find nothing.
+const drive=env.SystemDrive??'C:';
+for(const [name,value] of Object.entries({SystemDrive:drive,ProgramFiles:`${drive}\\Program Files`,'ProgramFiles(x86)':`${drive}\\Program Files (x86)`,ProgramW6432:`${drive}\\Program Files`,ProgramData:`${drive}\\ProgramData`}))if(!Object.keys(env).some(k=>k.toUpperCase()===name.toUpperCase()))env[name]=value;
+const variable=name=>env[Object.keys(env).find(k=>k.toUpperCase()===name.toUpperCase())??name];
+const pathKey=Object.keys(env).find(k=>k.toUpperCase()==='PATH')??'PATH';
 env[pathKey]=(env[pathKey]??'').split(';').filter(p=>!/\\Git\\(usr|mingw64)\\bin\\?$/i.test(p)).join(';');
 /** Rust does not find every Visual Studio by itself, so take the build environment of the newest one. */
 function visualStudio(){
- const roots=[...new Set([process.env.ProgramFiles,process.env['ProgramFiles(x86)'],process.env.ProgramW6432].filter(Boolean))].map(p=>join(p,'Microsoft Visual Studio')),finder=join(roots.find(r=>existsSync(join(r,'Installer','vswhere.exe')))??'.','Installer','vswhere.exe');
- const asked=existsSync(finder)?(spawnSync(finder,['-latest','-products','*','-requires','Microsoft.VisualStudio.Component.VC.Tools.x86.x64','-property','installationPath','-utf8'],{encoding:'utf8'}).stdout??'').trim().split(/\r?\n/):[];
+ const roots=[...new Set([variable('ProgramFiles'),variable('ProgramFiles(x86)')])].map(p=>join(p,'Microsoft Visual Studio')),finder=join(roots.find(r=>existsSync(join(r,'Installer','vswhere.exe')))??'.','Installer','vswhere.exe');
+ const asked=existsSync(finder)?(spawnSync(finder,['-latest','-products','*','-requires','Microsoft.VisualStudio.Component.VC.Tools.x86.x64','-property','installationPath','-utf8'],{env,encoding:'utf8'}).stdout??'').trim().split(/\r?\n/):[];
  // Its own finder can know nothing of an installation that works, so look in the usual folders too, newest first.
  const inside=folder=>{try{return readdirSync(folder,{withFileTypes:true}).filter(d=>d.isDirectory()).map(d=>join(folder,d.name));}catch{return [];}};
  const usual=roots.flatMap(inside).flatMap(year=>inside(year)).sort((a,b)=>b.localeCompare(a,'en',{numeric:true}));
@@ -51,25 +66,37 @@ function visualStudio(){
  if(done.status)fail('the C++ tools of Visual Studio could not be set up.',(done.stderr??'').trim());
  for(const line of done.stdout.split(/\r?\n/)){const at=line.indexOf('=');if(at<1)continue;const name=line.slice(0,at);env[Object.keys(env).find(k=>k.toUpperCase()===name.toUpperCase())??name]=line.slice(at+1);}
 }
-const quote=arg=>/^[\w./:@=+\\-]+$/.test(arg)?arg:`"${arg.replaceAll('"','\\"')}"`;
 const run=(command,args,cwd,quiet=false)=>{
- // npm is a batch file, which needs the shell.
- const shell=command==='npm',done=spawnSync(shell?['npm',...args.map(quote)].join(' '):command,shell?[]:args,{cwd,env,shell,encoding:'utf8',maxBuffer:64*1024*1024,stdio:quiet?'pipe':['ignore',given.json?2:'inherit','inherit']});
- if(done.error||done.status)fail(`${command} ${args[0]} ended with ${done.error?.message??`code ${done.status}`}.`,quiet?(done.stderr??'').trim().split('\n').slice(-3).join('\n  '):undefined);
+ const done=spawnSync(command,args,{cwd,env,encoding:'utf8',maxBuffer:64*1024*1024,stdio:quiet?'pipe':['ignore',given.json?2:'inherit','inherit']}),name=command===process.execPath?args.slice(0,2).map(a=>a.split(/[\\/]/).at(-1)).join(' '):`${command} ${args.filter(a=>!/^(-c|core\.)/.test(a))[0]}`;
+ if(done.error||done.status)fail(`${name} ended with ${done.error?.message??`code ${done.status}`}.`,quiet?(done.stderr??'').trim().split('\n').slice(-3).join('\n  '):undefined);
  return (done.stdout??'').trim();
 };
+// Started with Node itself: their batch files would give every path to cmd, which reads % and & in it.
+const npm=[process.env.npm_execpath,join(dirname(process.execPath),'node_modules','npm','bin','npm-cli.js')].find(p=>p&&/npm-cli\.js$/.test(p)&&existsSync(p));
+const node=(...args)=>run(process.execPath,args,tree);
 const sha=file=>createHash('sha256').update(readFileSync(file)).digest('hex');
 
-const work=resolve(given.work??join(process.env.LOCALAPPDATA??'.','tx-build')),tree=join(work,'tx');
-mkdirSync(work,{recursive:true});
+const work=resolve(given.work??join(variable('LOCALAPPDATA')??'.','tx-build')),tree=join(work,'tx'),owned=join(tree,'.git','tx-build-owned'),lock=join(work,'lock');
 const git=(...args)=>run('git',['-c','core.autocrlf=false','-c','core.longpaths=true',...args],tree,true);
 const repo=given.repo??'https://github.com/jhereeDev/tx.git';
-if(!existsSync(join(tree,'.git'))){say(`Cloning ${repo}`);run('git',['-c','core.autocrlf=false','clone','--quiet','--no-checkout',repo,tree],work);}
+mkdirSync(work,{recursive:true});
+// Another build would change the files under this one.
+const running=()=>{try{const pid=Number(readFileSync(lock,'utf8'));process.kill(pid,0);return pid;}catch(e){return e.code==='EPERM'?'another user':undefined;}};
+try{writeFileSync(lock,String(process.pid),{flag:'wx'});}catch{const other=running();if(other)fail(`another build (process ${other}) uses ${work}.`,'Wait for it, or choose another folder with --work.');writeFileSync(lock,String(process.pid));}
+process.on('exit',()=>{try{if(readFileSync(lock,'utf8')===String(process.pid))rmSync(lock,{force:true});}catch{/* Already gone. */}});
+// What follows throws away every change in this folder, so it must be one that this script made.
+if(!existsSync(tree)){say(`Cloning ${repo}`);run('git',['-c','core.autocrlf=false','clone','--quiet','--no-checkout',repo,tree],work);writeFileSync(owned,'Made by scripts/build-windows.mjs, which resets it for every build.\n');}
+if(lstatSync(tree).isSymbolicLink()||!existsSync(owned)||!lstatSync(join(tree,'.git')).isDirectory()||realpathSync.native(tree).toLowerCase()!==join(realpathSync.native(work),'tx').toLowerCase())fail(`${tree} was not made by this script, so it stays as it is.`,'Choose another folder with --work.');
 if(git('remote','get-url','origin')!==repo)fail(`${tree} is a clone of another repository.`,'Choose another folder with --work.');
-git('fetch','--quiet','--prune','--tags','--force','origin');
-const find=name=>spawnSync('git',['rev-parse','--verify','--quiet',`${name}^{commit}`],{cwd:tree,encoding:'utf8'}).stdout.trim();
-const commit=find(`refs/remotes/origin/${wanted}`)||find(wanted);
-if(!commit)fail(`"${wanted}" is not on ${repo}.`,'Push it first: a release must be something others can look at.');
+git('fetch','--quiet','--prune','--prune-tags','--tags','--force','origin');
+// Only what the remote has right now counts, not what this clone happens to know.
+const remote=git('ls-remote','--heads','--tags','origin').split('\n').filter(Boolean).map(line=>line.split('\t'));
+const named=['refs/heads/'+wanted,`refs/tags/${wanted}^{}`,'refs/tags/'+wanted].map(ref=>remote.find(r=>r[1]===ref)?.[0]).find(Boolean);
+const full=named??(/^[0-9a-f]{7,40}$/i.test(wanted)?spawnSync('git',['rev-parse','--verify','--quiet',`${wanted}^{commit}`],{cwd:tree,env,encoding:'utf8'}).stdout.trim():'');
+const published=full&&(remote.some(r=>r[0]===full)||spawnSync('git',['for-each-ref','--count=1','--contains',full,'refs/remotes/origin','refs/tags'],{cwd:tree,env,encoding:'utf8'}).stdout.trim());
+if(!published)fail(`"${wanted}" is not on ${repo}.`,'Push it first: a release must be something others can look at.');
+const commit=full;
+if(helperStamp!==commit)fail(`the helper is from ${helperStamp}, not from ${commit}.`,`In WSL: bash scripts/build-wsl-helper.sh ${commit}`);
 git('checkout','--quiet','--detach','--force',commit);
 // Dependencies and compiled parts stay, because they are named in .gitignore and cost many minutes.
 git('clean','-ffdq');
@@ -80,33 +107,25 @@ const exact=when=>{
  if(changed)fail(`the source differs from ${commit.slice(0,7)} ${when}:`,changed.split('\n').slice(0,20).join('\n  '));
 };
 exact('before the build');
-say(`Source is exactly ${commit}`);
+say(`Source and helper are from ${commit}`);
+const version=JSON.parse(readFileSync(join(tree,'package.json'),'utf8')).version;
+if(given.check){if(given.json)console.log(JSON.stringify({commit,version,checked:true}));else say(`Ready to build TX ${version} from ${commit.slice(0,7)}`);process.exit(0);}
 
 const stamp=`tx-commit:${commit}`,helper=join(tree,'src-tauri','resources','lean-ide-bridge');
-if(!given.helper)fail('--helper is missing.','In WSL, at the same commit: bash scripts/build-wsl-helper.sh');
-if(!existsSync(given.helper))fail(`${given.helper} does not exist.`);
-const linux=readFileSync(given.helper);
-if(linux.subarray(0,4).toString('latin1')!=='\x7fELF')fail(`${given.helper} is not a Linux program.`);
-const at=linux.indexOf('tx-commit:'),found=at<0?'':/^tx-commit:(?:none|[0-9a-f]{40}(?:\+changes)?)/.exec(linux.subarray(at,at+80).toString('latin1'))?.[0]??'';
-if(!linux.includes(stamp)||linux.includes(`${stamp}+changes`))fail(`the helper is from ${found.replace('tx-commit:','')||'an unknown source'}, not from ${commit}.`,'In WSL, at that commit and without changes: bash scripts/build-wsl-helper.sh');
-mkdirSync(join(tree,'src-tauri','resources'),{recursive:true});copyFileSync(given.helper,helper);
-say('Helper is from the same commit');
-
-const lock=join(tree,'package-lock.json'),mark=join(tree,'node_modules','.tx-lock');
-if(!existsSync(mark)||readFileSync(mark,'utf8')!==sha(lock)){say('Installing packages');run('npm',['ci','--no-audit','--no-fund'],tree);writeFileSync(mark,sha(lock));}
-const version=JSON.parse(readFileSync(join(tree,'package.json'),'utf8')).version;
-if(given.check){exact('after preparing');if(given.json)console.log(JSON.stringify({commit,version,checked:true}));else say(`Ready to build TX ${version} from ${commit.slice(0,7)}`);process.exit(0);}
-
+mkdirSync(dirname(helper),{recursive:true});writeFileSync(helper,linux);
+const packages=join(tree,'package-lock.json'),mark=join(tree,'node_modules','.tx-lock');
+if(!existsSync(mark)||readFileSync(mark,'utf8')!==sha(packages)){if(!npm)fail('npm was not found beside Node.','Install Node with npm.');say('Installing packages');node(npm,'ci','--no-audit','--no-fund');writeFileSync(mark,sha(packages));}
 visualStudio();
 env.TX_BUILD_STAMP=stamp;
-const mode=given.testApp?'debug':'release',target=join(tree,'src-tauri','target',mode),bundles=join(target,'bundle','nsis');
+const tauri=join(tree,'node_modules','@tauri-apps','cli','tauri.js'),mode=given.testApp?'debug':'release',target=join(tree,'src-tauri','target',mode),bundles=join(target,'bundle','nsis');
 rmSync(join(tree,'dist'),{recursive:true,force:true});rmSync(join(target,'lean-ide.exe'),{force:true});
 if(!given.testApp)rmSync(bundles,{recursive:true,force:true});
-if(given.testApp){const config=join(work,'test-app.json');writeFileSync(config,JSON.stringify({identifier:given.testApp}));run('npm',['run','tauri','--','build','--debug','--no-bundle','--config',config,'--','--locked'],tree);}
-else run('npm',['run','tauri','--','build','--bundles','nsis','--','--locked'],tree);
+if(given.testApp){const config=join(work,'test-app.json');writeFileSync(config,JSON.stringify({identifier:given.testApp}));node(tauri,'build','--debug','--no-bundle','--config',config,'--','--locked');}
+else node(tauri,'build','--bundles','nsis','--','--locked');
 exact('after the build');
 const program=join(target,'lean-ide.exe');
 if(!existsSync(program)||!readFileSync(program).includes(stamp))fail('the built program does not carry the commit.');
+if(sha(helper)!==createHash('sha256').update(linux).digest('hex'))fail('the helper changed during the build.');
 
 const out=resolve(given.out??join(work,'out',commit.slice(0,12)+(given.testApp?'-test':'')));mkdirSync(out,{recursive:true});
 const files=[[helper,'lean-ide-bridge']];

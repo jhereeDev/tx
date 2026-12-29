@@ -41,15 +41,15 @@ npm run tauri -- build --bundles nsis -- --locked
 For a release, build from one exact commit instead of a working folder:
 
 ```sh
-# In WSL, at that commit and without changes:
-bash scripts/build-wsl-helper.sh
+# In WSL:
+bash scripts/build-wsl-helper.sh <commit>
 ```
 
 ```powershell
 npm run build:windows -- <commit> --helper <path to lean-ide-bridge>
 ```
 
-This uses a clone of its own. It stops when a file differs from the commit, before or after the build, or when the helper is from another commit. Installer, helper, `SHA256SUMS.txt` and `BUILD.json` are written together. **Settings** in TX shows the version and the commit; a build made in any other way says so. `--test-app <identity>` makes a debug app with data of its own for native checks. See `--help`.
+Both use clones of their own, and the commit must be on GitHub. The build stops when a file differs from the commit, before or after it, or when the helper is from another commit. Installed packages, parts compiled earlier and the build tools themselves are not checked. Installer, helper, `SHA256SUMS.txt` and `BUILD.json` are written together. **Settings** in TX shows the version and the commit; a build made in any other way says so. `--test-app <identity>` makes a debug app with data of its own for native checks. See `--help`.
 
 Without that script, The installer is written beneath `src-tauri/target/release/bundle/nsis/`. No signing credentials are included. `npm run dev` by itself is only a browser preview.
 

@@ -13,16 +13,27 @@ fi
 if [[ -x "$project_root/.tools/musl-sysroot/usr/bin/musl-gcc" ]]; then
   export CC_x86_64_unknown_linux_musl="$project_root/.tools/musl-sysroot/usr/bin/musl-gcc"
 fi
-# The Windows build refuses a helper from another commit, or from files that were not committed.
-stamp=none
-if commit="$(git rev-parse HEAD 2>/dev/null)"; then
+# With a commit, it is built from a clone of its own and says which commit it is. The Windows build takes only that.
+# Without one, it is built from this folder as it is, for development.
+source_root="$project_root" stamp=none
+if [[ $# -gt 0 ]]; then
+  source_root="${XDG_CACHE_HOME:-$HOME/.cache}/tx-helper-build/source"
+  mkdir -p "$(dirname "$source_root")"
+  exec 9>"$(dirname "$source_root")/lock"
+  flock -n 9 || { echo "Not built: another helper build is running." >&2; exit 1; }
+  commit="$(git rev-parse --verify --quiet "$1^{commit}")" || { echo "Not built: this checkout does not know the commit $1. Fetch it first." >&2; exit 1; }
+  rm -rf -- "$source_root"
+  git clone --quiet --no-checkout --shared "$project_root" "$source_root"
+  git -C "$source_root" -c core.autocrlf=false checkout --quiet --detach "$commit"
   stamp="$commit"
-  [[ -z "$(git status --porcelain --untracked-files=all -- src-tauri scripts)" ]] || stamp="$commit+changes"
 fi
 export TX_BUILD_STAMP="tx-commit:$stamp"
 RUSTFLAGS='-C target-feature=+crt-static' "$ax_cargo" build \
-  --manifest-path src-tauri/Cargo.toml --release --locked --no-default-features \
+  --manifest-path "$source_root/src-tauri/Cargo.toml" --release --locked --no-default-features \
   --features bridge --bin lean-ide-bridge --target x86_64-unknown-linux-musl --target-dir src-tauri/target
+if [[ "$stamp" != none ]] && { [[ "$(git -C "$source_root" rev-parse HEAD)" != "$stamp" ]] || [[ -n "$(git -C "$source_root" status --porcelain --untracked-files=all)" ]]; }; then
+  echo "Not built: the source changed during the build." >&2; exit 1
+fi
 mkdir -p src-tauri/resources
 install -m 755 src-tauri/target/x86_64-unknown-linux-musl/release/lean-ide-bridge src-tauri/resources/lean-ide-bridge
-echo "Built src-tauri/resources/lean-ide-bridge from $stamp"
+echo "Built src-tauri/resources/lean-ide-bridge from ${stamp/#none/this folder, not for a release}"

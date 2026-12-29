@@ -56,3 +56,5 @@ jobs:
           echo '<!doctype html>' > dist/index.html
           touch src-tauri/resources/lean-ide-bridge
           cargo test --manifest-path src-tauri/Cargo.toml --bin lean-ide --locked
+      - if: runner.os == 'Windows'
+        run: node --test scripts/build-windows.test.mjs
