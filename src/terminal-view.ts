@@ -54,7 +54,7 @@ export function createTerminal(parent: HTMLElement, notice: (message: string) =>
     }
     const breaks = to.row - from.row;
     // A line break more than the user saw could run a command where the text is pasted.
-    return (text: string) => seen.has(packed(text)) && !/[^\P{Cc}\n\t]/u.test(text.replace(/\r\n/g, '\n')) && (text.trim().match(/\n/g)?.length ?? 0) <= breaks;
+    return (text: string) => seen.has(packed(text)) && !/[^\P{Cc}\n\t]/u.test(text.replace(/\r\n/g, '\n')) && (text.match(/\n/g)?.length ?? 0) <= breaks;
   }
   parent.addEventListener('pointerdown', down => {
     if (down.button !== 0) return;
@@ -73,7 +73,9 @@ export function createTerminal(parent: HTMLElement, notice: (message: string) =>
     try {
       const text = new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(atob(encoded), c => c.charCodeAt(0)));
       if (!text.trim()) return true;
-      if (selected && marked?.(text)) copy(text); else offer?.(text);
+      // Exactly what is checked is copied: without line breaks at its ends, which the user did not see.
+      const plain = text.replace(/\r\n/g, '\n').replace(/^\n+|\n+$/g, '');
+      if (selected && marked?.(plain)) copy(plain); else offer?.(text);
     } catch { /* Not text: nothing is copied. */ }
     return true;
   });
