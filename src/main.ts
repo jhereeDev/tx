@@ -88,6 +88,7 @@ const shortcutButton=document.createElement('button');shortcutButton.id='keyboar
 for(const [id,label] of [['new-window','New window'],['open-recent','Projects…'],['close-project','Close project'],['launch-choose','Choose AIs to launch…']] as const){const b=document.createElement('button');b.id=id;b.textContent=label;topbar.append(b);}
 const fileActionsMenu=commandMenu('file-actions','File',['new-window','new-project','open-workspace','open-wsl','open-recent','close-project','new-folder','save-as','reload-file','compare-file','copy-file']);
 const viewMenu=commandMenu('view-actions','View',['viewer-only','web-preview-open','toggle-sidebar','toggle-terminal','language-enable','vim-mode','keyboard-help']);
+{const label=document.createElement('span');label.textContent='Switch AI';$('terminal-handoff').setAttribute('aria-label','Switch AI');$('terminal-handoff').replaceChildren(uiIcon('swap'),label);}
 const terminalMenu=commandMenu('terminal-actions','Terminal',['launch-choose','copies-open','grid-terminal','split-terminal','stack-terminal']);
 topbar.append(fileActionsMenu,viewMenu,terminalMenu);
 $('split-terminal').textContent='Split side by side';$('stack-terminal').textContent='Split vertically';

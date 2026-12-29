@@ -12,11 +12,13 @@ const bar=(page:Page)=>page.evaluate(()=>{const b=document.querySelector('.termi
  return {panel:p.width,items:[...b.querySelectorAll(':scope>button')].map(e=>({id:e.id,box:e.getBoundingClientRect()})).filter(x=>x.box.width>1).map(x=>({id:x.id,height:x.box.height,middle:Math.round(x.box.y+x.box.height/2),inside:x.box.x>=p.x&&x.box.right<=p.right}))};});
 
 for(const width of [1000,1380])test(`beside the editor the terminal buttons stay on one line at ${width}px`,async({page})=>{
- await page.setViewportSize({width,height:880});await busy(page,'Claude for the long client project');const seen=await bar(page);
+ await page.setViewportSize({width,height:880});await busy(page,'Claude for the long client project');
+ // Other computers have wider fonts.
+ await page.addStyleTag({content:'.terminal-actions button{letter-spacing:.6px}'});const seen=await bar(page);
  expect(seen.items.length).toBeGreaterThan(7);for(const b of seen.items)expect(b,b.id).toMatchObject({inside:true});
  expect(Math.max(...seen.items.map(b=>b.height))).toBeLessThanOrEqual(28);const middles=seen.items.map(b=>b.middle);expect(Math.max(...middles)-Math.min(...middles)).toBeLessThanOrEqual(2);
- // Without its word the button still says what it is.
- await expect(page.locator('.terminal-actions').getByRole('button',{name:'Challenge',exact:true})).toBeVisible();
+ // Without their words the buttons still say what they are.
+ await expect(page.locator('.terminal-actions').getByRole('button',{name:'Challenge',exact:true})).toBeVisible();await expect(page.getByRole('button',{name:'Switch AI',exact:true})).toBeVisible();
 });
 test('in a very narrow panel whole buttons move down, none breaks or is cut off',async({page})=>{
  await busy(page,'Claude');const line=(await page.locator('#terminal-resize').boundingBox())!;await page.mouse.move(line.x+line.width/2,line.y+300);await page.mouse.down();await page.mouse.move(1130,line.y+300,{steps:5});await page.mouse.up();
