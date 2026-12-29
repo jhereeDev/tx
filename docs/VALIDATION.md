@@ -6,9 +6,9 @@ TX (formerly AX) is an experimental preview, not a production assurance claim.
 
 Messages between AIs no longer need a first prompt from the user, and the Team count follows the board in a window without running AIs.
 
-- 286 browser tests with mocked IPC. Linux Rust: 283 core, seven ignored. Windows Rust: 243 core and seven desktop, four ignored.
+- 287 browser tests with mocked IPC. Linux Rust: 283 core, seven ignored. Windows Rust: 243 core and seven desktop, four ignored.
 - Real Codex 0.179.0 and real Grok 2.0.25 in the native Windows app, both freshly opened and with nothing typed in them: each took a message from a stand-in Claude, worked on it and answered through TX.
-- TX types a message only while AIs can talk is on, the AI is idle and nothing is typed there. Browser tests cover a half-written prompt, a question on the screen, an answer of one key, and that the Enter of TX does not renew the message limit.
+- TX types a message only while AIs can talk is on, the AI is idle and nothing is typed there. Browser tests cover a half-written prompt, also with new lines or a picked file name, a question on the screen, an answer of one key, and that the Enter of TX does not renew the message limit.
 - Limits: TX judges from the screen whether an AI is idle. If the user types in the 0.4 seconds between the message and its Enter, TX leaves the Enter to them.
 - Not tested: two real windows of one project side by side, and this in a WSL project.
 
