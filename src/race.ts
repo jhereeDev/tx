@@ -31,7 +31,8 @@ export function createRace(hooks:Hooks){
    if(job.busy)continue;const t=hooks.sessions().find(t=>t.id===id);
    if(!t?.running){waiting.delete(id);continue;}
    if(t.prompts){waiting.delete(id);hooks.tell(`${t.profile.label} did not get the task, because you sent it something else first.`,id);continue;}
-   if(t.status==='working'){if(t.used)waiting.delete(id);continue;}
+   // Starting up can look like work, also after the answer about the folder.
+   if(t.status==='working')continue;
    if(now-job.since>WAIT){waiting.delete(id);hooks.tell(`${t.profile.label} did not get its task, because its message box was never free.`,id);continue;}
    if(!hooks.idle(id))continue;
    job.busy=true;void hooks.type(id,job.text,()=>waiting.get(id)===job&&!hooks.sessions().find(t=>t.id===id)?.prompts).then(done=>{if(done!=='refused')waiting.delete(id);}).catch(()=>{}).finally(()=>{job.busy=false;});
