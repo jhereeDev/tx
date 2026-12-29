@@ -3,10 +3,11 @@ import {invoke} from '@tauri-apps/api/core';
 import {createDialog} from './ui';
 import type {Item} from './terminals';
 type Message={id:number;exchange:number;number:number;from:string;to:string;text:string;at:number;state:'waiting'|'sending'|'delivered'|'cancelled'|'failed';note:string;session?:number;/** Only a prompt from the user in that terminal passes it on. */needsUser?:boolean};
-type View={on:boolean;limit:number;messages:Message[]};
+type View={on:boolean;limit:number;messages:Message[];take?:string|null};
 const stateLabel:Record<Message['state'],string>={waiting:'Waiting',sending:'Sending',delivered:'Delivered',cancelled:'Cancelled',failed:'Not delivered'};
 /** The "AIs can talk" switch of this project window. It starts off, and ends with the project or the window. */
-export function createTalk(toggle:HTMLButtonElement,log:HTMLButtonElement,hooks:{project:()=>string;ready:()=>boolean;sessions:()=>Item[];notice:(message:unknown,error?:boolean)=>void;/** Messages wait for a prompt of the user in this terminal. */needsUser?:(text:string,session:number)=>void}){
+export function createTalk(toggle:HTMLButtonElement,log:HTMLButtonElement,hooks:{project:()=>string;ready:()=>boolean;sessions:()=>Item[];notice:(message:unknown,error?:boolean)=>void;/** Messages wait for a prompt of the user in this terminal. */needsUser?:(text:string,session:number)=>void;/** That AI is idle with an empty message box. */idle?:(session:number)=>boolean;/** Type a message there and send it. */type?:(session:number,text:string)=>Promise<boolean>}){
+ const typing=new Set<number>(),blocked=new Map<number,number>();
  const told=new Set<number>();
  let on=false,limit=6,messages:Message[]=[],timer:ReturnType<typeof setTimeout>|undefined,chain:Promise<void>=Promise.resolve(),generation=0,repaint:(()=>void)|undefined;
  function paint(){
@@ -18,15 +19,30 @@ export function createTalk(toggle:HTMLButtonElement,log:HTMLButtonElement,hooks:
  function tellUser(){
   const waiting=messages.filter(m=>m.state==='waiting'&&m.session!==undefined);
   for(const id of told)if(!waiting.some(m=>m.id===id))told.delete(id);
-  for(const m of waiting)if(m.needsUser&&!told.has(m.id)){const known=waiting.some(x=>x.session===m.session&&told.has(x.id));told.add(m.id);if(!known)hooks.needsUser?.(`${m.to} has a message from ${m.from}. Send ${m.to} any prompt to pass it on.`,m.session!);}
+  for(const id of blocked.keys())if(!waiting.some(m=>m.session===id&&m.needsUser))blocked.delete(id);
+  for(const m of waiting)if(m.needsUser&&(typing.has(m.session!)||hooks.idle?.(m.session!)))void pass(m.session!);
+  else if(m.needsUser&&!told.has(m.id)){
+   // Usually it is only a moment, and then nobody has to do anything.
+   const since=blocked.get(m.session!)??Date.now();blocked.set(m.session!,since);if(Date.now()-since<4000)continue;
+   const known=waiting.some(x=>x.session===m.session&&told.has(x.id));told.add(m.id);if(!known)hooks.needsUser?.(`${m.to} has a message from ${m.from}. Send ${m.to} any prompt to pass it on.`,m.session!);}
  }
- function sync(change?:boolean){
+ /** An AI that takes messages in no other way gets them typed into its prompt. */
+ async function pass(session:number){
+  if(typing.has(session)||!hooks.type)return;typing.add(session);let taken=false,done=false;
+  try{
+   const text=(await sync(undefined,{take:session}))?.take;if(!text)return;taken=true;
+   done=on&&await hooks.type(session,text);
+  }catch{/* It keeps waiting, and the next round tries again. */}
+  finally{if(taken)await sync(undefined,{typed:{id:session,done}}).catch(()=>{});typing.delete(session);}
+ }
+ function sync(change?:boolean,more:object={}):Promise<View|undefined>{
   const own=generation,run=async()=>{
    if(own!==generation||!hooks.project()||change===undefined&&!on)return;
    const open=hooks.sessions().filter(t=>t.running&&t.launched&&!t.profile.login&&isAiCommand(t.profile.command));
+   let view:View|undefined;
    const entered=open.filter(t=>t.entered);entered.forEach(t=>{t.entered=false;});
    try{
-    const view=await invoke<View>('terminal_talk',{given:{on:change,members:open.map(t=>({id:t.id,name:t.profile.label,status:t.status,entered:entered.includes(t)}))}});
+    view=await invoke<View>('terminal_talk',{given:{...more,on:change,members:open.map(t=>({id:t.id,name:t.profile.label,status:t.status,entered:entered.includes(t)}))}});
     if(own!==generation)return;on=view.on;limit=view.limit;messages=view.messages;tellUser();
    }catch(e){
     entered.forEach(t=>{t.entered=true;});if(own!==generation)return;
@@ -34,14 +50,14 @@ export function createTalk(toggle:HTMLButtonElement,log:HTMLButtonElement,hooks:
     if(change===undefined&&on){on=false;void invoke('terminal_talk',{given:{on:false,members:[]}}).catch(()=>{});}
     paint();throw e;
    }
-   paint();
+   paint();return view;
   };
-  const result=chain.then(run);chain=result.catch(()=>{});return result;
+  const result=chain.then(run);chain=result.then(()=>{},()=>{});return result;
  }
  function schedule(){clearTimeout(timer);if(on)timer=setTimeout(()=>void sync().catch(e=>hooks.notice(`AIs stopped talking: ${e}`,true)).finally(schedule),1000);}
  async function set(next:boolean){
   if(next&&!hooks.ready())return;
-  try{await sync(next);if(on===next)hooks.notice(on?`Your AIs can message each other now, up to ${limit} messages for each thing you ask.`:'AIs can no longer message each other.');}catch(e){hooks.notice(e,true);}
+  try{await sync(next);if(on===next)hooks.notice(on?`Your AIs can message each other now, up to ${limit} messages for each thing you ask. An idle AI starts on a message by itself.`:'AIs can no longer message each other.');}catch(e){hooks.notice(e,true);}
   schedule();
  }
  toggle.onclick=()=>void set(!on);
