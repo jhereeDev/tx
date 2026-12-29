@@ -187,15 +187,19 @@ pub fn create(base: &Path, ws: &Workspace, name: &str, beside: &str) -> Result<S
     Ok(name)
 }
 /// The work of a copy since it parted from the project, new files included, and the stamp that approves it.
-pub fn diff(base: &Path, ws: &Workspace, name: &str) -> Result<Value, String> {
+/// `since`: a commit to compare with instead, which has to be in the history of the copy. Work that was brought in
+/// is part of the project, so its common start has moved on.
+pub fn diff(base: &Path, ws: &Workspace, name: &str, since: &str) -> Result<Value, String> {
     let at = folder(base, ws, name)?;
-    let from = start(ws, &at).ok_or("This copy has no common start with the project.")?;
+    let known = since.len() >= 40 && since.chars().all(|c| c.is_ascii_hexdigit()) && read(&at, &["merge-base", "--is-ancestor", since, "HEAD"]).is_some();
+    if !since.is_empty() && !known { return Err("This copy no longer has the commit it started from.".into()); }
+    let from = if known { since.to_owned() } else { start(ws, &at).ok_or("This copy has no common start with the project.")? };
     let tree = tree(&at)?;
     let stamp = stamp(ws, &at, &tree);
     let text = read(&at, &["diff", "--no-ext-diff", "--no-textconv", "--no-color", &from, &tree]).ok_or("This difference is too large to show. Open the folder instead.")?;
     let mut end = text.len().min(MAX_DIFF);
     while !text.is_char_boundary(end) { end -= 1; }
-    Ok(json!({"text": &text[..end], "cut": end < text.len(), "open": open_files(&at)?, "stamp": stamp}))
+    Ok(json!({"text": &text[..end], "cut": end < text.len(), "open": open_files(&at)?, "stamp": stamp, "from": from}))
 }
 /// Commit exactly the contents the user saw, on the copy's branch.
 pub fn commit(base: &Path, ws: &Workspace, name: &str, message: &str, seen: &str) -> Result<(), String> {
@@ -297,7 +301,7 @@ pub fn run(base: &Path, ws: &Workspace, given: &Value) -> Result<Value, String> 
     let text = |name: &str| given[name].as_str().unwrap_or("");
     match text("action") {
         "list" => return Ok(json!(list(base, ws)?)),
-        "diff" => return diff(base, ws, text("name")),
+        "diff" => return diff(base, ws, text("name"), text("since")),
         _ => {}
     }
     let _one = CHANGING.try_lock().map_err(|_| "TX is still busy with another copy. Try again when that is done.")?;
@@ -327,7 +331,7 @@ mod tests {
         git(&root, &["commit", "-q", "-m", "start"]);
         (base, Workspace::open(root.to_str().unwrap()).unwrap())
     }
-    fn seen(base: &Path, ws: &Workspace, name: &str) -> String { diff(base, ws, name).unwrap()["stamp"].as_str().unwrap().to_owned() }
+    fn seen(base: &Path, ws: &Workspace, name: &str) -> String { diff(base, ws, name, "").unwrap()["stamp"].as_str().unwrap().to_owned() }
     fn only(base: &Path, ws: &Workspace) -> Copy { list(base, ws).unwrap().pop().unwrap() }
     #[test]
     fn work_in_a_copy_reaches_the_project_only_when_asked() {
@@ -342,7 +346,7 @@ mod tests {
         fs::write(at.join("new.txt"), "new\n").unwrap();
         assert!(bring(&base, &ws, name, &seen(&base, &ws, name)).unwrap_err().contains("not committed"));
         assert_eq!(remove(&base, &ws, name, "").unwrap()["lost"], json!([" M a.txt", "?? new.txt"]));
-        let shown = diff(&base, &ws, name).unwrap();
+        let shown = diff(&base, &ws, name, "").unwrap();
         assert!(["+two", "+new"].iter().all(|t| shown["text"].as_str().unwrap().contains(t)) && !shown["text"].as_str().unwrap().contains("node_modules"), "{shown}");
         // A version that is only staged is not dropped silently.
         fs::write(at.join("b.txt"), "valuable\n").unwrap();
@@ -478,5 +482,19 @@ mod tests {
         let has = |name: &str| folder(&base, &ws, name).unwrap().join("later.txt").exists();
         assert!(!has(&first) && !has(&second) && has(&third));
         assert!(create(&base, &ws, "one d", "missing").is_err());
+    }
+
+    #[test]
+    fn work_that_was_brought_in_still_shows_against_its_first_commit() {
+        let (base, ws) = project("since");
+        create(&base, &ws, "won", "").unwrap();
+        let from = diff(&base, &ws, "won", "").unwrap()["from"].as_str().unwrap().to_owned();
+        let at = folder(&base, &ws, "won").unwrap();
+        fs::write(at.join("new.txt"), "winner").unwrap();
+        commit(&base, &ws, "won", "work", diff(&base, &ws, "won", "").unwrap()["stamp"].as_str().unwrap()).unwrap();
+        bring(&base, &ws, "won", diff(&base, &ws, "won", "").unwrap()["stamp"].as_str().unwrap()).unwrap();
+        assert!(!diff(&base, &ws, "won", "").unwrap()["text"].as_str().unwrap().contains("winner"));
+        assert!(diff(&base, &ws, "won", &from).unwrap()["text"].as_str().unwrap().contains("winner"));
+        assert!(diff(&base, &ws, "won", "--output=x").is_err() && diff(&base, &ws, "won", &"0".repeat(40)).is_err());
     }
 }

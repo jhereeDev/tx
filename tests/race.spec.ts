@@ -57,3 +57,7 @@ test('a name that is used again does not put new work under the old task',async(
  await start(page,'Fix the coupon text',['Codex One','Claude Two']);await expect.poll(()=>terms(page)).toBe(4);await command(page,'Compare what several');const cards=page.locator('#race-compare .copy-card');
  await expect(cards.first()).toContainText('no changes yet');await page.locator('#race-pick').selectOption({label:'Fix the coupon rounding in checkout'});await expect(cards.last()).toContainText('Codex One');await expect(cards.last()).toContainText('Its copy was removed.');await expect(cards.first()).toContainText('no changes yet');
 });
+test('the comparison keeps showing work that was brought in',async({page})=>{
+ await opened(page);await start(page);await expect.poll(()=>terms(page)).toBe(2);await page.evaluate(()=>{const c=(window as any).copies[0];c.files=[];c.won=true;});await command(page,'Compare what several');const cards=page.locator('#race-compare .copy-card');
+ await expect(cards.first()).toContainText('1 file, +1 −1');await expect(cards.last()).toContainText('no changes yet');expect((await calls(page,'copies')).filter((a:any)=>a.given.action==='diff'&&a.given.since).map((a:any)=>a.given.since)).toEqual(['base1','base1']);
+});
