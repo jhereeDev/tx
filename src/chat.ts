@@ -91,6 +91,8 @@ export function createChat(host:HTMLElement,hooks:Hooks,back:()=>void){
     const row=document.createElement('div'),title=document.createElement('strong'),content=document.createElement('p');
     title.textContent=who;content.textContent=text;row.append(title,content);
     if(who==='You')row.className='chat-user';
+    // Messages of TX itself that name accounts. Recording mode covers them.
+    else if(who==='Usage limit'||who==='Manual switch')row.className='chat-note';
     log.append(row);log.scrollTop=log.scrollHeight;
   }
   function update(message:string,nextDecision=''){
