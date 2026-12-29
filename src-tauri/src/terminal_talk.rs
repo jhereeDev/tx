@@ -122,11 +122,12 @@ impl Room {
 
 impl Room {
     /// The messages for an idle terminal that cannot be reached in any other way. The window types them there.
-    fn type_in(&mut self, id: u64) -> Option<String> {
-        self.waits_for_prompt(id).then(|| self.take(id, State::Sending))?.map(|(_, text)| text)
+    fn type_in(&mut self, id: u64) -> Option<(Vec<u64>, String)> {
+        self.waits_for_prompt(id).then(|| self.take(id, State::Sending))?
     }
-    fn typed(&mut self, id: u64, done: bool) {
-        for m in self.messages.iter_mut().filter(|m| m.to == id && m.state == State::Sending) { m.state = if done { State::Delivered } else { State::Waiting }; }
+    /// Only what this one took: the pump or a hook of Grok may be giving that terminal something else meanwhile.
+    fn typed(&mut self, ids: &[u64], done: bool) {
+        for m in self.messages.iter_mut().filter(|m| ids.contains(&m.id) && m.state == State::Sending) { m.state = if done { State::Delivered } else { State::Waiting }; }
     }
     /// Codex without a conversation, or a Grok that has ended its answer: only a prompt in its terminal passes them on.
     fn waits_for_prompt(&self, id: u64) -> bool {
@@ -233,7 +234,7 @@ pub struct Sync { #[serde(default)] on: Option<bool>, #[serde(default)] members:
     /** The window can type into this idle terminal now, and asks for what waits there. */ #[serde(default)] take: Option<u64>,
     /** Whether it could type what it took. */ #[serde(default)] typed: Option<Typed> }
 #[derive(Deserialize)]
-struct Typed { id: u64, done: bool }
+struct Typed { ids: Vec<u64>, done: bool }
 /// `entered`: the user pressed Enter in that terminal since the last call, outside a question.
 #[derive(Deserialize)]
 struct Seen { id: u64, name: String, status: String, #[serde(default)] entered: bool }
@@ -248,10 +249,10 @@ pub fn sync(base: &Path, workspace: &Path, given: Sync) -> Result<Value, String>
     let view = with(&path, |room| {
         update(room, &workspace, given.on, seen);
         room.limits(&limits);
-        if let Some(typed) = given.typed { room.typed(typed.id, typed.done); }
-        let text = given.take.and_then(|id| room.type_in(id));
+        if let Some(typed) = given.typed { room.typed(&typed.ids, typed.done); }
+        let taken = given.take.and_then(|id| room.type_in(id)).map(|(ids, text)| json!({"ids": ids, "text": text}));
         let mut view = view(room);
-        view["take"] = json!(text);
+        view["take"] = json!(taken);
         view
     })?.ok_or("TX lost its message room. Reopen the project.")?;
     if view["on"] == true && !PUMP.swap(true, Ordering::AcqRel) {
@@ -449,13 +450,14 @@ mod tests {
         assert_eq!((&view["messages"][0]["needsUser"], &view["messages"][0]["session"]), (&json!(true), &json!(2)));
         for busy in ["working", "waiting", "starting", "unknown"] { on(&path, two("codex", busy)); assert!(type_in().is_none(), "{busy}"); }
         on(&path, two("codex", "ready"));
-        assert!(type_in().unwrap().contains("Message 1 of 6 from A"));
+        let (ids, text) = type_in().unwrap();
+        assert!(text.contains("Message 1 of 6 from A") && ids.len() == 1);
         assert!(type_in().is_none() && state(0) == State::Sending);
         // Something was in the way: it keeps waiting. Then it is typed, once.
-        with(&path, |r| r.typed(2, false)).unwrap();
+        with(&path, |r| r.typed(&ids, false)).unwrap();
         assert_eq!(state(0), State::Waiting);
-        assert!(type_in().is_some());
-        with(&path, |r| r.typed(2, true)).unwrap();
+        assert_eq!(type_in().unwrap().0, ids);
+        with(&path, |r| r.typed(&ids, true)).unwrap();
         assert!(state(0) == State::Delivered && type_in().is_none());
         // What it sends now counts in the same exchange: TX pressing Enter does not renew the limit.
         assert!(send(&path, 2, "A").unwrap().contains("message 2 of 6"));
@@ -469,7 +471,13 @@ mod tests {
         assert!(type_in().is_none() && state(2) == State::Waiting);
         // An idle Grok has no other way either. Claude has.
         on(&path, two("grok", "ready"));
-        assert!(type_in().is_some());
+        let (ids, _) = type_in().unwrap();
+        // Its hook takes a newer one before the window says that the first was typed. If the hook fails, that one waits.
+        send(&path, 1, "B").unwrap();
+        let newer = with(&path, |r| r.messages.len() - 1).unwrap().unwrap();
+        assert!(hand_over(&config(&path, 2), |_| { with(&path, |r| r.typed(&ids, true)).unwrap(); assert_eq!(state(newer), State::Sending); Err("closed".into()) }).is_err());
+        assert!(state(2) == State::Delivered && state(newer) == State::Waiting);
+        with(&path, |r| r.messages.truncate(newer)).unwrap();
         with(&path, |r| { r.messages[2].state = State::Waiting; r.messages[2].held = false; }).unwrap();
         on(&path, two("claude", "ready"));
         assert!(type_in().is_none());
