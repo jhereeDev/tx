@@ -7,7 +7,9 @@ type State='todo'|'doing'|'blocked'|'done';
 type Task={id:number;title:string;state:State;files:string[];note:string;byUser:boolean;changed:number;rev:number;owner:null|{session:number;name:string;open:boolean;copy:boolean};clashes:{file:string;task:number}[]};
 type Question={id:number;session:number;name:string;open:boolean;task:number|null;text:string;at:number;answer:string;answered:boolean};
 type View={goal:string;tasks:Task[];questions:Question[]};
-type Hooks={project:()=>string;sessions:()=>Item[];limits:()=>Limit[];results:()=>{id:number;text:string}[];openResult:(id:number)=>void;ask:()=>void;plans:()=>void;changes:()=>string[];notice:(message:unknown,error?:boolean)=>void;/** Resolves to whether the text is in the prompt. */ send:(id:number,text:string,then:string)=>Promise<boolean>;focus:(id:number)=>void;goOn:(id:number)=>void;tell:(text:string)=>void};
+type Hooks={project:()=>string;/** Nobody can see this window. */unseen:()=>boolean;sessions:()=>Item[];limits:()=>Limit[];results:()=>{id:number;text:string}[];openResult:(id:number)=>void;ask:()=>void;plans:()=>void;changes:()=>string[];notice:(message:unknown,error?:boolean)=>void;/** Resolves to whether the text is in the prompt. */ send:(id:number,text:string,then:string)=>Promise<boolean>;focus:(id:number)=>void;goOn:(id:number)=>void;tell:(text:string)=>void};
+/** Every how many turns of the timer a window without running AIs looks at the board. */
+const IDLE=3;
 const NAMES:Record<State,string>={doing:'Doing',blocked:'Blocked',todo:'To do',done:'Done'};
 const node=<K extends keyof HTMLElementTagNameMap>(tag:K,text='',cls='')=>{const e=document.createElement(tag);if(text)e.textContent=text;if(cls)e.className=cls;return e;};
 const push=(text:string,run:()=>void,variant='secondary')=>{const b=node('button',text,`ax-button ax-button-${variant}`);b.type='button';b.onclick=run;return b;};
@@ -25,7 +27,10 @@ export function createBoard(button:HTMLButtonElement,hooks:Hooks){
   const project=hooks.project();if(!project)return;
   const next=await invoke<View|null>('terminal_board',{project,given});
   if(project!==hooks.project()||!next?.tasks)return;
-  for(const q of next.questions){const key=`${project}|${q.id}`;if(!told.has(key)){told.add(key);if(shown===project&&!q.answered&&!q.answer)hooks.tell(`${q.name} left you a question.`);}}
+  for(const q of next.questions){const key=`${project}|${q.id}`;if(told.has(key))continue;
+   // The window that has this AI tells the user. If it closed before it could, any other one does.
+   if(q.open&&!hooks.sessions().some(t=>t.id===q.session))continue;
+   told.add(key);if(shown===project&&!q.answered&&!q.answer)hooks.tell(`${q.name} left you a question.`);}
   view=next;shown=project;paint();
  }
  async function refresh(){
@@ -96,7 +101,10 @@ export function createBoard(button:HTMLButtonElement,hooks:Hooks){
   const dialog=createDialog({id:'team-dialog',title:'Team',description:'Shared by you and every AI of this project. AIs read it when they start larger work.',body,actions:[{id:'team-ask',label:'Ask several AIs…',run:()=>{setTimeout(hooks.ask);}},{id:'team-plans',label:'Scheduled tasks…',run:()=>{setTimeout(hooks.plans);}},{id:'team-close',label:'Close',cancel:true}],onClose:()=>{repaint=undefined;dialog.destroy();}});
   body.addEventListener('focusout',()=>setTimeout(()=>repaint?.()));repaint();dialog.open();void refresh();
  }
- button.onclick=show;setInterval(()=>{if(hooks.project()!==shown||repaint||hooks.sessions().some(t=>t.running))void refresh();},3000);
+ // The AIs may work in another window of this project. Without any here, looking less often is enough.
+ let skipped=0;
+ const tick=()=>{if(hooks.project()!==shown||repaint||hooks.sessions().some(t=>t.running)||!hooks.unseen()&&++skipped>=IDLE){skipped=0;void refresh();}};
+ button.onclick=show;setInterval(tick,3000);window.addEventListener('focus',()=>{if(hooks.project())void refresh();});
  return {show,refresh,paint,
   /** The user pressed Enter there, so an answer that TX inserted is probably sent. It stays under Answered questions. */
   asked(item:Item){for(const [id,session] of sent)if(session===item.id){sent.delete(id);void ask({action:'answered',id}).catch(()=>{});}},

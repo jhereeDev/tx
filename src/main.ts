@@ -1256,7 +1256,8 @@ $('launch-choose').onclick=()=>void (async()=>{if(!root){notice('Open a project 
 
 type Terminal=ReturnType<typeof terminals.sessions>[number];
 const aiSessions=()=>terminals.sessions().filter(t=>t.running&&isAiCommand(t.profile.command));
-const talk=createTalk($<HTMLButtonElement>('talk-toggle'),$<HTMLButtonElement>('talk-log'),{project:()=>root,ready:()=>!switching&&!closing,sessions:()=>terminals.sessions(),notice});
+const talk=createTalk($<HTMLButtonElement>('talk-toggle'),$<HTMLButtonElement>('talk-log'),{project:()=>root,ready:()=>!switching&&!closing,sessions:()=>terminals.sessions(),notice,
+ needsUser:(text,id)=>toasts.show({text,tone:'attention',action:{label:'Show',run:()=>{layout.toggleTerminal(true);terminals.focus(id);}}})});
 const sinceView=createSince($('since-bar'),{project:()=>root,visible:()=>mode==='changes',refresh:()=>void refresh(),open:(tree,path)=>void showSince(tree,path),row:(path,status,run)=>fileButton(path,status,run),notice});
 const challenge=createChallenge($<HTMLButtonElement>('challenge-open'),{project:()=>root,sessions:()=>aiSessions().filter(t=>!t.profile.copy),inCopies:()=>aiSessions().some(t=>t.running&&!!t.profile.copy),notice,send:sendTo,refresh:()=>void refresh(),
  ready:()=>switching||closing?'Wait until the project is ready.':wslDisconnected?'WSL is disconnected. Reconnect first.':dirty()||saves.size?'Save your files first, so the challenge sees them.':undefined,
@@ -1293,7 +1294,7 @@ const usage=createUsage($<HTMLButtonElement>('status-usage'),{sessions:()=>termi
 const asks=createAsks({project:()=>root,sessions:aiSessions,usage:label=>usage.of(label),notice,send:sendTo,changed:()=>board?.paint(),
  accounts:async()=>{await loadAccountProfiles();return accountProfiles.filter(p=>p.accountId&&['claude','codex'].includes(p.command));},
  tell:(text,attention)=>{toasts.show({text,tone:attention?'attention':'done',action:{label:'Show',run:()=>board.show()}});if(desktop&&notifies()&&(away||!document.hasFocus()))void invoke('notify_user',{title:`Team · ${projectName(root)}`,body:text}).catch(()=>{});}});
-const board=createBoard($<HTMLButtonElement>('status-team'),{project:()=>root,sessions:aiSessions,limits:()=>usage.limits(),results:()=>asks.results(),openResult:id=>void asks.plans(id),ask:()=>void asks.show(),plans:()=>void asks.plans(),changes:()=>latestChanges.map(c=>c.path),notice,send:sendTo,
+const board=createBoard($<HTMLButtonElement>('status-team'),{project:()=>root,unseen:()=>away||document.hidden,sessions:aiSessions,limits:()=>usage.limits(),results:()=>asks.results(),openResult:id=>void asks.plans(id),ask:()=>void asks.show(),plans:()=>void asks.plans(),changes:()=>latestChanges.map(c=>c.path),notice,send:sendTo,
  focus:id=>{layout.toggleTerminal(true);terminals.focus(id);},goOn:id=>continuity?.continueFrom(id),
  tell:text=>{toasts.show({text,tone:'attention',action:{label:'Show',run:()=>board.show()}});if(desktop&&notifies()&&(away||!document.hasFocus()))void invoke('notify_user',{title:`Team · ${projectName(root)}`,body:text}).catch(()=>{});}});
 const workingSince=new Map<number,number>();

@@ -2,6 +2,14 @@
 
 TX (formerly AX) is an experimental preview, not a production assurance claim.
 
+## TX 1.6.1
+
+Two fixes. An AI that writes to a Codex terminal without a conversation is told that the message waits for the user's first prompt there, and TX tells the user which terminal needs one. The Team count also follows the board in a window without running AIs.
+
+- 285 browser tests with mocked IPC. Linux Rust: 283 core, seven ignored. Windows Rust: 243 core and seven desktop, four ignored.
+- Native Windows app with stand-in CLIs: the sender and the user were told, nothing was delivered before the first prompt, the message arrived after it, and later messages were reported as sent.
+- Not tested: two real windows of one project side by side, and this fix with a real Codex.
+
 ## TX 1.6.0
 
 Grok as a third AI, one plain permission choice, right-click menus and a movable terminal panel.

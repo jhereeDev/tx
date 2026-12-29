@@ -49,3 +49,17 @@ test('two AIs on one file are shown, apart from what they say',async({page})=>{
  await page.keyboard.press('Control+Shift+P');await page.keyboard.type('team board');await page.keyboard.press('Enter');const card=page.locator('#team-dialog article[data-task="1"]');await expect(card).toContainText('Ben is also working on a.ts.');await expect(card).toContainText('Ana says: All tests pass');
  await page.setViewportSize({width:900,height:640});expect(await page.evaluate(()=>{const d=document.getElementById('team-dialog')!;return d.scrollWidth<=d.clientWidth&&d.getBoundingClientRect().bottom<=innerHeight;})).toBe(true);
 });
+test('a window without running AIs follows what another window does, and leaves the notice to that one',async({page})=>{
+ await opened(page,{accounts:1});await expect(page.locator('#status-team')).toHaveText('Team');
+ const ask=(id:number,text:string)=>page.evaluate(([id,text])=>{const w=window as any;w.board={goal:'',tasks:[],questions:[...(w.board?.questions??[]),{id,session:99,name:'Claude Two',open:true,task:null,text,at:1798434000,answer:'',answered:false}]};},[id,text] as const);
+ await ask(1,'Red or blue?');await expect(page.locator('#status-team')).toHaveText('Team · 1 for you',{timeout:14000});
+ await ask(2,'Which port?');await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await expect(page.locator('#status-team')).toHaveText('Team · 2 for you',{timeout:1500});
+ await expect(page.getByText('left you a question')).toHaveCount(0);
+ // The other window closed before it could tell the user about its last one.
+ await page.evaluate(()=>{(window as any).board.questions[1].open=false;window.dispatchEvent(new Event('focus'));});await expect(page.getByText('Claude Two left you a question.')).toHaveCount(1);
+});
+test('a question that was already open elsewhere when this window loaded is announced once its window closes',async({page})=>{
+ const question=(open:boolean)=>({goal:'',tasks:[],questions:[{id:5,session:99,name:'Claude Two',open,task:null,text:'Which port?',at:1798434000,answer:'',answered:false}]});
+ await page.addInitScript(board=>{(window as any).board=board;},question(true));await opened(page,{accounts:1});await expect(page.locator('#status-team')).toHaveText('Team · 1 for you');await expect(page.getByText('left you a question')).toHaveCount(0);
+ await page.evaluate(board=>{(window as any).board=board;window.dispatchEvent(new Event('focus'));},question(false));await expect(page.getByText('Claude Two left you a question.')).toHaveCount(1);
+});

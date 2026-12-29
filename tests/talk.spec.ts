@@ -50,3 +50,14 @@ test('Windows is told when an unseen AI needs an answer, unless that is off',asy
 test('a window started for a project opens it even when another window has it',async({page})=>{
  await page.addInitScript(()=>{(window as any).elsewhere=['C:\\\\fixture'];});await boot(page,{startup:'C:\\\\fixture'});await expect(page.locator('#workspace-name')).toContainText('fixture');
 });
+test('the user is told once which terminal needs a prompt before it can read its messages',async({page})=>{
+ await opened(page,{accounts:2});await page.keyboard.press('F10');await expect(page.locator('.pane-status')).toHaveCount(2);await expect.poll(async()=>(await calls(page,'start_terminal')).length).toBe(2);await page.locator('#talk-toggle').click();await expect(page.locator('#talk-toggle')).toHaveText('AIs can talk: on');
+ const id=(await calls(page,'start_terminal'))[1].id,hint=page.getByText('Codex Pro has a message from Claude. Send Codex Pro any prompt to pass it on.');
+ const messages=(...needs:boolean[])=>page.evaluate(([id,needs])=>{const w=window as any;w.talk.messages=(needs as boolean[]).map((needsUser,i)=>({id:i+1,exchange:1,number:i+1,from:'Claude',to:'Codex Pro',text:'hi',at:1798434000,state:needsUser?'waiting':'delivered',note:'',session:id,needsUser}));},[id,needs] as const);
+ await messages(true);await expect(hint).toHaveCount(1);await messages(true,true);await page.waitForTimeout(2300);await expect(hint).toHaveCount(1);
+ // It worked for a moment without reading them: the same messages are not announced again.
+ const shown=()=>page.evaluate(()=>(window as any).hints);await page.evaluate(()=>{const w=window as any;w.hints=0;new MutationObserver(list=>{for(const m of list)for(const n of m.addedNodes)if(n.textContent?.includes('any prompt to pass it on'))w.hints++;}).observe(document.body,{childList:true,subtree:true});for(const m of w.talk.messages)m.needsUser=false;});
+ await page.waitForTimeout(1300);await page.evaluate(()=>{for(const m of (window as any).talk.messages)m.needsUser=true;});await page.waitForTimeout(1300);expect(await shown()).toBe(0);
+ // Its action leads to that terminal.
+ await page.locator('.terminal-tab').first().click();await page.getByRole('button',{name:'Show',exact:true}).click();await expect(page.locator(`[data-terminal="${id}"]`)).toHaveClass(/selected/);
+});
