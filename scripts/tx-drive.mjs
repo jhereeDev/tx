@@ -14,7 +14,8 @@ Start and stop
                                 npm run build:windows -- <commit> --helper <file> --test-app dev.scalelabs.txdrive
       --project <folder>        Use this Windows folder instead. It is changed for real.
       --wsl <distro>:<folder>   Use this Linux folder instead. It is changed for real.
-      --real <cli,cli>          Use the real claude, codex or grok. They use your plan. Default: stand-ins.
+      --real <cli,cli>          Use the real claude, codex or grok. They use your plan. Default: stand-ins,
+                                which exist for Windows projects only.
       --keep                    Keep accounts, settings and sessions of the last run.
   stop                          Close the app. Its temporary project is removed too.
   doctor                        Say whether the app runs and what blocks it.
@@ -107,7 +108,7 @@ const commands={
   mkdirSync(home,{recursive:true});const base=mkdtempSync(join(realpathSync.native(tmpdir()),'tx-drive-'));let project=options.project&&resolve(options.project);
   if(project&&!existsSync(project))stop(`${project} does not exist.`);
   if(!project&&!wsl){project=join(base,'my project');mkdirSync(join(project,'src'),{recursive:true});writeFileSync(join(project,'a.ts'),'export const a = 1;\n');writeFileSync(join(project,'src','b.ts'),'export const b = 2;\n');const git=(...args)=>spawnSync('git',args,{cwd:project});git('init','-q');git('add','-A');git('-c','user.name=tx-drive','-c','user.email=tx-drive@example.invalid','commit','-q','-m','Start');}
-  // Stand-ins come first on the path. In WSL the real ones are used, because its path is not ours to change.
+  // Stand-ins come first on the path. In WSL there are none, because its path is not ours to change.
   for(const cli of ['claude','codex'])if(!real.includes(cli)){copyFileSync(join(here,'tx-drive','stand-in.cjs'),join(base,'stand-in.cjs'));writeFileSync(join(base,`${cli}.cmd`),`@echo off\r\n"${process.execPath}" "%~dp0stand-in.cjs" ${cli} %*\r\n`);}
   // Without 3D, terminals are drawn as text, which "read" needs.
   const env={...process.env,TX_DRIVE_LOG:base,WEBVIEW2_USER_DATA_FOLDER:join(home,'web'),WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:`--remote-debugging-port=${PORT} --remote-debugging-address=127.0.0.1 --disable-3d-apis`};
@@ -142,7 +143,9 @@ const commands={
  async snapshot([selector]){return {page:await (await connect()).page.locator(selector??'body').first().ariaSnapshot()};},
  async log(){const now=state();if(!now)stop('No test app is running.');try{return readFileSync(join(now.base,'tx-drive.jsonl'),'utf8').trim().split('\n').map(line=>JSON.parse(line));}catch{return [];}},
  async 'open-ai'([cli],options){
-  const label={claude:'Claude',codex:'Codex',grok:'Grok'}[cli]??stop('Choose claude, codex or grok.');const {page,now}=await connect(),wsl=/^[\w.-]+:\//.test(now.project),real=now.real.includes(cli)||wsl;
+  const label={claude:'Claude',codex:'Codex',grok:'Grok'}[cli]??stop('Choose claude, codex or grok.');const {page,now}=await connect(),wsl=/^[\w.-]+:\//.test(now.project),real=now.real.includes(cli);
+  // The stand-ins are Windows programs. Never fall back to the real ones: they use somebody's plan and may change files.
+  if(wsl&&!real)stop('There are no stand-ins in a WSL project.',`To use the real ${label} there, start with --wsl and --real ${cli}. It uses your plan.`);
   if(cli==='grok'&&!real)stop('There is no stand-in for Grok.','Start with --real grok. It uses your plan.');
   const before=(await terminals(page)).length;await palette(page,'Add an AI account');const form=page.getByRole('dialog',{name:'Add AI account'});
   await form.getByRole('radio',{name:new RegExp(`^${label}`)}).check();await form.getByRole('radio',{name:real?/existing login/:/New sign-in/}).check();
