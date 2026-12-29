@@ -45,3 +45,9 @@ test('a plan that was stopped in another window meanwhile types nothing, and See
  await page.evaluate(()=>{(window as any).planDiff='diff --git a/a.ts b/a.ts\n-one\n+two';});await set(page,'running',[{state:'yours',result:{summary:'s',checks:'c',at:1,nothing:false}}]);
  await page.locator('#plan-open').click();await page.locator('#plan-dialog').getByRole('button',{name:'See changes'}).click({timeout:9000});await expect(page.locator('#plan-diff-dialog .added')).toHaveText('+two\n');
 });
+test('a question that appears while TX asks whether the plan still runs is never answered by its Enter',async({page})=>{
+ await ready(page);for(let i=0;i<2;i++)await say(page,i,'\x1b[?2004h\x1b[2J\x1b[H❯ ');const ids=await set(page,'paused',[{}]);
+ // The second question, after the paste and before the Enter, is answered only after the screen changed.
+ await page.evaluate(id=>{const w=window as any;let asked=0;w.planSend={token:7,session:id,text:'DO IT'};w.onPlan={'plan-take':(p:any)=>{p.rev++;p.steps[0].state='working';p.steps[0].sent='sending';},'plan-live':()=>{if(++asked>1)(Object.values(w.terms)[0] as any).output.onmessage(new TextEncoder().encode('\x1b[2J\x1b[HDo you want to proceed?\r\n❯ 1. Yes\r\n  2. No\r\n').buffer);}};w.plan.stage='running';w.plan.rev++;},ids[0]);
+ await expect.poll(()=>typed(page,ids[0]),{timeout:9000}).toContain('DO IT');await page.waitForTimeout(3500);expect((await calls(page,'terminal_write')).filter((a:any)=>a.id===ids[0]).map((a:any)=>a.data)).not.toContain('\r');
+});

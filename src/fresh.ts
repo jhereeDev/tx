@@ -57,9 +57,9 @@ export function createFresh(hooks:{sessions:()=>Item[];can:()=>boolean;idle:(id:
    if(!here()||!next.running||next.removed||!waiting.has(next.id))return;
    if(next.touched!==touched||!hooks.idle(next.id)){paint();hooks.tell(`A fresh session of ${name(next)} is open. Answer its question first, then click “Insert handoff”.`,'attention',next.id);return;}
    if(!auto){await place(next.id);return;}
-   if(placing.has(next.id))return;placing.add(next.id);const sent=await hooks.send(next.id,text,wanted).finally(()=>placing.delete(next.id));
+   if(placing.has(next.id))return;placing.add(next.id);const before=next.prompts??0,sent=await hooks.send(next.id,text,wanted).finally(()=>placing.delete(next.id));
    if(sent==='refused'){paint();hooks.tell(`A fresh session of ${name(next)} is open. Click “Insert handoff” there to continue.`,'attention',next.id);return;}
-   waiting.delete(next.id);if(sent==='sent')free(next.id);else unsent.set(next.id,next.prompts??0);if(sent==='sent')hooks.tell(`${name(next)} went on in a fresh session, because its chat was nearly full.`,'done',next.id,{label:'Handoffs',run:()=>void show(next.id)});
+   waiting.delete(next.id);if(sent==='sent')free(next.id);else unsent.set(next.id,before);if(sent==='sent')hooks.tell(`${name(next)} went on in a fresh session, because its chat was nearly full.`,'done',next.id,{label:'Handoffs',run:()=>void show(next.id)});
   }catch(e){hooks.notice(`No fresh session was started: ${plain(e)}`,true);}
   finally{if(asked&&!replaced)void ask({action:'stay',id}).catch(()=>{});moving.delete(id);paint();}
  }

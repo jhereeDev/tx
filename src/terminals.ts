@@ -269,6 +269,8 @@ export function createTerminals(host:HTMLElement,tabs:HTMLElement,hooks:Hooks,se
    const lost=()=>!!refusal(item)||!!item.draft||item.touched!==touched||item.status==='waiting'||item.status==='working';let stop=false;
    for(let i=0;i<25;i++){await new Promise(done=>setTimeout(done,i?100:400));updateStatus(item);if(!await wanted()){stop=true;break;}if(lost()||item.status==='ready')break;}
    if(!stop&&!await wanted())stop=true;
+   // The screen may have changed during that question. Nothing is waited for between this look and the Enter.
+   if(item.term)await new Promise<void>(done=>item.term!.write('',done));updateStatus(item);
    if(stop||lost()||item.status!=='ready'){
     if(!item.removed&&item.status!=='working')hooks.notice(`${what} is in the prompt of ${name(item)}. Press Enter there to send it.`);return'pasted';}
    own(()=>input(item,'\r'));return'sent';

@@ -42,7 +42,7 @@ test('at a limit the next free account is offered and nothing starts by itself',
 test('a nearly used limit names who has room, and a task moves only on a click',async({page})=>{
  const [first,second]=await ready(page);await page.evaluate(([a,b])=>{const n=Math.floor(Date.now()/1000),task=(id:number,state:string)=>({id,title:'Task '+id,state,files:[],note:'half',byUser:false,changed:1,rev:4,owner:{session:a,name:'Claude One',open:true,copy:false},clashes:[]});
   (window as any).board={goal:'',tasks:[task(1,'doing'),task(2,'done')],questions:[],near:[{login:'a',ids:[a],minutes:300,used:92.7,resets:n+3600,room:[{id:b,used:30}]},{login:'a',ids:[a],minutes:10080,used:90,resets:n+90000,room:[]}]};},[first,second]);
- await expect(page.locator('#status-team')).toHaveText('Team · 2 for you',{timeout:5000});expect((await calls(page,'terminal_board')).at(-1).given.ais).toEqual([first,second]);
+ await expect(page.locator('#status-team')).toHaveText('Team · 2 for you',{timeout:5000});expect((await calls(page,'terminal_board')).filter((a:any)=>!String(a.given.action).startsWith('plan-')).at(-1).given.ais).toEqual([first,second]);
  await page.locator('#status-team').click();const cards=page.locator('#team-dialog article[data-kind=near]');await expect(cards).toHaveCount(2);
  await expect(cards.first()).toContainText('Claude One has used 92% of its limit for 5 hours.');await expect(cards.first()).toContainText('Claude Two still has room (30% used).');
  await expect(cards.last()).toContainText('for the week');await expect(cards.last()).toContainText('No other open AI is known to have room.');await expect(cards.last().getByRole('button')).toHaveText(['Dismiss']);
