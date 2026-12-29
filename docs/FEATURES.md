@@ -157,6 +157,15 @@ Check: copy card shows branch, files and commit count; its AI terminal carries t
 Traps: copies start from the last commit, not unsaved edits. Commit/Bring in use the exact previewed contents and may reject later changes. Stop its AI before removal. Loss warnings include uncommitted/ignored files; a second Remove can discard them. These are real repository mutations, not disposable UI state.
 Evidence: `src/copies.ts`; `tests/copies.spec.ts`.
 
+## Give an AI a secret
+
+What: hand an AI a key through a private file, so that the value does not stand in the prompt.
+Reach: palette “Give an AI a secret…”.
+Drive: `#secret-dialog`, `#secret-name`, `#secret-value` (masked), `#secret-to`, `#secret-give`, `#secret-forget`, `#secret-cancel`. Use made-up values only.
+Check: the prompt names the secret and its path, never the value, and nothing is submitted. The file holds exactly the value, on the side where the AI runs. It is gone after `#secret-forget`, after closing the project, or after a day, once TX has the project open.
+Traps: this keeps a value out of prompts and logs, not away from the AI. An AI that prints the file shows it, and then it goes to the provider. If TX is ended without closing the project, the file stays until the project opens again.
+Evidence: `src/secrets.ts`, `src-tauri/src/secrets.rs`; `tests/secrets.spec.ts`.
+
 ## One task, several AIs
 
 What: give two to four AIs the same task at once, each in its own copy, then compare and bring one in.

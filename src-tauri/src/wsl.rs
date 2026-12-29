@@ -1523,6 +1523,10 @@ pub mod helper {
                     let (path, text) = self.open_workspace(given)?.document(&a.path)?;
                     reply(json!({ "path": path, "text": text }))
                 }
+                "secret" => {
+                    let base = crate::terminal_bridge::linux_base()?;
+                    reply(crate::secrets::change(base.parent().ok_or("Data folder unavailable.")?, given["project"].as_str().unwrap_or(""), &given["given"])?)
+                }
                 "save_picture" => {
                     let bytes = decode(given["data"].as_str().unwrap_or("")).ok_or("This picture is damaged.")?;
                     let base = crate::terminal_bridge::linux_base()?;

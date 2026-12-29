@@ -32,6 +32,7 @@ import {createChallenge} from './challenge';
 import {createSetup,newProject,setTalksHere,talksHere} from './setup';
 import {createCopies} from './copies';
 import {createRace} from './race';
+import {createSecrets} from './secrets';
 import {createSite,quoted,siteAddress} from './site';
 import {getCurrentWebview} from '@tauri-apps/api/webview';
 import './style.css';
@@ -301,11 +302,11 @@ async function chooseWorkspace(selected?: string, here = false) {
     if (!place) return;
     if (place === 'window') { switching = false; await newWindow(chosen); return true; }
     if(languageClient)await disableLanguage();
-    resume.leave(); race.leave(); await talk.leave(); await challenge.leave(); await asks.leave();
+    resume.leave(); race.leave(); await talk.leave(); await challenge.leave(); await asks.leave(); await secrets.forget();
     const opened = await invoke<string>('open_workspace', { path: chosen });
     if(root!==opened)agents?.workspaceChanged();
     sessionReady = ''; openedNow = true; root = opened; wslDisconnected = false; $('wsl-connection').hidden = true; renderProfiles(appSettings.get()); forgetView(); showProject(); rememberProject(root);
-    await refresh(); void startWatch(); recovery.schedule(); void loadAccountProfiles(); projectsOpened++; notice('Folder opened. Select a file to edit.'); void setup.load();
+    await refresh(); void startWatch(); recovery.schedule(); void loadAccountProfiles(); projectsOpened++; notice('Folder opened. Select a file to edit.'); void setup.load(); secrets.sweep();
     if (talksHere(root)) talkSoon = true;
     return true;
   } catch (e) { if (selected && recentProjects().some(p => p.path === selected) && /not found|no longer|does not exist|cannot find/i.test(String(e))) forgetProject(selected); notice(e, true); return false; }
@@ -321,7 +322,7 @@ async function closeProject() {
     $('source').inert = true;
     if (!(await leaveProject())) return;
     if (languageClient) await disableLanguage();
-    resume.leave(); race.leave(); await talk.leave(); await challenge.leave(); await asks.leave();
+    resume.leave(); race.leave(); await talk.leave(); await challenge.leave(); await asks.leave(); await secrets.forget();
     await invoke('close_workspace');
     // Nothing unsaved is left here, so the next start must not offer this project's old snapshot.
     sessionReady = ''; root = ''; watchGeneration++; watchAvailable = false; wslDisconnected = false; $('wsl-connection').hidden = true;
@@ -1080,7 +1081,7 @@ async function initialize() {
     try{
       const opened=await invoke<string>('open_workspace',{path:saved.root});
       if(closing)return;
-      root=opened;renderProfiles(appSettings.get());directory='';showProject();void loadAccountProfiles();
+      root=opened;secrets.sweep();renderProfiles(appSettings.get());directory='';showProject();void loadAccountProfiles();
       const source=await ensureEditor(); if(closing)return;
       for(const tab of saved.tabs){
         if(tab.dirty){
@@ -1275,6 +1276,7 @@ const copies=createCopies({project:()=>root,notice,sessions:()=>terminals.sessio
  ais:aiProfiles,open:async(profile,copy)=>{await openInCopy(profile,copy);}});
 async function aiProfiles(){await loadAccountProfiles();const all=availableProfiles(appSettings.get()).filter(isAi),own=all.filter(p=>p.accountId);return own.length?own:all;}
 async function openInCopy(profile:import('./settings').Profile,copy:string){layout.toggleTerminal(true);const item=await terminals.spawn(inPlace(profile,{copy}));if(item)terminals.arrange(terminals.count()>2?'grid':terminals.count()>1?'columns':'none');return item;}
+const secrets=createSecrets({project:()=>root,sessions:aiSessions,active:()=>terminals.active()?.id,send:sendTo,notice});
 const race=createRace({project:()=>root,notice,sessions:()=>terminals.sessions(),room:()=>appSettings.get().terminal.maxSessions-terminals.count(),ais:aiProfiles,open:openInCopy,copies:()=>copies.show(),
  ready:()=>!root?'Open a project first.':switching||closing?'Wait until the project is ready.':wslDisconnected?'WSL is disconnected. Reconnect first.':dirty()||saves.size?'Save your files first.':undefined,
  idle:id=>terminals.idle(id),type:(id,text,wanted)=>terminals.deliver(id,text,'Your task',wanted),
@@ -1378,6 +1380,7 @@ function commands():Command[]{
   {id:'talk',label:`AIs can talk: ${talk.on()?'on':'off'}`,detail:'Let the AIs in this project message each other',group:'AI',icon:'swap',disabled:noProject,run:()=>talk.set(!talk.on())},
   {id:'challenge',label:'Challenge this change…',detail:'Another AI tries to break it, with a failing test as proof',group:'AI',icon:'spark',disabled:noProject,run:()=>challenge.show()},
   {id:'team',label:'Team board and inbox',detail:'Who works on what, and what waits for you',group:'AI',icon:'agents',disabled:noProject,run:()=>board.show()},
+  {id:'secret',label:'Give an AI a secret…',detail:'A key in a private file instead of in the prompt',group:'AI',icon:'file',disabled:noProject,run:()=>secrets.show()},
   {id:'race',label:'One task, several AIs…',detail:'Each works in its own copy. You compare and bring in one',group:'AI',icon:'branch',disabled:noProject,run:()=>race.show()},
   {id:'race-compare',label:'Compare what several AIs did…',detail:'Their changes side by side',group:'AI',icon:'split',disabled:noProject,run:()=>race.compare()},
   {id:'ask-several',label:'Ask several AIs…',detail:'One question, their answers side by side',group:'AI',icon:'split',disabled:noProject,run:()=>void asks.show()},
@@ -1434,4 +1437,4 @@ function renderWelcome(){
  for(const p of items){const b=document.createElement('button');b.className='recent-project';const name=document.createElement('strong'),place=document.createElement('span');name.textContent=projectName(p.path);place.textContent=projectPlace(p.path);b.append(uiIcon('folder'),name,place);b.onclick=()=>void chooseWorkspace(p.path);host.append(b);}
 }
 const clock=()=>{const now=new Date();$('status-clock').textContent=now.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',hour12:false});setTimeout(clock,60000-now.getSeconds()*1000);};clock();
-setInterval(paintAiStatus,1000);showProject();renderWelcome();buttons();talk.paint();challenge.paint();
+setInterval(paintAiStatus,1000);setInterval(()=>secrets.sweep(),3600_000);showProject();renderWelcome();buttons();talk.paint();challenge.paint();
