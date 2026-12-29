@@ -39,10 +39,13 @@ const env={...process.env},pathKey=Object.keys(env).find(k=>k.toUpperCase()==='P
 env[pathKey]=(env[pathKey]??'').split(';').filter(p=>!/\\Git\\(usr|mingw64)\\bin\\?$/i.test(p)).join(';');
 /** Rust does not find every Visual Studio by itself, so take the build environment of the newest one. */
 function visualStudio(){
- const finder=join(process.env['ProgramFiles(x86)']??'C:\\Program Files (x86)','Microsoft Visual Studio','Installer','vswhere.exe'),next='Install the "Desktop development with C++" workload of Visual Studio or its Build Tools.';
- if(!existsSync(finder))fail('Visual Studio was not found.',next);
- const place=spawnSync(finder,['-latest','-products','*','-requires','Microsoft.VisualStudio.Component.VC.Tools.x86.x64','-property','installationPath','-utf8'],{encoding:'utf8'}).stdout?.trim().split(/\r?\n/)[0];
- const script=place&&join(place,'VC','Auxiliary','Build','vcvars64.bat');if(!script||!existsSync(script))fail('the C++ tools of Visual Studio were not found.',next);
+ const roots=[...new Set([process.env.ProgramFiles,process.env['ProgramFiles(x86)'],process.env.ProgramW6432].filter(Boolean))].map(p=>join(p,'Microsoft Visual Studio')),finder=join(roots.find(r=>existsSync(join(r,'Installer','vswhere.exe')))??'.','Installer','vswhere.exe');
+ const asked=existsSync(finder)?(spawnSync(finder,['-latest','-products','*','-requires','Microsoft.VisualStudio.Component.VC.Tools.x86.x64','-property','installationPath','-utf8'],{encoding:'utf8'}).stdout??'').trim().split(/\r?\n/):[];
+ // Its own finder can know nothing of an installation that works, so look in the usual folders too, newest first.
+ const inside=folder=>{try{return readdirSync(folder,{withFileTypes:true}).filter(d=>d.isDirectory()).map(d=>join(folder,d.name));}catch{return [];}};
+ const usual=roots.flatMap(inside).flatMap(year=>inside(year)).sort((a,b)=>b.localeCompare(a,'en',{numeric:true}));
+ const script=[...asked.filter(Boolean),...usual].map(place=>join(place,'VC','Auxiliary','Build','vcvars64.bat')).find(existsSync);
+ if(!script)fail('the C++ tools of Visual Studio were not found.','Install the "Desktop development with C++" workload of Visual Studio or its Build Tools.');
  // cmd needs one more pair of quotes around the whole line when the path has quotes itself.
  const done=spawnSync('cmd.exe',['/d','/s','/c',`"call "${script}" >nul && set"`],{env,encoding:'utf8',windowsVerbatimArguments:true});
  if(done.status)fail('the C++ tools of Visual Studio could not be set up.',(done.stderr??'').trim());
