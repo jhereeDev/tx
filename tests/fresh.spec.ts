@@ -74,3 +74,7 @@ test('the faint suggestion in an empty message box is not something the user typ
  // Without the focus Claude draws its first letter like normal text.
  await claude(page);await say(page,0,BOX+'N\x1b[2mext number, please.\x1b[22m');await full(page);await page.locator('.pane-fresh').click({timeout:8000});await expect.poll(async()=>(await started(page)).length,{timeout:8000}).toBe(2);
 });
+test('one click is enough, also while Claude is just drawing its box again',async({page})=>{
+ await claude(page);await full(page);const offer=page.locator('.pane-fresh');await expect(offer).toHaveText('Continue fresh',{timeout:8000});
+ await say(page,0,'\x1b[2J\x1b[H');await offer.click();await page.waitForTimeout(400);await say(page,0,BOX);await expect.poll(async()=>(await started(page)).length,{timeout:8000}).toBe(2);
+});

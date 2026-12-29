@@ -32,19 +32,21 @@ export function createFresh(hooks:{sessions:()=>Item[];can:()=>boolean;idle:(id:
    if(offered){const b=button(title,'pane-fresh');b.textContent=offered;b.title=waiting.has(t.id)?'Puts the handoff into the message box. You press Enter.':'Opens a fresh session with the saved handoff. You press Enter.';b.onclick=()=>void(waiting.has(t.id)?place(t.id):go(t.id,false));}else title.querySelector('.pane-fresh')?.remove();
   }
  }
- async function place(id:number){const text=waiting.get(id),t=find(id);if(!text||!t||placing.has(id))return;if(!hooks.idle(id)){hooks.notice(`Empty the message box of ${name(t)} first, or answer its question.`,true);return;}placing.add(id);try{await hooks.insert(id,text);waiting.delete(id);paint();hooks.notice(`The handoff is in the message box of ${name(t)}. Press Enter to continue.`);}catch(e){hooks.notice(plain(e),true);}finally{placing.delete(id);}}
+ /** A CLI draws its message box anew when it loses the focus, for example to this button. So look a few times. */
+ async function settled(id:number){for(let i=0;i<8;i++){if(hooks.idle(id))return true;await new Promise(r=>setTimeout(r,200));}return false;}
+ async function place(id:number){const text=waiting.get(id),t=find(id);if(!text||!t||placing.has(id))return;placing.add(id);if(!await settled(id)){placing.delete(id);hooks.notice(`Empty the message box of ${name(t)} first, or answer its question.`,true);return;}try{await hooks.insert(id,text);waiting.delete(id);paint();hooks.notice(`The handoff is in the message box of ${name(t)}. Press Enter to continue.`);}catch(e){hooks.notice(plain(e),true);}finally{placing.delete(id);}}
  async function go(id:number,auto:boolean){
   const source=find(id);if(!source||moving.has(id))return;
   if(!hooks.can()){if(!auto)hooks.notice('Wait until the project is open.',true);return;}
-  if(!hooks.idle(id)){if(!auto)hooks.notice(`${name(source)} is not free. Wait for its answer, and empty its message box.`,true);return;}
-  moving.add(id);paint();const project=hooks.project(),here=()=>hooks.project()===project&&hooks.can(),wanted=()=>here()&&(!auto||mode()==='auto');
+  const busyNow=()=>{if(!auto)hooks.notice(`${name(source)} is not free. Wait for its answer, and empty its message box.`,true);};
+  moving.add(id);if(!await settled(id)){moving.delete(id);busyNow();return;}paint();const project=hooks.project(),here=()=>hooks.project()===project&&hooks.can(),wanted=()=>here()&&(!auto||mode()==='auto');
   try{
    const ready=views.get(id)?.ready,done=await hooks.replace(source,async()=>{
-    const text=await ask<string>({action:'text',id}),v=views.get(id);
+    const text=await ask<string>({action:'text',id}),free=await settled(id),v=views.get(id);
     // Meanwhile the user or another AI may have begun something, or the user switched this off.
-    return text&&wanted()&&ready&&v?.ready===ready&&!v.busy&&hooks.idle(id)?text:undefined;
+    return text&&wanted()&&ready&&v?.ready===ready&&!v.busy&&free&&hooks.idle(id)?text:undefined;
    });
-   if(!done)return;const {next,text}=done;waiting.set(next.id,text);views.delete(id);
+   if(!done){busyNow();return;}const {next,text}=done;waiting.set(next.id,text);views.delete(id);
    await ask({action:'link',from:id,to:next.id}).catch(e=>hooks.notice(`The earlier handoffs will not be listed: ${plain(e)}`,true));
    hooks.moved(id,next.id);void update();
    const touched=next.touched;for(const until=Date.now()+START;Date.now()<until&&here()&&next.running&&!next.removed&&waiting.has(next.id)&&next.touched===touched&&!hooks.idle(next.id);)await new Promise(r=>setTimeout(r,300));
@@ -78,7 +80,7 @@ export function createFresh(hooks:{sessions:()=>Item[];can:()=>boolean;idle:(id:
  async function now(id:number|undefined){
   const t=id===undefined?undefined:find(id);if(!t||t.profile.command!=='claude'||!t.running){hooks.notice('Choose a running Claude terminal first.',true);return;}
   if(waiting.has(t.id)){await place(t.id);return;}if(views.get(t.id)?.ready){await go(t.id,false);return;}
-  if(!hooks.idle(t.id)){hooks.notice(`${name(t)} is not free. Wait for its answer, and empty its message box.`,true);return;}
+  if(!await settled(t.id)){hooks.notice(`${name(t)} is not free. Wait for its answer, and empty its message box.`,true);return;}
   try{if(mode()==='off')throw Error('Fresh sessions are off. Switch them on in the command list first.');const text=await ask<string>({action:'ask',id:t.id});if(await hooks.send(t.id,text,()=>true)==='sent')hooks.notice(`${name(t)} writes the handoff. Then you can continue fresh.`);}catch(e){hooks.notice(plain(e),true);}
  }
  async function show(id:number){
