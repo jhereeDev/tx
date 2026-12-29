@@ -1,3 +1,4 @@
+pub mod build;
 pub mod language;
 pub mod editing;
 pub mod platform;

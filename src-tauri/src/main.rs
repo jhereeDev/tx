@@ -396,6 +396,8 @@ async fn rename_entry(
     .await
 }
 #[tauri::command]
+fn build_label() -> String { lean_ide::build::label() }
+#[tauri::command]
 async fn copy_entry(workspace_root: Option<String>, from: String, to: String, app: tauri::AppHandle) -> Result<String, String> {
     if remote(&app.state::<AppState>()).is_some() {
         return remote_change(app, workspace_root, "copy_entry", json!({"from":from,"to":to})).await;
@@ -1447,6 +1449,7 @@ fn main() {
             rename_entry,
             trash_entry,
             copy_entry,
+            build_label,
             reveal_entry,
             search_workspace,
             read_image,
