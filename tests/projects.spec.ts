@@ -81,7 +81,9 @@ for(const height of [640,700,760,900])test(`welcome never scrolls or clips its b
  expect(box).toEqual({style:'hidden',inside:true,bar:true});
 });
 test('window buttons drive the native window',async({page})=>{
- await boot(page);await page.locator('#window-minimize').click();await page.locator('#window-maximize').click();
+ await boot(page);
+ for(const width of [1440,1000,900]){await page.setViewportSize({width,height:760});const at=async(id:string)=>(await page.locator(id).boundingBox())!,[min,max,close]=[await at('#window-minimize'),await at('#window-maximize'),await at('#window-close')];expect(min.x).toBeLessThan(max.x);expect(max.x).toBeLessThan(close.x);expect(Math.round(close.x+close.width)).toBe(width);expect(min.x).toBeGreaterThan(width/2);}
+ await page.locator('#window-minimize').click();await page.locator('#window-maximize').click();
  const names=await page.evaluate(()=>(window as any).calls.map((x:any)=>x.c));expect(names).toContain('plugin:window|minimize');expect(names).toContain('plugin:window|toggle_maximize');
 });
 test('drafts left by a window that crashed are offered on the next start',async({page})=>{

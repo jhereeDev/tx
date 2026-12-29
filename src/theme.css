@@ -280,9 +280,8 @@ button.primary,.ax-button-primary,.agents-view #agents-start,.ax-chat [data-send
 .topbar{height:46px;padding:0 10px 0 14px;gap:4px;background:var(--frame);border-bottom:0}.app-name span,.app-name{font-weight:600}
 #palette-open,#quick-open{background:#ffffff0d;border-color:transparent;border-radius:8px;height:29px}#launch-ais{background:#ffffff14;border-color:transparent;border-radius:8px;height:29px}#launch-ais:hover:not(:disabled){background:#ffffff1f;border-color:transparent}#launch-ais .ui-icon{color:var(--text)}
 kbd{background:none;border:0;color:var(--muted);font:11.5px/1.4 var(--ui);padding:0 2px}
-/* Round window buttons at the left. The signs show when the pointer is there. */
-.window-controls{order:-1;align-self:center;display:flex;gap:8px;margin:0 14px 0 2px}.window-controls button,.window-controls button:hover{width:13px;height:13px;min-width:13px;border-radius:50%;background:#ffbd2e;color:#0000;display:grid;place-items:center}.window-controls #window-close,.window-controls #window-close:hover{order:-1;background:#ff5f57;color:#0000}.window-controls #window-maximize,.window-controls #window-maximize:hover{background:#28c840}
-.window-controls .ui-icon{width:9px;height:9px;stroke-width:3}.window-controls:hover button,.window-controls:hover #window-close{color:#0009}
+/* Window buttons at the right end, up to the corner, so the close button is easy to hit. */
+.window-controls{margin:0 -10px 0 8px}.window-controls button{width:44px;min-width:44px}.window-controls .ui-icon{width:14px;height:14px}
 /* The frame holds the lists; the code and the terminals are sheets on it. */
 .layout{margin:0 8px;gap:0}.sidebar,.sidebar-tabs,.terminal-toolbar,.editor-tabs,.statusbar{background:var(--frame)}.workbench{background:var(--frame)}.splitter{background:transparent}.splitter.vertical{width:6px}.splitter.horizontal{height:6px}.splitter:hover,.splitter:focus-visible,.splitter[data-dragging=true]{background:#ffffff1f;border-radius:3px}
 .source-panel{border-radius:10px;overflow:hidden;box-shadow:inset 0 0 0 1px var(--border);background:var(--bg)}.terminal-panel,#terminal,#terminal[data-split=grid]{background:var(--frame)!important}.terminal-toolbar{border-top:0;height:42px;padding:0 4px}
