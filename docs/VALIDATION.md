@@ -10,7 +10,9 @@ Messages between AIs no longer need a first prompt from the user, and the Team c
 - Real Codex 0.179.0 and real Grok 2.0.25 in the native Windows app, both freshly opened and with nothing typed in them: each took a message from a stand-in Claude, worked on it and answered through TX.
 - TX types a message only while AIs can talk is on, the AI is idle and nothing is typed there. Browser tests cover a half-written prompt, also with new lines or a picked file name, a question on the screen, an answer of one key, and that the Enter of TX does not renew the message limit.
 - Limits: TX judges from the screen whether an AI is idle. If the user types in the 0.4 seconds between the message and its Enter, TX leaves the Enter to them.
-- Not tested: two real windows of one project side by side, and this in a WSL project.
+- In a WSL project in the native Windows app, two freshly opened real Codex 0.179.0 terminals: a message sent in the name of one reached the other with nothing typed, the answer came back, and a second message arrived too.
+- The author installed 1.6.1 on his own PC. Codex and Grok both answered a message from Claude Code there, with real accounts and nothing typed.
+- Not tested: two real windows of one project side by side, and Grok in WSL.
 
 ## TX 1.6.0
 
