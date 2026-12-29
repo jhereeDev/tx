@@ -257,11 +257,12 @@ export function createTerminals(host:HTMLElement,tabs:HTMLElement,hooks:Hooks,se
    if(!wanted()||!idle(id))return'refused';
    const own=(run:()=>void)=>{item.own=true;try{run();}finally{item.own=false;}},touched=item.touched;
    own(()=>item.term!.paste(clean));
-   // A CLI may take an Enter that comes too soon for a part of the pasted text.
-   await new Promise(done=>setTimeout(done,400));
-   // Meanwhile a question may have come up, or the user typed or sent it. This Enter must never answer or repeat anything.
-   updateStatus(item);
-   if(refusal(item)||item.draft||item.touched!==touched||item.status==='waiting'||item.status==='working'||!wanted()){
+   // A CLI may take an Enter that comes too soon for a part of the pasted text. Then TX waits until it sees the message
+   // box: a screen it does not know can be a question. Meanwhile the user may have typed, sent it or called it off, and
+   // this Enter must never answer or repeat anything.
+   const lost=()=>!!refusal(item)||!!item.draft||item.touched!==touched||item.status==='waiting'||item.status==='working'||!wanted();
+   for(let i=0;i<25;i++){await new Promise(done=>setTimeout(done,i?100:400));updateStatus(item);if(lost()||item.status==='ready')break;}
+   if(lost()||item.status!=='ready'){
     if(!item.removed&&item.status!=='working')hooks.notice(`${what} is in the prompt of ${name(item)}. Press Enter there to send it.`);return'pasted';}
    own(()=>input(item,'\r'));return'sent';
   }finally{item.delivering=false;}

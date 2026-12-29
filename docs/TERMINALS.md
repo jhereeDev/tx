@@ -135,9 +135,9 @@ While **AIs can talk** is on, TX also acts on a limit:
 
 These notices start work without you, also while TX runs in the background. They start one new exchange of at most six messages for each reset. Nothing is sent while the switch is off or after TX closes. If the last numbers before the limit were missing or below 80%, TX does not know the reset time and sends nothing. At 100% TX treats Claude as stopped, also if you allowed paid extra usage, so messages to it then wait.
 
-Without that switch, the message about the limit and **Team** offer **Continue when it resets** for a Codex terminal whose last task the limit cut off. It holds for that terminal and that reset only. A minute after the reset TX types one line there and sends it, if the message box is empty. TX must stay open, and it keeps the PC awake until then.
+Without that switch, the message about the limit and **Team** offer **Continue when it resets** for a Codex terminal whose last task the limit cut off. It holds for that terminal and that reset only. A minute after the reset TX types one line there and sends it, if the message box is empty. Close Codex's limit screen before you ask for it. If you type there, start something there or switch on **AIs can talk**, it is called off. TX must stay open, and it asks Windows to stay awake until then.
 
-**Keep the PC awake while an AI works** in the command palette (Ctrl+Shift+P) stops Windows from going to sleep during work. It is off at first, and the screen may still turn off.
+**Keep the PC awake while an AI works** in the command palette (Ctrl+Shift+P) stops Windows from going to sleep by itself during work. Closing the lid or choosing Sleep still works. It is off at first, and the screen may still turn off.
 
 ## Notifications
 

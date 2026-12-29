@@ -57,9 +57,36 @@ test('a key in the moment before its Enter leaves the Enter to the user',async({
 test('hours after the reset, for example after sleep, it does not start any more',async({page})=>{
  const reset=await limited(page);await agree(page);await report(page,{until:null,cut:reset});await page.clock.fastForward(8*60*MIN);await page.clock.runFor(6000);expect(await typed(page)).toBe('');await expect(page.locator('.toast').last()).toContainText('did not go on');
 });
-test('the Team board offers it too, and takes it back',async({page})=>{
- await limited(page);await page.locator('#status-team').click();const card=page.locator('article[data-kind=limit]');await card.getByRole('button',{name:'Continue Codex One when it resets'}).click();
- await card.getByRole('button',{name:'Do not continue Codex One by itself'}).click();await expect(card.getByRole('button',{name:'Continue Codex One when it resets'})).toBeVisible();expect(await awake(page)).toEqual([true,false]);
+test('the Team board offers it too, and a plan can be called off there, also after the reset',async({page})=>{
+ const reset=await limited(page);await page.locator('#status-team').click();const plan=page.locator('article[data-kind=later]');await page.locator('article[data-kind=limit]').getByRole('button',{name:'Continue Codex One when it resets'}).click();await page.clock.runFor(1500);await expect(plan).toContainText('Codex One goes on by itself');
+ await say(page,2,MENU);await report(page,{until:null,cut:reset});await page.clock.runFor(33*MIN);await expect(page.locator('article[data-kind=limit]')).toHaveCount(0);await plan.getByRole('button',{name:'Do not continue'}).click();await page.clock.runFor(1500);await expect(plan).toHaveCount(0);
+ await say(page,2,BOX);await page.clock.runFor(20*MIN);expect(await typed(page)).toBe('');expect(await awake(page)).toEqual([true,false]);
+});
+test('typing there calls it off, also when the text is deleted again',async({page})=>{
+ const reset=await limited(page);await agree(page);await page.locator('.xterm-helper-textarea').last().focus();await page.keyboard.type('hm');await page.keyboard.press('Control+c');await page.clock.runFor(2000);await expect(page.locator('.toast').last()).toContainText('because you typed there');
+ await report(page,{until:null,cut:reset});await page.clock.runFor(40*MIN);expect(await typed(page)).not.toContain(GO);
+});
+test('it is not planned while a limit menu or a draft is in the way',async({page})=>{
+ await limited(page);await say(page,2,MENU);await page.clock.runFor(1500);await page.locator('.toast').getByRole('button',{name:'Continue when it resets'}).click();await expect(page.locator('#notice')).toContainText('Close the limit screen of Codex One first');expect(await awake(page)).toEqual([]);
+});
+test('switching on AIs can talk, or another interruption, ends the plan',async({page})=>{
+ const reset=await limited(page);await agree(page);await page.locator('#talk-toggle').click();await page.clock.runFor(2000);await expect(page.locator('.toast').last()).toContainText('AIs can talk is on now');expect(await awake(page)).toEqual([true,false]);
+ await page.locator('#talk-toggle').click();await expect(page.locator('#talk-toggle')).toHaveText('AIs can talk');await report(page,{until:null,cut:reset});await page.clock.runFor(40*MIN);expect(await typed(page)).toBe('');
+});
+test('another limit in the same conversation is not the one the user agreed to',async({page})=>{
+ const reset=await limited(page);await agree(page);await report(page,{until:null,cut:reset+7200});await page.clock.runFor(45*MIN);expect(await typed(page)).toBe('');expect(await awake(page)).toEqual([true,false]);
+});
+test('without numbers nothing is typed, and the plan still ends',async({page})=>{
+ await limited(page);await agree(page);await page.evaluate(()=>{(window as any).usage=[];});await page.clock.runFor(60*MIN);expect(await typed(page)).toBe('');expect(await awake(page)).toEqual([true]);
+ await page.clock.fastForward(7*60*MIN);await page.clock.runFor(3000);expect(await awake(page)).toEqual([true,false]);expect(await typed(page)).toBe('');
+});
+test('closing the terminal ends the plan and lets the PC sleep',async({page})=>{
+ await limited(page);await agree(page);await page.getByRole('button',{name:'Close terminal Codex One'}).click();await page.getByRole('button',{name:'Continue',exact:true}).click();await page.clock.runFor(3000);await expect.poll(()=>awake(page)).toEqual([true,false]);
+});
+test('a refusal by Windows is said once and tried again',async({page})=>{
+ await limited(page);await page.evaluate(()=>{const t=(window as any).__TAURI_INTERNALS__,real=t.invoke.bind(t);t.invoke=async(c:string,a:any)=>{if(c==='keep_awake'&&!(window as any).agrees){(window as any).calls.push({c,a});throw Error('no');}return real(c,a);};});
+ await page.locator('.toast').getByRole('button',{name:'Continue when it resets'}).click();await expect(page.locator('#notice')).toContainText('did not agree to stay awake');await page.clock.runFor(30_000);expect(await awake(page)).toEqual([true]);
+ await page.evaluate(()=>{(window as any).agrees=true;});await page.clock.runFor(MIN);expect(await awake(page)).toEqual([true,true]);
 });
 test('the PC stays awake during work only when that is switched on',async({page})=>{
  await opened(page,{accounts:3});await launched(page);const work=()=>say(page,2,'\x1b[2J\x1b[H• Working (3s • esc to interrupt)\r\n');await work();await expect(page.locator('.pane-status').last()).toHaveText('Working');await page.waitForTimeout(1200);expect(await awake(page)).toEqual([]);

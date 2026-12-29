@@ -102,3 +102,13 @@ test('an unfinished prompt is never sent with a message, however it was written'
  // Sent. A faint suggestion is no text of the user.
  await page.keyboard.press('Enter');await box('\x1b[2mAsk Codex to do anything\x1b[0m');await offer(true);await expect.poll(written,{timeout:8000}).toContain('from a teammate\x1b[201~\r');
 });
+test('switching the AIs off, or a screen TX does not know, leaves a typed message without its Enter',async({page})=>{
+ const box='\x1b[?2004h\x1b[2J\x1b[H❯ ',strange='\x1b[2J\x1b[HSomething new\r\n';
+ for(const end of ['off','strange']){
+  await opened(page,{accounts:2});await page.keyboard.press('F10');await expect.poll(()=>page.evaluate(()=>Object.keys((window as any).terms).length)).toBe(2);for(const i of [0,1])await say(page,i,box);await expect(page.locator('.pane-status').last()).toHaveText('Ready');
+  await page.locator('#talk-toggle').click();await expect(page.locator('#talk-toggle')).toHaveText('AIs can talk: on');await page.waitForTimeout(2200);
+  const id=(await calls(page,'start_terminal'))[1].id;await page.evaluate(id=>{(window as any).talk.messages=[{id:1,exchange:1,number:1,from:'Claude One',to:'Claude Two',text:'hello there',at:1798434000,state:'waiting',note:'',session:id,needsUser:true}];},id);
+  const written=async()=>(await calls(page,'terminal_write')).map((a:any)=>a.data).join('');await expect.poll(written,{timeout:8000,intervals:[20]}).toContain('hello there');
+  if(end==='off')await page.locator('#talk-toggle').click();else await say(page,1,strange);await page.waitForTimeout(3600);expect(await written()).not.toContain('\r');
+ }
+});

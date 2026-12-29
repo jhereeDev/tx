@@ -97,11 +97,11 @@ Evidence: `src/agent-status.ts`, `src/terminals.ts`, `src/usage.ts`, `src/main.t
 ## Continue after a usage limit, and keep the PC awake
 
 What: when a limit cut off Codex's own task, go on with it by itself after the reset, once. Claude Code continues by itself, and with “AIs can talk” on TX already tells Codex to, so neither gets the offer.
-Reach: the toast about the limit, or its card in Team (`article[data-kind=limit]`): `Continue <name> when it resets`; the card then offers `Do not continue <name> by itself`. Only for Codex terminals whose last task the limit ended.
+Reach: the toast about the limit, or its card in Team (`article[data-kind=limit]`): `Continue <name> when it resets`; the plan then has its own card (`article[data-kind=later]`) with `Do not continue`. Only for Codex terminals whose last task the limit ended.
 Check: a minute after the reset, `The usage limit has reset. Continue where you stopped.` stands in that conversation once, and a toast says it goes on. `#notice` names the time when the plan is made.
-Traps: this is one try at the time the CLI named, not proof that the AI may work again. It needs an empty message box: a limit menu, a half-written prompt or a question stops it, and after ten minutes a toast says so. Work started there, another conversation, a longer limit, closing the project or six hours of delay end the plan. No real limit was driven yet.
-Awake: palette “Keep the PC awake while an AI works”, off by default; a planned continue always keeps Windows awake. `powercfg /requests` (as administrator) shows “An AI is working in TX”.
-Evidence: `src/resume.ts`, `src/usage.ts`, `src/board.ts`, `src-tauri/src/awake.rs`; `tests/limits.spec.ts`.
+Traps: this is one try at the time the CLI named, not proof that the AI may work again. It needs an empty message box: a limit menu, a half-written prompt or a question stops it, and after ten minutes a toast says so. It cannot be planned while such a screen is up. A key typed there, work started there, AIs can talk, another conversation or limit, closing the project or six hours of delay end the plan. No real limit was driven yet.
+Awake: palette “Keep the PC awake while an AI works”, off by default; a planned continue always keeps Windows awake. It does not stop Sleep, the lid or a laptop's battery rules. `powercfg /requests` (as administrator) shows “An AI is working in TX”.
+Evidence: `src/resume.ts`, `src/awake.ts`, `src/usage.ts`, `src/board.ts`, `src-tauri/src/awake.rs`; `tests/limits.spec.ts`.
 
 ## AIs can talk and Messages
 

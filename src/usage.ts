@@ -10,8 +10,8 @@ export type Limit={ids:number[];name:string;until:number};
 const HIGH=80,NEAR=90;
 const span=(m:number)=>m===300?'5 hours':m===10080?'Week':m%1440===0?`${m/1440} days`:`${Math.round(m/60)} hours`;
 export function clock(at:number,now=Date.now()){const d=new Date(at*1000),time=d.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});return d.toDateString()===new Date(now).toDateString()?time:`${d.toLocaleDateString([],{weekday:'short',day:'numeric',month:'short'})} ${time}`;}
-export function createUsage(button:HTMLButtonElement,hooks:{sessions:()=>Item[];tell:(text:string,tone:'attention'|'done',title:string,body:string,limited?:number[])=>void;/** Fresh numbers are here. */updated?:()=>void}){
- let accounts:Account[]=[],readings:Reading[]=[],busy=false,repaint:(()=>void)|undefined;
+export function createUsage(button:HTMLButtonElement,hooks:{sessions:()=>Item[];tell:(text:string,tone:'attention'|'done',title:string,body:string,limited?:number[])=>void}){
+ let accounts:Account[]=[],readings:Reading[]=[],read=0,busy=false,repaint:(()=>void)|undefined;
  const limited=new Map<string,number>(),warned=new Set<string>();
  const live=(a:Account)=>a.windows.filter(w=>w.resets*1000>Date.now());
  const fullest=(a:Account)=>live(a).reduce<Window|undefined>((best,w)=>!best||w.used>best.used?w:best,undefined);
@@ -35,10 +35,10 @@ export function createUsage(button:HTMLButtonElement,hooks:{sessions:()=>Item[];
   if(!open.length){if(accounts.length){accounts=[];paint();}return;}
   busy=true;
   try{
-   const list=await invoke<Reading[]>('terminal_usage',{ids:open.map(t=>t.id)});if(!Array.isArray(list))return;readings=list;
+   const list=await invoke<Reading[]>('terminal_usage',{ids:open.map(t=>t.id)});if(!Array.isArray(list))return;readings=list;read=Date.now();
    const all=new Map<string,Account>();
    for(const r of list){const name=open.find(t=>t.id===r.id)?.profile.label;if(!name)continue;const known=all.get(r.login);if(known){known.ids.push(r.id);if(!known.names.includes(name))known.names.push(name);}else all.set(r.login,{...r,names:[name],ids:[r.id]});}
-   accounts=[...all.values()];changes();paint();hooks.updated?.();
+   accounts=[...all.values()];changes();paint();
   }catch{/* Usage is extra information; work goes on without it. */}finally{busy=false;}
  }
  function show(){
@@ -59,7 +59,7 @@ export function createUsage(button:HTMLButtonElement,hooks:{sessions:()=>Item[];
   repaint();dialog.open();
  }
  button.onclick=show;paint();setInterval(()=>void update(),5000);
- return {show,update,reading:(id:number)=>{const r=readings.find(r=>r.id===id);return r&&{until:r.until,cut:r.cut??null};},limits:():Limit[]=>accounts.flatMap(a=>a.until?[{ids:a.ids,name:a.names.join(', '),until:a.until}]:[]),
+ return {show,update,/** Not from before a sleep or a failure. A hidden window asks only once a minute. */reading:(id:number)=>{if(Date.now()-read>150_000)return;const r=readings.find(r=>r.id===id);return r&&{until:r.until,cut:r.cut??null};},limits:():Limit[]=>accounts.flatMap(a=>a.until?[{ids:a.ids,name:a.names.join(', '),until:a.until}]:[]),
   /** What is known about an account, by its name. Empty when its CLI has not reported anything. */
   of(name:string){const a=accounts.find(a=>a.names.includes(name));if(!a)return'';if(a.until)return`limit until ${clock(a.until)}`;const w=fullest(a);return w?`${Math.round(w.used)}% used`:'';}};
 }

@@ -6,7 +6,7 @@ type Message={id:number;exchange:number;number:number;from:string;to:string;text
 type View={on:boolean;limit:number;messages:Message[];take?:{ids:number[];text:string}|null};
 const stateLabel:Record<Message['state'],string>={waiting:'Waiting',sending:'Sending',delivered:'Delivered',cancelled:'Cancelled',failed:'Not delivered'};
 /** The "AIs can talk" switch of this project window. It starts off, and ends with the project or the window. */
-export function createTalk(toggle:HTMLButtonElement,log:HTMLButtonElement,hooks:{project:()=>string;ready:()=>boolean;sessions:()=>Item[];notice:(message:unknown,error?:boolean)=>void;/** Messages wait for a prompt of the user in this terminal. */needsUser?:(text:string,session:number)=>void;/** That AI is idle with an empty message box. */idle?:(session:number)=>boolean;/** Type a message there and send it. */type?:(session:number,text:string)=>Promise<boolean>}){
+export function createTalk(toggle:HTMLButtonElement,log:HTMLButtonElement,hooks:{project:()=>string;ready:()=>boolean;sessions:()=>Item[];notice:(message:unknown,error?:boolean)=>void;/** Messages wait for a prompt of the user in this terminal. */needsUser?:(text:string,session:number)=>void;/** That AI is idle with an empty message box. */idle?:(session:number)=>boolean;/** Type a message there and send it. */type?:(session:number,text:string,wanted:()=>boolean)=>Promise<boolean>}){
  const typing=new Set<number>(),blocked=new Map<number,number>();
  const told=new Set<number>();
  let on=false,limit=6,messages:Message[]=[],timer:ReturnType<typeof setTimeout>|undefined,chain:Promise<void>=Promise.resolve(),generation=0,repaint:(()=>void)|undefined;
@@ -28,10 +28,10 @@ export function createTalk(toggle:HTMLButtonElement,log:HTMLButtonElement,hooks:
  }
  /** An AI that takes messages in no other way gets them typed into its prompt. */
  async function pass(session:number){
-  if(typing.has(session)||!hooks.type)return;typing.add(session);let ids:number[]|undefined,done=false;
+  if(typing.has(session)||!hooks.type)return;typing.add(session);const own=generation;let ids:number[]|undefined,done=false;
   try{
    const take=(await sync(undefined,{take:session}))?.take;if(!take)return;ids=take.ids;
-   done=on&&await hooks.type(session,take.text);
+   done=on&&await hooks.type(session,take.text,()=>on&&own===generation);
   }catch{/* It keeps waiting, and the next round tries again. */}
   finally{if(ids)await sync(undefined,{typed:{ids,done}}).catch(()=>{});typing.delete(session);}
  }
