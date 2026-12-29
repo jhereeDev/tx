@@ -3,7 +3,7 @@ import {createDialog} from './ui';
 import type {Item} from './terminals';
 import type {Profile} from './settings';
 import type {Copy} from './copies';
-type Race={/** When it began. */at:number;task:string;copies:{name:string;ai:string}[]};
+type Race={/** When it began. */at:number;/** The commit all of them started from. */from?:string;task:string;copies:{name:string;ai:string}[]};
 type Hooks={project:()=>string;ready:()=>string|undefined;room:()=>number;sessions:()=>Item[];ais:()=>Promise<Profile[]>;open:(profile:Profile,copy:string)=>Promise<Item|undefined>;idle:(id:number)=>boolean;type:(id:number,text:string,wanted:()=>boolean)=>Promise<'refused'|'pasted'|'sent'>;copies:()=>void;notice:(message:unknown,error?:boolean)=>void;tell:(text:string,id:number)=>void};
 const KEY='ax.races.v1',MOST=4,WAIT=30*60_000;
 /** What each AI is told besides the task. The dialog shows it. */
@@ -56,6 +56,7 @@ export function createRace(hooks:Hooks){
      keep(own,[...mine(own).filter(r=>r.at!==begun.at).map(r=>({...r,copies:r.copies.map(c=>c.name===copy?{...c,name:''}:c)})),begun]);
      // It stays as a copy of that project, but nothing opens in another one.
      if(hooks.project()!==own||mark!==generation)return;
+     if(!begun.from){try{begun.from=(await call<{from:string}>(own,{action:'diff',name:copy})).from;keep(own,mine(own).map(r=>r.at===begun.at?begun:r));}catch{/* Then Compare shows what the project lacks. */}if(hooks.project()!==own||mark!==generation)return;}
      const item=await hooks.open(profile,copy);if(hooks.project()!==own||mark!==generation)return;if(!item?.running)throw Error('its terminal did not open');waiting.set(item.id,{text:`${text}\n\n${NOTE}`,since:Date.now()});
     }catch(e){failed+=`${failed?' ':''}${profile.label}: ${String(e).replace(/^Error: /,'')}`;}
    }
@@ -76,8 +77,8 @@ export function createRace(hooks:Hooks){
     const found=await call<Copy[]>(own,{action:'list'}),cards=await Promise.all(race.copies.map(async({name,ai})=>{
      const card=node('article','','copy-card'),copy=(Array.isArray(found)?found:[]).find(c=>c.name===name);card.dataset.copy=name;/* An empty name belongs to a copy whose name was used again. */card.append(node('strong',ai));
      if(!copy||copy.missing){card.append(node('p','Its copy was removed.'));return card;}
-     const live=hooks.sessions().find(t=>t.running&&t.profile.copy===name),seen=copy.files.length||copy.open.length?await call<{text:string;cut:boolean}>(own,{action:'diff',name}):{text:'',cut:false},lines=seen.text.split('\n');
-     const added=lines.filter(l=>l[0]==='+'&&!l.startsWith('+++')).length,gone=lines.filter(l=>l[0]==='-'&&!l.startsWith('---')).length,files=new Set([...copy.files,...copy.open.map(l=>l.slice(3))]).size;
+     const live=hooks.sessions().find(t=>t.running&&t.profile.copy===name),seen=await call<{text:string;cut:boolean}>(own,{action:'diff',name,...(race.from?{since:race.from}:{})}),lines=seen.text.split('\n');
+     const added=lines.filter(l=>l[0]==='+'&&!l.startsWith('+++')).length,gone=lines.filter(l=>l[0]==='-'&&!l.startsWith('---')).length,files=lines.filter(l=>l.startsWith('diff --git ')).length;
      card.append(node('p',`${live?live.status==='working'?'Still working':live.status==='waiting'?'Needs you':'Its terminal is open':'No AI open here'} · ${files?`${files} file${files===1?'':'s'}, +${added} −${gone}${seen.cut?' or more':''}`:'no changes yet'}`));
      const text=node('pre','','copy-diff');for(const line of lines.slice(0,1500)){const kind=/^(\+\+\+|---|diff |index )/.test(line)?'head':line[0]==='+'?'add':line[0]==='-'?'del':line.startsWith('@@')?'at':'',row=node('span',line+'\n');if(kind)row.dataset.kind=kind;text.append(row);}
      if(seen.text)card.append(text);if(seen.cut||lines.length>1500)card.append(node('p',`Only the first part is shown. Everything is in ${copy.folder}.`,'proof-note'));return card;
