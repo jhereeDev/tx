@@ -135,3 +135,14 @@ test('the switch stays on for every project, and another window can turn it off 
  // Also without the event, within a second.
  await page.evaluate(()=>localStorage.removeItem('ax.talk.always'));await expect(toggle).toHaveText('AIs can talk',{timeout:4000});expect((await given(page)).at(-1).on).toBe(false);
 });
+test('the switch is still on after TX starts again and the workspace is restored',async({page})=>{
+ await page.addInitScript(()=>localStorage.setItem('ax.talk.always','on'));
+ await boot(page,{accounts:1,recovery:JSON.stringify({version:1,root:'C:\\fixture',active:'file:a.ts',tabs:[{path:'a.ts',baseline:'',text:'',dirty:false}]})});
+ await page.locator('#restore-yes').click();await expect(page.locator('#workspace-name')).toContainText('fixture');
+ await expect(page.locator('#talk-toggle')).toHaveText('AIs can talk: on');expect((await given(page))[0].on).toBe(true);
+});
+test('a failure while TX starts does not forget that the switch was on',async({page})=>{
+ await page.addInitScript(()=>{localStorage.setItem('ax.talk.always','on');(window as any).failTalk=true;});
+ await opened(page,{accounts:1});await expect.poll(async()=>(await given(page)).length).toBeGreaterThan(0);await page.waitForTimeout(500);
+ await expect(page.locator('#talk-toggle')).toHaveText('AIs can talk');expect(await page.evaluate(()=>localStorage.getItem('ax.talk.always'))).toBe('on');
+});

@@ -318,7 +318,7 @@ async function chooseWorkspace(selected?: string, here = false) {
     if (talksHere(root)) talkSoon = true;
     return true;
   } catch (e) { if (selected && recentProjects().some(p => p.path === selected) && /not found|no longer|does not exist|cannot find/i.test(String(e))) forgetProject(selected); notice(e, true); return false; }
-  finally { switching = false; asks.stay(); $('source').inert = false; buttons(); renderWelcome(); if (openedNow) { void reopenTerminals(); void board.refresh(); void asks.refresh(); void plan.refresh(); } if (talkSoon) { talkSoon = false; void talk.set(true); } }
+  finally { switching = false; asks.stay(); $('source').inert = false; buttons(); renderWelcome(); if (openedNow) { void reopenTerminals(); void board.refresh(); void asks.refresh(); void plan.refresh(); } if (talkSoon) { talkSoon = false; void talk.follow(); } }
 }
 let talkSoon = false;
 async function closeProject() {
@@ -1108,7 +1108,7 @@ async function initialize() {
       if(closing)return;
       if(saved.active)source.activate(saved.active);
       dialog.close();finish();await refresh();void startWatch();recovery.schedule();
-      notice('Workspace restored. Unsaved drafts were kept.');void reopenTerminals();
+      notice('Workspace restored. Unsaved drafts were kept.');void reopenTerminals();void setup.load();void talk.follow();
     }catch(e){$('restore-error').textContent=`${e}. Your previous recovery file is untouched. Start fresh preserves it in a backup.`;}
     finally{setBusy(false);}
   };

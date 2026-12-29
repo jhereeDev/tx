@@ -55,7 +55,7 @@ export function createTalk(toggle:HTMLButtonElement,log:HTMLButtonElement,hooks:
   const result=chain.then(run);chain=result.then(()=>{},()=>{});return result;
  }
  function schedule(){clearTimeout(timer);if(on)timer=setTimeout(()=>void (hooks.wanted?.()===false?follow():sync()).catch(e=>hooks.notice(`AIs stopped talking: ${e}`,true)).finally(schedule),1000);}
- /** The choice was made in another window, so it is applied here and not written again. */
+ /** Applies what was chosen before or in another window. It is not written again, so a failure here never forgets it. */
  async function follow(){const next=hooks.wanted?.();if(next!==undefined&&next!==(on&&!stopping))await set(next,false);}
  async function set(next:boolean,choice=true){
   if(next&&!hooks.ready())return;
