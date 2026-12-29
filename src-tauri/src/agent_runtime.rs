@@ -1684,7 +1684,19 @@ mod tests {
             stream
                 .set_read_timeout(Some(std::time::Duration::from_secs(2)))
                 .unwrap();
-            let _ = stream.read(&mut [0; 8192]);
+            // On Windows it inherits this from the listener. Closing before the whole request was read resets the connection.
+            stream.set_nonblocking(false).unwrap();
+            let (mut request, mut part) = (vec![], [0; 8192]);
+            loop {
+                let text = String::from_utf8_lossy(&request).to_ascii_lowercase();
+                if let Some((head, body)) = text.split_once("\r\n\r\n") {
+                    let length = head.lines().find_map(|l| l.strip_prefix("content-length:")).map_or(0, |n| n.trim().parse::<usize>().unwrap());
+                    if body.len() >= length { break; }
+                }
+                let read = stream.read(&mut part).unwrap();
+                assert!(read > 0, "the request ended early");
+                request.extend_from_slice(&part[..read]);
+            }
             let body =
                 r#"{"error":{"code":"insufficient_quota","message":"PRIVATE MOCK ERROR BODY"}}"#;
             write!(stream, "HTTP/1.1 429 Too Many Requests\r\nContent-Length: {}\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{}", body.len(), body).unwrap();
