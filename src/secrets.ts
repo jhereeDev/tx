@@ -1,0 +1,25 @@
+import {invoke} from '@tauri-apps/api/core';
+import {createDialog,labelledInput} from './ui';
+import type {Item} from './terminals';
+type Hooks={project:()=>string;sessions:()=>Item[];active:()=>number|undefined;send:(id:number,text:string,then:string)=>Promise<boolean>;notice:(message:unknown,error?:boolean)=>void};
+/** Quoted for the AI to read, not for a shell. */
+export const words=(name:string,path:string)=>`The secret ${name} is in the file ${path}. Let commands read it from that file when they need it. Do not print it, and do not write it into code, commits or messages. `;
+/** Hands an AI a key by the path of a private file, so that the value does not stand in the prompt. */
+export function createSecrets(hooks:Hooks){
+ const call=<T>(given:object)=>invoke<T>('secret',{project:hooks.project(),given});
+ function show(){
+  const open=hooks.sessions().filter(t=>t.running);if(!open.length){hooks.notice('Open an AI first, then give it the secret.',true);return;}
+  const body=document.createElement('div'),name=labelledInput('Name',{id:'secret-name',placeholder:'STRIPE_KEY'}),value=labelledInput('Value',{id:'secret-value',type:'password'}),who=document.createElement('label'),pick=document.createElement('select'),caption=document.createElement('span');
+  value.input.autocomplete='new-password';who.className='ax-field';caption.textContent='For';pick.id='secret-to';pick.append(...open.map(t=>new Option(t.displayName??t.profile.label,String(t.id),false,t.id===hooks.active())));who.append(caption,pick);body.append(name.field,value.field,who);
+  const dialog=createDialog({id:'secret-dialog',title:'Give an AI a secret',description:'TX puts the value into a private file and only its path into the prompt. The AI can read that file, so what it reads goes to its provider like anything else. The file is deleted after a day, when you close the project, or below.',body,actions:[
+   {id:'secret-forget',label:'Delete all secret files',run:async()=>{await call({forget:true});hooks.notice('All secret files of TX are deleted.');}},{id:'secret-cancel',label:'Cancel',cancel:true},
+   {id:'secret-give',label:'Put it in the prompt',variant:'primary',run:async()=>{
+    const id=Number(pick.value),called=name.input.value.trim();if(!called)throw Error('Give the secret a name.');if(!value.input.value)throw Error('Enter the value.');
+    const {path}=await call<{path:string}>({name:called,value:value.input.value});value.input.value='';
+    // The dialog has to be gone before the terminal can take the text.
+    setTimeout(()=>void hooks.send(id,words(called,path),'The path of the secret is in the prompt. Say what it is for, then press Enter.'));
+   }}],onClose:()=>{value.input.value='';dialog.destroy();}});
+  dialog.open(name.input);
+ }
+ return {show,/** Before the project closes. */forget:()=>hooks.project()?call({forget:true}).catch(e=>hooks.notice(e,true)):Promise.resolve()};
+}
