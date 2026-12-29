@@ -36,7 +36,7 @@ export function createBuilds(hooks:Hooks){
   }}],onClose:()=>dialog.destroy()});
   const load=()=>{
    const now=run=runs[Number(build.value)];text=undefined;log.textContent='Reading the log…';dialog.setError('');
-   void invoke<{text:string}>('builds',{given:{log:now.id}}).then(r=>{if(run!==now)return;text=r.text;log.textContent=text||`TX got no log for this one from GitHub. The AI gets the link: ${now.url}`;log.scrollTop=log.scrollHeight;},e=>{if(run!==now)return;log.textContent='';dialog.setError(String(e).replace(/^Error: /,''));});
+   void invoke<{text:string}>('builds',{given:{log:now.id,attempt:now.attempt}}).then(r=>{if(run!==now)return;text=r.text;log.textContent=text||`TX got no log for this one from GitHub. The AI gets the link: ${now.url}`;log.scrollTop=log.scrollHeight;},e=>{if(run!==now)return;log.textContent='';dialog.setError(String(e).replace(/^Error: /,''));});
   };
   build.onchange=load;dialog.open(runs.length>1?build:pick);load();
  }
