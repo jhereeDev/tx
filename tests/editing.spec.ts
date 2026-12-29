@@ -68,11 +68,16 @@ test('native close cancellation, failed destruction and save-all preserve work',
   await close(); await expect(page.locator('#close-dialog')).toBeVisible(); await page.locator('#close-cancel').click();
   // Dialog close is dispatched in a later browser task; model separate native close requests.
   await page.waitForTimeout(100);
+  const forgot = () => page.evaluate(() => (window as any).calls.findLastIndex((c: any) => c.command === 'secret' && c.args.given.forget));
+  expect(await forgot()).toBe(-1);
   expect(await page.evaluate(() => !!(window as any).destroyed)).toBe(false);
   await page.evaluate(() => { (window as any).destroyFails = true; });
   await close(); await page.locator('#close-discard').click(); await expect(page.locator('#notice')).toContainText('destroy failed');
   await append(page, ' still here'); await page.evaluate(() => { (window as any).destroyFails = false; });
   await close(); await page.locator('#close-save').click(); await expect.poll(() => page.evaluate(() => !!(window as any).destroyed)).toBe(true);
+  // The window's own X deletes the secret files too, before the window is gone.
+  const gone = await page.evaluate(() => (window as any).calls.findLastIndex((c: any) => c.command === 'plugin:window|destroy'));
+  expect(await forgot()).toBeGreaterThan(-1); expect(await forgot()).toBeLessThan(gone);
   expect(await page.evaluate(() => (window as any).files['hello.ts'])).toContain('still here');
 });
 

@@ -803,7 +803,7 @@ if (desktop) {
             if (discardOnClose) await recovery.discard().catch(e => notice(`Draft cleanup failed: ${e}`, true));
             else await recovery.flush().catch(e => { if (dirty()) throw e; notice(`Draft recovery failed: ${e}`, true); });
           }
-          recovery.suspend(); allowUnload = true; await appWindow.destroy();
+          await secrets.forget(); recovery.suspend(); allowUnload = true; await appWindow.destroy();
         }
         catch(e) { allowUnload = false; discardOnClose=false; if(!recoveryUndecided)recovery.enable(); recovery.schedule(); closing = false; $('source').inert = false; buttons(); notice(e, true); }
       }

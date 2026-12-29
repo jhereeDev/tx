@@ -1,11 +1,14 @@
 //! How much of a subscription each AI terminal has used, as its own CLI reports it. TX asks no server and reads no login.
 //!
 //! Claude hands the numbers to a status line command after each answer; TX's prints nothing. Codex writes them to
-//! the conversation's own log. So a reading is only as new as the last answer in that terminal.
+//! the conversation's own log. Grok is asked with `grok usage --json`, at most every five minutes, and only while
+//! one of its terminals is open. TX never reads Grok's login file and never writes the command's answer to a log.
 use crate::terminal_bridge::{self as bridge, Config};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{collections::HashMap, fs, io::{Read, Seek, SeekFrom}, path::{Path, PathBuf}, sync::Mutex};
+#[cfg(not(test))]
+use std::{process::{Command, Stdio}, time::{Duration, Instant}};
 
 /// One limit and when the CLI got its number. `extra`: work goes on past 100, on bought credits.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -193,12 +196,107 @@ fn codex_log(home: &Path, id: &str) -> Option<Reading> {
     }
     Some(entry.reading.clone())
 }
-fn read(base: &Path, id: u64, config: &Config) -> Option<Reading> {
+fn read(base: &Path, id: u64, config: &Config, now: u64) -> Option<Reading> {
     let conversation = bridge::conversation(base, id);
     match config.provider.as_str() {
         "claude" => Some(claude(&bridge::session_dir(base, id), conversation.as_deref())),
         "codex" => codex_log(config.home.as_ref()?, &conversation?),
+        "grok" => Some(grok(config.home.as_ref()?, &config.workspace, now).0),
         _ => None,
+    }
+}
+/// Five minutes between asks. A hung CLI is stopped, so the other subscriptions still get an answer.
+const GROK_EVERY: u64 = 300;
+#[cfg(not(test))]
+const GROK_WAIT: Duration = Duration::from_secs(8);
+#[cfg(not(test))]
+const GROK_OUT: u64 = 16 * 1024;
+#[derive(Clone)]
+struct GrokSeen { asked: u64, reading: Reading, plan: Option<String>, pay: Option<String> }
+static GROK: Mutex<Option<HashMap<PathBuf, GrokSeen>>> = Mutex::new(None);
+/// Tests give the answer. They never start the real CLI and never read a login.
+#[cfg(test)]
+static TEST_GROK: Mutex<Option<String>> = Mutex::new(None);
+fn grok_key(home: &Path) -> PathBuf { fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf()) }
+fn grok(home: &Path, workspace: &Path, now: u64) -> (Reading, Option<String>, Option<String>) {
+    let key = grok_key(home);
+    if let Ok(cache) = GROK.lock() {
+        if let Some(seen) = cache.as_ref().and_then(|all| all.get(&key)) {
+            if now.saturating_sub(seen.asked) < GROK_EVERY { return (seen.reading.clone(), seen.plan.clone(), seen.pay.clone()); }
+        }
+    }
+    // Marked first, so nobody asks a second time. The answer comes in the background: messages between the AIs and the
+    // numbers of the others never wait for this command.
+    let old = {
+        let Ok(mut cache) = GROK.lock() else { return Default::default() };
+        let all = cache.get_or_insert_with(HashMap::new);
+        let seen = all.entry(key.clone()).or_insert_with(|| GrokSeen { asked: now, reading: Reading::default(), plan: None, pay: None });
+        seen.asked = now;
+        seen.clone()
+    };
+    #[cfg(test)]
+    let asked_home = home.to_path_buf();
+    let (home, workspace) = (home.to_path_buf(), workspace.to_path_buf());
+    let ask = move || {
+        let (reading, plan, pay) = match grok_ask(&home, &workspace).and_then(|text| grok_parse(&text, now)) { Some((reading, plan, pay)) => (reading, Some(plan), pay), None => Default::default() };
+        if let Ok(mut cache) = GROK.lock() { cache.get_or_insert_with(HashMap::new).insert(key, GrokSeen { asked: now, reading, plan, pay }); }
+    };
+    #[cfg(not(test))]
+    { std::thread::spawn(ask); (old.reading, old.plan, old.pay) }
+    #[cfg(test)]
+    { let _ = old; ask(); GROK.lock().ok().and_then(|c| c.as_ref()?.get(&grok_key(&asked_home)).cloned()).map(|s| (s.reading, s.plan, s.pay)).unwrap_or_default() }
+}
+fn grok_seen(home: &Path) -> Option<GrokSeen> { GROK.lock().ok()?.as_ref()?.get(&grok_key(home)).cloned() }
+/// The plan's own answer. A missing command, a timeout, or text that is not this shape gives nothing.
+fn grok_parse(text: &str, now: u64) -> Option<(Reading, String, Option<String>)> {
+    let given: Value = serde_json::from_str(text).ok()?;
+    if given["status"] != "ok" || !given["partialFailure"].is_null() { return None; }
+    let plan = given["plan"].as_str().filter(|p| !p.is_empty())?.to_owned();
+    let minutes = match given["period"].as_str()? { "weekly" => 10080, "daily" => 1440, _ => return None };
+    let used = given["usedPercent"].as_f64().filter(|n| n.is_finite() && *n >= 0.0)?;
+    let resets = seconds(given["resetsAt"].as_str()?)?;
+    let mode = given["payAsYouGo"]["mode"].as_str()?;
+    let cents = given["payAsYouGo"]["usedCents"].as_u64().or_else(|| given["payAsYouGo"]["usedCents"].as_f64().filter(|n| n.is_finite() && *n >= 0.0).map(|n| n as u64))?;
+    // Anything other than off means work can continue past the plan, at a price.
+    let pay = (!matches!(mode, "" | "off" | "disabled" | "none")).then(|| if cents > 0 {
+        format!("Pay-as-you-go is on ({mode}). {cents} cents used past the plan. Work can go on past the plan at a price.")
+    } else {
+        format!("Pay-as-you-go is on ({mode}). Work can go on past the plan at a price.")
+    });
+    let window = Window { minutes, used, resets, at: now, extra: pay.is_some() };
+    Some((Reading { windows: vec![window], refusal: None, cut: false }, plan, pay))
+}
+fn grok_ask(home: &Path, workspace: &Path) -> Option<String> {
+    #[cfg(test)]
+    { let _ = (home, workspace); return TEST_GROK.lock().ok()?.clone(); }
+    #[cfg(not(test))]
+    {
+        let program = crate::agent_process::resolve_builtin("grok", workspace).ok()?;
+        let mut command = Command::new(dunce::simplified(&program));
+        command.args(["usage", "--json"]).current_dir(std::env::temp_dir()).env_clear();
+        for (name, value) in crate::agent_cli::runtime_environment() {
+            let value = if name.eq_ignore_ascii_case("PATH") { crate::agent_runtime::trusted_path(&value, workspace, workspace).ok()? } else { value };
+            command.env(name, value);
+        }
+        command.env("GROK_HOME", home);
+        // Without this a black window would flash every five minutes.
+        #[cfg(windows)] { use std::os::windows::process::CommandExt; command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW); }
+        let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+        let stdout = child.stdout.take()?;
+        let started = Instant::now();
+        let status = loop {
+            if started.elapsed() > GROK_WAIT { let _ = child.kill(); let _ = child.wait(); return None; }
+            match child.try_wait() {
+                Ok(Some(status)) => break status,
+                Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+                Err(_) => { let _ = child.kill(); let _ = child.wait(); return None; }
+            }
+        };
+        if !status.success() { return None; }
+        let mut bytes = vec![];
+        stdout.take(GROK_OUT + 1).read_to_end(&mut bytes).ok()?;
+        if bytes.len() as u64 > GROK_OUT { return None; }
+        String::from_utf8(bytes).ok()
     }
 }
 /// Whether this Codex conversation still stands where the limit cut it off.
@@ -212,13 +310,14 @@ pub fn known(base: &Path, sessions: &[(u64, Config)], now: u64) -> Vec<Known> {
     for (id, config) in sessions {
         let Some(home) = &config.home else { continue };
         let key = format!("{}|{}", config.provider, fs::canonicalize(home).unwrap_or_else(|_| home.clone()).display());
-        groups.entry(key).or_default().push((*id, read(base, *id, config).unwrap_or_default()));
+        groups.entry(key).or_default().push((*id, read(base, *id, config, now).unwrap_or_default()));
     }
     groups.into_iter().flat_map(|(login, all)| {
         let readings: Vec<_> = all.iter().map(|r| &r.1).collect();
         let (windows, until) = together(&readings, now);
         let seen = self::windows(&readings);
-        if windows.is_empty() { return vec![]; }
+        // Grok stays on the list with no numbers. An empty reading is not 0%.
+        if windows.is_empty() && !login.starts_with("grok|") { return vec![]; }
         all.iter().map(|(id, r)| Known { id: *id, login: login.clone(), windows: windows.clone(), until, cut: r.refusal.as_ref().filter(|_| r.cut).and_then(|f| f.blamed(&seen)).map(|w| w.resets) }).collect()
     }).collect()
 }
@@ -228,7 +327,14 @@ pub fn view(base: &Path, workspace: &Path, ids: &[u64], now: u64) -> Result<Valu
     let sessions: Vec<_> = ids.iter().take(16).filter(|id| bridge::owns(**id)).filter_map(|id| Some((*id, bridge::config(base, *id).filter(|c| c.workspace == workspace)?))).collect();
     let mut all = known(base, &sessions, now);
     all.sort_by_key(|k| ids.iter().position(|id| *id == k.id));
-    Ok(all.into_iter().map(|k| json!({"id": k.id, "login": k.login, "at": k.windows.iter().map(|w| w.at).max(), "windows": k.windows, "until": k.until, "cut": k.cut})).collect())
+    Ok(all.into_iter().map(|k| {
+        let mut row = json!({"id": k.id, "login": k.login, "at": k.windows.iter().map(|w| w.at).max().unwrap_or(now), "windows": k.windows, "until": k.until, "cut": k.cut});
+        if let Some(home) = k.login.strip_prefix("grok|").and_then(|home| grok_seen(Path::new(home))) {
+            row["plan"] = json!(home.plan);
+            row["pay"] = json!(home.pay);
+        }
+        row
+    }).collect())
 }
 /// Claude shows one status line. Somebody who made their own keeps it, and TX then has no numbers.
 pub fn has_status_line(workspace: &Path, home: Option<&Path>) -> bool {
@@ -429,5 +535,42 @@ mod tests {
         #[cfg(windows)]
         assert!(status_line(r"C:\no such folder\tx.exe", "C:/s.json").is_none() && status_line("C:/tx.exe", "C:/it's.json").is_none());
         fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn grok_usage_is_read_from_a_saved_answer_and_never_shown_as_zero() {
+        // Saved from `grok usage --json`. Plan and times are examples, not a real account.
+        let example = r#"{"status":"ok","plan":"Premium","period":"weekly","usedPercent":12.5,"resetsAt":"2026-01-04T15:57:00Z","payAsYouGo":{"mode":"off","usedCents":0},"partialFailure":null}"#;
+        let now = seconds("2026-01-01T00:00:00Z").unwrap();
+        let resets = seconds("2026-01-04T15:57:00Z").unwrap();
+        let (reading, plan, pay) = grok_parse(example, now).unwrap();
+        assert_eq!((plan.as_str(), pay.as_deref()), ("Premium", None));
+        assert_eq!(reading.windows, [Window { minutes: 10080, used: 12.5, resets, at: now, extra: false }]);
+        let paid = grok_parse(&example.replace("\"mode\":\"off\"", "\"mode\":\"unlimited\"").replace("\"usedCents\":0", "\"usedCents\":250"), now).unwrap();
+        assert!(paid.0.windows[0].extra);
+        let said = paid.2.unwrap();
+        assert!(said.contains("Pay-as-you-go is on") && said.contains("250 cents") && said.contains("at a price"));
+        for bad in ["", "{", r#"{"status":"ok"}"#, &example.replace("\"status\":\"ok\"", "\"status\":\"no\""), &example.replace("\"usedPercent\":12.5,", "")] {
+            assert!(grok_parse(bad, now).is_none(), "{bad}");
+        }
+        let base = std::env::temp_dir().join(format!("ax-usage-g-{}", std::process::id()));
+        let home = base.join("grok-home");
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&home).unwrap();
+        let config = || -> Config { serde_json::from_value(json!({"workspace": base, "session": 1, "peers": [], "provider": "grok", "login": Value::Null, "home": home})).unwrap() };
+        *TEST_GROK.lock().unwrap() = Some(example.into());
+        *GROK.lock().unwrap() = None;
+        let first = known(&base, &[(1, config())], now);
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].windows[0].used, 12.5);
+        assert_eq!(grok_seen(&home).unwrap().plan.as_deref(), Some("Premium"));
+        // The same answer is not asked again inside five minutes.
+        *TEST_GROK.lock().unwrap() = Some(example.replace("12.5", "40"));
+        assert_eq!(known(&base, &[(1, config())], now + 10)[0].windows[0].used, 12.5);
+        // A failed ask stays on the list, with no numbers. It is not 0%.
+        *TEST_GROK.lock().unwrap() = None;
+        let failed = known(&base, &[(1, config())], now + 301);
+        assert_eq!(failed.len(), 1);
+        assert!(failed[0].windows.is_empty() && failed[0].until.is_none());
+        fs::remove_dir_all(base).unwrap();
     }
 }

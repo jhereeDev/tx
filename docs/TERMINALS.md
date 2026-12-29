@@ -132,14 +132,14 @@ TX opens the Grok CLI like the other two: accounts, the grid, status, reopening,
 
 - Grok 2.0.25 takes no tool server for a single launch. TX gives it its tools as one shell command and allows only that command, for that terminal. Nothing is written to Grok's settings or to your project.
 - Grok also reads your Claude Code setup by itself: instructions, permission rules, plugins and tool servers. That is Grok's own behaviour. `[compat.claude]` in its `config.toml` turns it off.
-- Not available for Grok: managed chat, workflows, peer review, Challenge, **Ask several AIs**, scheduled tasks and usage numbers. TX has not verified a read-only mode or its billing.
-- `grok usage` shows your plan, and whether pay-as-you-go is on. If it is, work can go on past the plan's limit at a price.
+- Not available for Grok: managed chat, workflows, peer review, Challenge, **Ask several AIs** and scheduled tasks. TX has not verified a read-only mode or its billing.
+- `grok usage` shows your plan, and whether pay-as-you-go is on. If it is, work can go on past the plan's limit at a price. While a Grok terminal is open, TX asks `grok usage --json` at most every five minutes, with the same login folder as that terminal. It does not read Grok's login file. If the command fails or the answer is not the known shape, the usage window names Grok and says there are no numbers. It never shows 0% for that.
 
 ## Usage and limits
 
-The status bar shows how much of each subscription is used, for the Claude and Codex terminals open in this window. Click it for every limit and its reset time. TX tells you at 90%, when a limit is reached and when it resets.
+The status bar shows how much of each subscription is used, for the Claude, Codex and Grok terminals open in this window. Click it for every limit and its reset time. TX tells you at 90%, when a limit is reached and when it resets. For Grok it also says when pay-as-you-go is on, because work can then go on past the plan at a price.
 
-The numbers come from the CLIs, cost no tokens and change after each answer, so work done outside TX shows up with the next one. Claude reports them only for paid claude.ai plans and through its status line. If you made your own status line, TX leaves it alone and has no numbers for Claude. On Windows the same can happen if TX is installed in a folder with spaces that has no short name.
+The numbers come from the CLIs and cost no tokens. Claude and Codex change after each answer, so work done outside TX shows up with the next one. Grok is asked at most every five minutes while one of its terminals is open. Claude reports them only for paid claude.ai plans and through its status line. If you made your own status line, TX leaves it alone and has no numbers for Claude. On Windows the same can happen if TX is installed in a folder with spaces that has no short name.
 
 While **AIs can talk** is on, TX also acts on a limit:
 
