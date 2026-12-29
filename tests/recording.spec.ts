@@ -1,0 +1,16 @@
+import {expect,test,type Page} from '@playwright/test';
+import {calls,opened,say} from './shell-fixture';
+const toggle=async(page:Page)=>{await page.keyboard.press('Control+Shift+P');await page.keyboard.type('Recording mode');await page.keyboard.press('Enter');};
+/** Text elements of the page, outside terminals, that show one of these words in a visible colour. */
+const shown=(page:Page,words:string[])=>page.evaluate(words=>{const out:string[]=[],walk=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);for(let n=walk.nextNode();n;n=walk.nextNode()){const e=n.parentElement!;if(!words.some(w=>n.textContent!.includes(w))||e.closest('.xterm,script,style,dialog:not([open]),option')||!e.checkVisibility({visibilityProperty:true}))continue;if(!e.getClientRects().length||e.classList.contains('sr-only'))continue;const c=getComputedStyle(e).color;if(!/, 0\)$/.test(c)&&c!=='transparent')out.push(`${e.tagName}.${e.className}#${e.id}: ${n.textContent}`);}return out;},words);
+test('names of projects and accounts are covered in the main window, also in tooltips and Windows',async({page})=>{
+ await opened(page,{recent:['wsl://archlinux/home/me/shop']});await page.keyboard.press('F10');await expect(page.locator('.pane-status').last()).toHaveText('Ready');const words=['fixture','Claude One','Codex Two','shop','main','Claude Two','Codex One'];
+ expect((await shown(page,words)).length).toBeGreaterThan(5);await toggle(page);await expect(page.locator('#recording')).toBeVisible();await expect.poll(()=>shown(page,words)).toEqual([]);
+ await page.locator('#workspace-name').hover();expect(await page.locator('#workspace-name').getAttribute('title')).toBeNull();
+ // A message that arrives later is covered too, and Windows shows none.
+ await page.evaluate(()=>{document.hasFocus=()=>false;});await say(page,0,'\r\nDo you want to proceed?\r\n❯ 1. Yes\r\n');await expect(page.locator('.toast')).toHaveCount(1);expect(await shown(page,words)).toEqual([]);expect(await calls(page,'notify_user')).toEqual([]);
+ await page.locator('#recording').click();await expect(page.locator('#recording')).toBeHidden();expect((await shown(page,words)).length).toBeGreaterThan(5);
+});
+test('it stays on after a restart, from the first moment',async({page})=>{
+ await opened(page);await toggle(page);await page.reload();await expect(page.locator('body')).toHaveAttribute('data-recording','');await expect(page.locator('#recording')).toBeVisible();expect(await shown(page,['shop'])).toEqual([]);
+});

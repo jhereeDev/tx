@@ -34,6 +34,7 @@ import {createCopies} from './copies';
 import {createRace} from './race';
 import {createSecrets} from './secrets';
 import {createBuilds} from './builds';
+import {createRecording} from './recording';
 import {createSite,quoted,siteAddress} from './site';
 import {getCurrentWebview} from '@tauri-apps/api/webview';
 import './style.css';
@@ -345,7 +346,7 @@ function showProject() {
   $('status-project').textContent = root ? name : 'TX'; $('runtime-status').textContent = root.startsWith('wsl://') ? 'WSL · ' + root.slice(6).split('/')[0] : 'Local';
   if (!root) $('status-branch').hidden = true;
   // The title is cosmetic; it must never interrupt opening a project.
-  if (desktop) void Promise.resolve().then(() => getCurrentWindow().setTitle(root ? `${name} — TX` : 'TX')).catch(() => {});
+  if (desktop) void Promise.resolve().then(() => getCurrentWindow().setTitle(root && localStorage.getItem('ax.recording.v1') !== 'on' ? `${name} — TX` : 'TX')).catch(() => {});
 }
 // Reopen the same backend while keeping all editor states and optimistic-save baselines.
 async function reconnectWsl() {
@@ -1301,7 +1302,9 @@ function startNewProject(){
  newProject({near:{distro:wsl?.[1],parent:here.replace(/[\\/][^\\/]*[\\/]?$/,'')},distros:()=>invoke<string[]>('list_wsl_distributions').then(v=>v??[]),pick:async()=>{const p=await open({directory:true,multiple:false,title:'Create the project in'});return typeof p==='string'?p:undefined;},open:(path,note)=>void chooseWorkspace(path).then(()=>{if(note)notice(note,true);})});
 }
 const NOTIFY='ax.notify.v1';
-const notifies=()=>localStorage.getItem(NOTIFY)!=='off';
+const recording=createRecording(()=>showProject());
+/** Windows would show names in them, on top of everything. */
+const notifies=()=>!recording.on()&&localStorage.getItem(NOTIFY)!=='off';
 const resume=createResume({sessions:()=>terminals.sessions(),talks:()=>talk.on(),reading:id=>usage.reading(id),idle:id=>terminals.idle(id),type:(id,text,wanted)=>terminals.deliver(id,text,'Your request to continue',wanted),changed:()=>{board.paint();keepAwake();},
  tell:(text,tone,id)=>{toasts.show({text,tone,action:{label:'Show',run:()=>{layout.toggleTerminal(true);terminals.focus(id);}}});if(desktop&&notifies()&&(away||!document.hasFocus()))void invoke('notify_user',{title:`AI usage · ${projectName(root)}`,body:text}).catch(()=>{});}});
 function goOnLater(id:number){const name=terminals.sessions().find(t=>t.id===id)?.profile.label,why=resume.plan(id);notice(why??`${name} goes on by itself a minute after ${atTime(resume.planned(id)!)}. Keep TX open and do not type there, or it is called off.`,!!why);}
@@ -1383,6 +1386,7 @@ function commands():Command[]{
   {id:'talk',label:`AIs can talk: ${talk.on()?'on':'off'}`,detail:'Let the AIs in this project message each other',group:'AI',icon:'swap',disabled:noProject,run:()=>talk.set(!talk.on())},
   {id:'challenge',label:'Challenge this change…',detail:'Another AI tries to break it, with a failing test as proof',group:'AI',icon:'spark',disabled:noProject,run:()=>challenge.show()},
   {id:'team',label:'Team board and inbox',detail:'Who works on what, and what waits for you',group:'AI',icon:'agents',disabled:noProject,run:()=>board.show()},
+  {id:'recording',label:`Recording mode: ${recording.on()?'on':'off'}`,detail:'Covers account, project and branch names. Not terminals, files or dialogs',group:'View',icon:'split',run:()=>{const next=!recording.on();recording.set(next);if(!next)notice('Names are shown again.');}},
   {id:'builds',label:`Watch the GitHub builds of this project: ${builds.on()?'on':'off'}`,detail:'Offers a failed build to an AI. Needs the GitHub CLI',group:'AI',icon:'branch',disabled:noProject,run:()=>builds.toggle()},
   {id:'secret',label:'Give an AI a secret…',detail:'A key in a private file instead of in the prompt',group:'AI',icon:'file',disabled:noProject,run:()=>secrets.show()},
   {id:'race',label:'One task, several AIs…',detail:'Each works in its own copy. You compare and bring in one',group:'AI',icon:'branch',disabled:noProject,run:()=>race.show()},
