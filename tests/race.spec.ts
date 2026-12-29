@@ -35,3 +35,15 @@ test('compare shows the changes side by side as text, and leads to the copies',a
  await expect(cards.first()).toContainText('1 file, +1 −1');await expect(cards.first().locator('.copy-diff')).toContainText('+<b>new</b>');await expect(cards.last()).toContainText('no changes yet');
  await page.evaluate(()=>{(window as any).copies.pop();});await page.locator('#race-refresh').click();await expect(cards.last()).toContainText('Its copy was removed.');await page.locator('#race-copies').click();await expect(page.locator('#copies-dialog')).toBeVisible();
 });
+test('a quick prompt of the user counts too, also when its work was never seen',async({page})=>{
+ await opened(page);await slow(page);await start(page);await expect.poll(()=>terms(page)).toBe(2);const id=(await calls(page,'start_terminal'))[0].id;await page.locator('.xterm-helper-textarea').first().focus();await page.keyboard.type('something else');await page.keyboard.press('Enter');
+ await say(page,0,BOX);await page.waitForTimeout(4500);expect((await written(page))[id]).not.toContain('coupon');await expect(page.locator('.toast').last()).toContainText('because you sent it something else first');
+});
+test('a copy that is ready only after the project changed opens nothing there and stays with its project',async({page})=>{
+ await opened(page);await page.evaluate(()=>{const w=window as any,t=w.__TAURI_INTERNALS__,real=t.invoke.bind(t);t.invoke=async(c:string,a:any)=>{if(c==='copies'&&a.given.action==='create')await new Promise(r=>{w.finish=r;});return real(c,a);};});
+ await start(page);await expect.poll(()=>page.evaluate(()=>!!(window as any).finish)).toBe(true);
+ // As if another project had been opened behind the dialog.
+ await page.evaluate(()=>{(window as any).pick='C:\\other';document.querySelector<HTMLDialogElement>('#race-dialog')!.close();document.getElementById('close-project')!.click();});await expect(page.locator('#workspace-name')).toContainText('No folder');
+ await page.evaluate(()=>(window as any).finish());await page.waitForTimeout(1500);expect(await calls(page,'start_terminal')).toEqual([]);expect((await calls(page,'copies')).filter((a:any)=>a.given.action==='create').map((a:any)=>a.given.workspaceRoot)).toEqual(['C:\\fixture']);
+ expect(await page.evaluate(()=>Object.keys(JSON.parse(localStorage.getItem('ax.races.v1')??'{}')))).toEqual(['C:\\fixture']);
+});
