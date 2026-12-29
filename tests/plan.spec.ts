@@ -51,3 +51,12 @@ test('a question that appears while TX asks whether the plan still runs is never
  await page.evaluate(id=>{const w=window as any;let asked=0;w.planSend={token:7,session:id,text:'DO IT'};w.onPlan={'plan-take':(p:any)=>{p.rev++;p.steps[0].state='working';p.steps[0].sent='sending';},'plan-live':()=>{if(++asked>1)(Object.values(w.terms)[0] as any).output.onmessage(new TextEncoder().encode('\x1b[2J\x1b[HDo you want to proceed?\r\n❯ 1. Yes\r\n  2. No\r\n').buffer);}};w.plan.stage='running';w.plan.rev++;},ids[0]);
  await expect.poll(()=>typed(page,ids[0]),{timeout:9000}).toContain('DO IT');await page.waitForTimeout(3500);expect((await calls(page,'terminal_write')).filter((a:any)=>a.id===ids[0]).map((a:any)=>a.data)).not.toContain('\r');
 });
+test('a click on Pause right before the Enter leaves the Enter to the user',async({page})=>{
+ await ready(page);const ids=await set(page,'running',[{}]);
+ await page.locator('#plan-open').click();await expect(page.locator('#plan-dialog').getByRole('button',{name:'Pause'})).toBeVisible({timeout:9000});
+ // The third question is the last one before the Enter. The click comes after its answer, while TX reads the screen once more.
+ await page.evaluate(id=>{const w=window as any;let asked=0;w.planSend={token:7,session:id,text:'DO IT'};w.onPlan={'plan-take':(p:any)=>{p.rev++;p.steps[0].state='working';p.steps[0].sent='sending';},'plan-live':()=>{if(++asked!==3)return;(Object.values(w.terms)[0] as any).output.onmessage(new TextEncoder().encode('\x1b[m'.repeat(1_000_000)).buffer);setTimeout(()=>{w.early=!w.calls.some((c:any)=>c.c==='terminal_write'&&c.a?.data==='\r');const b=[...document.querySelectorAll<HTMLButtonElement>('#plan-dialog button')].find(b=>b.textContent==='Pause');w.clicked=!!b;b?.click();});}};},ids[0]);
+ await say(page,0,'\x1b[?2004h\x1b[2J\x1b[H❯ ');
+ await expect.poll(()=>page.evaluate(()=>(window as any).clicked),{timeout:9000}).toBe(true);await page.waitForTimeout(1500);expect(await page.evaluate(()=>(window as any).early)).toBe(true);
+ const sent=(await calls(page,'terminal_write')).filter((a:any)=>a.id===ids[0]).map((a:any)=>a.data);expect(sent.join('')).toContain('DO IT');expect(sent).not.toContain('\r');
+});

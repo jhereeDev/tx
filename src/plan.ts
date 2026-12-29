@@ -8,7 +8,7 @@ type Mate={key:string;session:number;name:string;provider:string;open:boolean};
 type Step={n:number;title:string;detail:string;files:string[];check:string;who:string;reviewer:string|null;state:'todo'|'working'|'review'|'yours'|'done'|'skipped';since:number;sent:Sent;tries:number;back:string;result:null|{summary:string;checks:string;at:number;/** Its files are as they were before. */nothing:boolean};verdict:null|{ok:boolean;findings:string;name:string;current:boolean}};
 type Plan={goal:string;stage:'none'|'asked'|'proposed'|'running'|'paused'|'finished'|'stopped';rev:number;lead:number;asked:Sent;sends:number;most:number;active:number|null;crew:Mate[];steps:Step[];send:null|{token:number;session:number;text:string}};
 type Column='todo'|'working'|'you'|'review'|'done';
-type Hooks={project:()=>string;sessions:()=>Item[];idle:(id:number)=>boolean;limited:(id:number)=>number|undefined;/** Types it and presses Enter, as long as `wanted`. */send:(id:number,text:string,wanted:()=>Promise<boolean>)=>Promise<string>;focus:(id:number)=>void;changed:()=>void;tell:(text:string)=>void;notice:(message:unknown,error?:boolean)=>void};
+type Hooks={project:()=>string;sessions:()=>Item[];idle:(id:number)=>boolean;limited:(id:number)=>number|undefined;/** Types it and presses Enter, as long as `wanted`. */send:(id:number,text:string,wanted:()=>Promise<boolean>,still:()=>boolean)=>Promise<string>;focus:(id:number)=>void;changed:()=>void;tell:(text:string)=>void;notice:(message:unknown,error?:boolean)=>void};
 const NAMES:[Column,string][]=[['todo','To do'],['working','Working'],['you','Needs you'],['review','Review'],['done','Done']];
 /** An AI that is ready this long after it got a step has stopped without handing it in. */
 const QUIET=45_000;
@@ -19,6 +19,8 @@ const plain=(e:unknown)=>String(e).replace(/^Error: /,'');
 export function createPlan(hooks:Hooks){
  const none:Plan={goal:'',stage:'none',rev:0,lead:0,asked:'no',sends:0,most:0,active:null,crew:[],steps:[],send:null};
  let plan=none,shown='',busy=false,sending=false,failed='',stuck:{rev:number;text:string}|undefined,repaint:(()=>void)|undefined,told='';
+ /** Counts what the user clicked here: a click calls off what is being typed at that moment, before TX has answered it. */
+ let clicks=0;
  /** Since when the AI of the active step sits there without work. */
  let quiet:{rev:number;at:number}|undefined;
  const mate=(k:string|null)=>plan.crew.find(m=>m.key===k),here=(m?:Mate)=>m&&hooks.sessions().find(t=>t.id===m.session&&t.running);
@@ -47,8 +49,8 @@ export function createPlan(hooks:Hooks){
  }
  /** Types what TX was given into the terminal, and says whether it went out. */
  async function deliver(send:NonNullable<Plan['send']>){
-  const project=hooks.project();let ok=false;
-  try{ok=await hooks.send(send.session,send.text,async()=>hooks.project()===project&&(await invoke<{send:{live?:boolean}|null}|null>('terminal_board',{project,given:{action:'plan-live',token:send.token}}).catch(()=>null))?.send?.live===true)!=='refused';}
+  const project=hooks.project(),before=clicks;let ok=false;
+  try{ok=await hooks.send(send.session,send.text,async()=>hooks.project()===project&&(await invoke<{send:{live?:boolean}|null}|null>('terminal_board',{project,given:{action:'plan-live',token:send.token}}).catch(()=>null))?.send?.live===true,()=>hooks.project()===project&&clicks===before)!=='refused';}
   finally{if(hooks.project()===project)await ask('sent',{token:send.token,ok}).catch(()=>{/* It shows as unsure, and nothing is sent twice. */});}
   return ok;
  }
@@ -73,7 +75,7 @@ export function createPlan(hooks:Hooks){
  }
  function show(){
   const body=node('div','','plan');let last='',painted='',fresh=false,edits:{rev:number;steps:Step[]}|undefined,dirty=false;
-  const run=async(action:string,given:object={})=>{try{dialog.setError('');const got=await ask(action,{rev:plan.rev,...given});if(got?.send&&!await deliver(got.send)&&action==='ask')throw Error('That AI was not free, so nothing was sent. Try again.');stuck=undefined;await hand();after();return true;}
+  const run=async(action:string,given:object={})=>{if(action!=='view')clicks++;try{dialog.setError('');const got=await ask(action,{rev:plan.rev,...given});if(got?.send&&!await deliver(got.send)&&action==='ask')throw Error('That AI was not free, so nothing was sent. Try again.');stuck=undefined;await hand();after();return true;}
    catch(e){const text=plain(e);await ask('view').catch(()=>{});after();dialog.setError(text.replace(/^CHANGED: /,''));return text.startsWith('CHANGED')?'changed':false;}};
   const open=(m?:Mate)=>{if(!m||!here(m))return;dialog.close();hooks.focus(m.session);};
   const who=(k:string|null)=>{const m=mate(k),e=node('span','','plan-who'),mark=m&&aiIcon(m.provider,14);if(mark)e.append(mark);e.append(m?.name??'Nobody');return e;};

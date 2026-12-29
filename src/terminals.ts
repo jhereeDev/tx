@@ -255,7 +255,7 @@ export function createTerminals(host:HTMLElement,tabs:HTMLElement,hooks:Hooks,se
   * Type a message and send it for the user, who allowed that with "AIs can talk" or asked TX to go on after a limit.
   * `refused`: nothing was typed. `pasted`: it stands in the prompt, and the Enter is left to the user.
   */
- async function deliver(id:number,text:string,what='A message from another AI',wanted:()=>boolean|Promise<boolean>=()=>true):Promise<'refused'|'pasted'|'sent'>{
+ async function deliver(id:number,text:string,what='A message from another AI',wanted:()=>boolean|Promise<boolean>=()=>true,/** The same at this very moment, as far as this window knows. */still:()=>boolean=()=>wanted()!==false):Promise<'refused'|'pasted'|'sent'>{
   const item=items.find(t=>t.id===id),clean=plainText(text);if(!item||item.delivering||!clean.trim()||clean.length>MAX_INPUT-16)return'refused';
   item.delivering=true;
   try{
@@ -269,9 +269,10 @@ export function createTerminals(host:HTMLElement,tabs:HTMLElement,hooks:Hooks,se
    const lost=()=>!!refusal(item)||!!item.draft||item.touched!==touched||item.status==='waiting'||item.status==='working';let stop=false;
    for(let i=0;i<25;i++){await new Promise(done=>setTimeout(done,i?100:400));updateStatus(item);if(!await wanted()){stop=true;break;}if(lost()||item.status==='ready')break;}
    if(!stop&&!await wanted())stop=true;
-   // The screen may have changed during that question. Nothing is waited for between this look and the Enter.
+   // The screen may have changed during that question, or the user called it off. Nothing is waited for between this look
+   // and the Enter.
    if(item.term)await new Promise<void>(done=>item.term!.write('',done));updateStatus(item);
-   if(stop||lost()||item.status!=='ready'){
+   if(stop||!still()||lost()||item.status!=='ready'){
     if(!item.removed&&item.status!=='working')hooks.notice(`${what} is in the prompt of ${name(item)}. Press Enter there to send it.`);return'pasted';}
    own(()=>input(item,'\r'));return'sent';
   }finally{item.delivering=false;}
