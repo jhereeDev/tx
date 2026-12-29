@@ -21,10 +21,13 @@ playwright-report/
 !/docs/DEVELOPMENT.md
 !/docs/TERMINALS.md
 !/docs/VALIDATION.md
+!/docs/FEATURES.md
 /scripts/*
 !/scripts/build-wsl-helper.sh
 !/scripts/build-windows.mjs
 !/scripts/build-windows.test.mjs
+!/scripts/tx-drive.mjs
+!/scripts/tx-drive/
 !/scripts/check-terminal-bridge.py
 !/scripts/generate-notices.py
 /tests/windows/

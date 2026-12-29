@@ -53,6 +53,8 @@ Both use clones of their own, and the commit must be on GitHub. The build stops 
 
 Without that script, The installer is written beneath `src-tauri/target/release/bundle/nsis/`. No signing credentials are included. `npm run dev` by itself is only a browser preview.
 
+To check a change in the real app, build a test app with `--test-app dev.scalelabs.txdrive` and drive it with `npm run drive`; [FEATURES.md](FEATURES.md) explains both.
+
 For side-by-side native testing, pass a Tauri config override with a unique application identifier. Never run a test build against a user's normal app-data identity. Native tests and screenshots should use disposable projects and fake CLI accounts unless a human explicitly opts into real provider requests.
 
 ## Dependency notices
