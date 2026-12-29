@@ -25,7 +25,7 @@ export function createChallenge(button:HTMLButtonElement,hooks:Hooks){
  const latest=()=>list.at(-1);
  function paint(){
   const c=latest(),busy=running&&c;button.disabled=!hooks.project();button.dataset.state=busy?'running':c&&!c.review&&(c.state==='broken'||c.state==='fixed')?c.state:'';
-  button.replaceChildren(uiIcon('spark'),busy?`${c.step||'Starting'}…`:'Challenge');button.title='Let another AI try to break the current change, with a test as proof';
+  const label=document.createElement('span');label.textContent=busy?`${c.step||'Starting'}…`:'Challenge';button.setAttribute('aria-label',label.textContent);button.replaceChildren(uiIcon('spark'),label);button.title='Let another AI try to break the current change, with a test as proof';
  }
  async function load(){
   const own=hooks.project();if(!own)return;const was=running?latest()?.id:'';

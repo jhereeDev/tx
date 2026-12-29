@@ -182,3 +182,12 @@ dialog[open]{animation:rise .14s ease-out}@keyframes rise{from{opacity:0;transfo
 .workbench:is([data-panel=left],[data-panel=right]):not(.terminal-maximized) .terminal-toolbar{height:auto;flex-wrap:wrap;gap:0 10px}
 .workbench:is([data-panel=left],[data-panel=right]):not(.terminal-maximized) .terminal-toolbar>.terminal-tabs{flex:1 0 100%}
 .workbench:is([data-panel=left],[data-panel=right]):not(.terminal-maximized) .terminal-toolbar>.terminal-actions{height:35px;margin-left:auto;max-width:100%}
+/* A label never breaks inside its button. When even the short form does not fit, whole buttons move to a second row. */
+.terminal-actions button{white-space:nowrap;flex-shrink:0}
+#terminal-handoff{display:inline-flex;align-items:center;gap:6px}#terminal-handoff .ui-icon{display:none}
+#profile-menu>span{overflow:hidden;text-overflow:ellipsis}
+.workbench:is([data-panel=left],[data-panel=right]):not(.terminal-maximized) .terminal-toolbar>.terminal-actions{height:auto;min-height:35px;gap:2px;flex-wrap:wrap;justify-content:flex-end}
+.workbench:is([data-panel=left],[data-panel=right]):not(.terminal-maximized) #profile-menu{max-width:100px}
+.workbench:is([data-panel=left],[data-panel=right]):not(.terminal-maximized) #challenge-open>span{display:none}
+.workbench:is([data-panel=left],[data-panel=right]):not(.terminal-maximized) #terminal-handoff>span{display:none}
+.workbench:is([data-panel=left],[data-panel=right]):not(.terminal-maximized) #terminal-handoff .ui-icon{display:inline-block}

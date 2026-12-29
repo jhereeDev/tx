@@ -129,3 +129,8 @@ test('F10 pressed before the folder has opened follows the new project, and does
  await page.evaluate(()=>{(window as any).failOpen=true;(window as any).pick='C:\\gone';});await action(page,'open-workspace');await page.locator('#leave-here').click();await expect(page.locator('#leave-dialog')).toHaveCount(0);await page.keyboard.press('F10');
  await expect(page.locator('#notice')).toContainText('no longer exists');await page.waitForTimeout(300);await expect.poll(()=>calls(page,'start_terminal')).toHaveLength(1);
 });
+test('the project page counts the AIs also when the accounts arrive late or are added there',async({page})=>{
+ await boot(page,{accounts:1});
+ await page.evaluate(()=>{const t=(window as any).__TAURI_INTERNALS__,real=t.invoke.bind(t);t.invoke=async(c:string,a:any)=>{if(c==='agent_accounts_list')await new Promise(r=>setTimeout(r,600));return real(c,a);};});
+ await page.locator('#welcome-open').click();const ais=page.locator('.setup-row',{hasText:'AIs'}).first();await expect(ais).toContainText('1 ready for F10');
+});
