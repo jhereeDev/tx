@@ -98,6 +98,10 @@ One AI at a time works in a copy. Challenge works on the project itself, so brin
 
 Copies separate source files only. They share the Git repository, installed packages, ports and databases.
 
+## Recording mode
+
+**Recording mode** in the command palette puts solid bars over the names of accounts, projects, folders and branches in the main window, and stops Windows notifications. It stays on until you click **Recording mode** in the status bar. **It does not cover terminals, open files, the file tree or dialogs**, so look at those before you record.
+
 ## Failed GitHub builds
 
 **Watch the GitHub builds of this project** in the command palette asks GitHub once a minute whether a build of the open branch failed. It uses your own GitHub CLI (`gh`), which must be installed and signed in where the project is: Windows or WSL. It is off at first. When a build fails, **Give it to an AI…** shows the end of its log and puts it into a prompt. You press Enter. A log can contain text from other people, so look at it first.

@@ -157,6 +157,14 @@ Check: copy card shows branch, files and commit count; its AI terminal carries t
 Traps: copies start from the last commit, not unsaved edits. Commit/Bring in use the exact previewed contents and may reject later changes. Stop its AI before removal. Loss warnings include uncommitted/ignored files; a second Remove can discard them. These are real repository mutations, not disposable UI state.
 Evidence: `src/copies.ts`; `tests/copies.spec.ts`.
 
+## Recording mode
+
+What: cover names while the screen is shared or recorded.
+Reach: palette “Recording mode”; the red `#recording` in the status bar switches it off. It survives a restart.
+Check: `body[data-recording]`; solid bars over project, folder, branch, account and usage names, recent projects, terminal tabs and titles, the notice and toasts, and account names in the Agents and chat panes. The window title is only “TX”, and Windows notifications are off meanwhile.
+Traps: **terminals, open files, the file tree and dialogs are not covered.** Tooltips on covered names are removed until it is off.
+Evidence: `src/recording.ts`; `tests/recording.spec.ts`.
+
 ## Failed GitHub builds
 
 What: notice that a build of the open branch failed on GitHub, and offer the end of its log to an AI.
