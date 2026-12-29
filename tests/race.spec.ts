@@ -61,3 +61,8 @@ test('the comparison keeps showing work that was brought in',async({page})=>{
  await opened(page);await start(page);await expect.poll(()=>terms(page)).toBe(2);await page.evaluate(()=>{const c=(window as any).copies[0];c.files=[];c.won=true;});await command(page,'Compare what several');const cards=page.locator('#race-compare .copy-card');
  await expect(cards.first()).toContainText('1 file, +1 −1');await expect(cards.last()).toContainText('no changes yet');expect((await calls(page,'copies')).filter((a:any)=>a.given.action==='diff'&&a.given.since).map((a:any)=>a.given.since)).toEqual(['base1','base1']);
 });
+test('the task survives a spinner after the question about the folder',async({page})=>{
+ await opened(page);await slow(page);await start(page);await expect.poll(()=>terms(page)).toBe(2);const id=(await calls(page,'start_terminal'))[0].id;await say(page,0,TRUST);await expect(page.locator('.pane-status').first()).toHaveText('Needs you');
+ await page.locator('.xterm-helper-textarea').first().focus();await page.keyboard.press('Enter');await say(page,0,'\x1b[?2004h\x1b[2J\x1b[H✻ Loading…\r\n');await expect(page.locator('.pane-status').first()).toHaveText('Working');await page.waitForTimeout(2200);await say(page,0,BOX);
+ await expect.poll(async()=>(await written(page))[id]??'',{timeout:9000}).toContain('Fix the coupon');
+});
