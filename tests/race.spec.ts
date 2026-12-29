@@ -52,3 +52,8 @@ test('the same task again gets new copies',async({page})=>{
  await start(page);await expect.poll(()=>terms(page)).toBe(2);await start(page);await expect.poll(()=>terms(page)).toBe(4);
  expect((await calls(page,'start_terminal')).map((a:any)=>a.copy)).toEqual(['fix the coupon Claude One','fix the coupon Codex One','fix the coupon 2 Claude One','fix the coupon 2 Codex One']);
 });
+test('a name that is used again does not put new work under the old task',async({page})=>{
+ await opened(page);await start(page);await expect.poll(()=>terms(page)).toBe(2);await page.evaluate(()=>{const w=window as any;w.copies=w.copies.filter((c:any)=>!/Codex/.test(c.name));});
+ await start(page,'Fix the coupon text',['Codex One','Claude Two']);await expect.poll(()=>terms(page)).toBe(4);await command(page,'Compare what several');const cards=page.locator('#race-compare .copy-card');
+ await expect(cards.first()).toContainText('no changes yet');await page.locator('#race-pick').selectOption({label:'Fix the coupon rounding in checkout'});await expect(cards.last()).toContainText('Codex One');await expect(cards.last()).toContainText('Its copy was removed.');await expect(cards.first()).toContainText('no changes yet');
+});
