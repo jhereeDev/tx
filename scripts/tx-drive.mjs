@@ -102,6 +102,7 @@ const commands={
   if(options.project&&options.wsl)stop('Choose --project or --wsl, not both.');
   const real=(options.real??'').split(',').map(x=>x.trim()).filter(Boolean),odd=real.find(x=>!['claude','codex','grok'].includes(x));if(odd)stop(`"${odd}" is not claude, codex or grok.`);
   const wsl=options.wsl&&/^([\w.-]+):(\/.+)$/.exec(options.wsl);if(options.wsl&&!wsl)stop('Write --wsl as <distro>:</linux/folder>.');
+  if(!options.keep)rmSync(join(home,'web'),{recursive:true,force:true});
   if(!options.keep)for(const place of [process.env.APPDATA,process.env.LOCALAPPDATA])if(place)rmSync(join(place,TEST_ID),{recursive:true,force:true});
   mkdirSync(home,{recursive:true});const base=mkdtempSync(join(realpathSync.native(tmpdir()),'tx-drive-'));let project=options.project&&resolve(options.project);
   if(project&&!existsSync(project))stop(`${project} does not exist.`);
@@ -109,7 +110,7 @@ const commands={
   // Stand-ins come first on the path. In WSL the real ones are used, because its path is not ours to change.
   for(const cli of ['claude','codex'])if(!real.includes(cli)){copyFileSync(join(here,'tx-drive','stand-in.cjs'),join(base,'stand-in.cjs'));writeFileSync(join(base,`${cli}.cmd`),`@echo off\r\n"${process.execPath}" "%~dp0stand-in.cjs" ${cli} %*\r\n`);}
   // Without 3D, terminals are drawn as text, which "read" needs.
-  const env={...process.env,TX_DRIVE_LOG:base,WEBVIEW2_USER_DATA_FOLDER:join(base,'web'),WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:`--remote-debugging-port=${PORT} --remote-debugging-address=127.0.0.1 --disable-3d-apis`};
+  const env={...process.env,TX_DRIVE_LOG:base,WEBVIEW2_USER_DATA_FOLDER:join(home,'web'),WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:`--remote-debugging-port=${PORT} --remote-debugging-address=127.0.0.1 --disable-3d-apis`};
   const key=Object.keys(env).find(k=>k.toUpperCase()==='PATH')??'PATH';env[key]=`${base};${env[key]??''}`;
   const child=spawn(app,wsl?[]:['--open',project],{env,detached:true,stdio:'ignore'});child.unref();
   if(!child.pid)stop('The app did not start.');
