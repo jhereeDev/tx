@@ -7,7 +7,6 @@ use crate::terminal_bridge::{self as bridge, Config};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{collections::HashMap, fs, io::{Read, Seek, SeekFrom}, path::{Path, PathBuf}, sync::Mutex};
-#[cfg(not(test))]
 use std::{process::{Command, Stdio}, time::{Duration, Instant}};
 
 /// One limit and when the CLI got its number. `extra`: work goes on past 100, on bought credits.
@@ -263,6 +262,46 @@ fn grok_parse(text: &str, now: u64) -> Option<(Reading, String, Option<String>)>
     let window = Window { minutes, used, resets, at: now, extra: pay.is_some() };
     Some((Reading { windows: vec![window], refusal: None, cut: false }, plan, pay))
 }
+/// Readers that still wait for a program to close its output.
+#[cfg_attr(all(test, windows), allow(dead_code))]
+static READERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// What a short command prints. At the deadline it ends together with everything it started, so nothing keeps the output open.
+#[cfg_attr(all(test, windows), allow(dead_code))]
+fn bounded(mut command: Command, wait: Duration, most: u64) -> Option<Vec<u8>> {
+    use std::sync::atomic::Ordering::SeqCst;
+    // Whatever still got away from that is not joined by more.
+    if READERS.load(SeqCst) >= 3 { return None; }
+    #[cfg(unix)] { use std::os::unix::process::CommandExt; command.process_group(0); }
+    let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+    #[cfg(windows)]
+    let Ok(job) = crate::terminal::WindowsJob::attach(child.id()) else { let _ = child.kill(); let _ = child.wait(); return None };
+    let stdout = child.stdout.take()?;
+    let (give, got) = std::sync::mpsc::channel();
+    READERS.fetch_add(1, SeqCst);
+    std::thread::spawn(move || {
+        let mut bytes = vec![];
+        let done = stdout.take(most + 1).read_to_end(&mut bytes).is_ok();
+        READERS.fetch_sub(1, SeqCst);
+        let _ = give.send(done.then_some(bytes));
+    });
+    let started = Instant::now();
+    let bytes = got.recv_timeout(wait).ok().flatten();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) if bytes.is_some() && started.elapsed() < wait => std::thread::sleep(Duration::from_millis(20)),
+            _ => break None,
+        }
+    };
+    if bytes.is_none() || status.is_none() {
+        #[cfg(windows)] { let _ = job.terminate(); }
+        #[cfg(unix)] unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL); }
+        let _ = child.kill();
+        let _ = child.wait();
+        return None;
+    }
+    status.filter(|s| s.success()).and(bytes).filter(|b| b.len() as u64 <= most)
+}
 fn grok_ask(home: &Path, workspace: &Path) -> Option<String> {
     #[cfg(test)]
     { let _ = (home, workspace); return TEST_GROK.lock().ok()?.clone(); }
@@ -278,23 +317,7 @@ fn grok_ask(home: &Path, workspace: &Path) -> Option<String> {
         command.env("GROK_HOME", home);
         // Without this a black window would flash every five minutes.
         #[cfg(windows)] { use std::os::windows::process::CommandExt; command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW); }
-        let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
-        let stdout = child.stdout.take()?;
-        // Read beside the wait: a program that the CLI left behind can hold this open after the CLI has ended.
-        let (give, got) = std::sync::mpsc::channel();
-        std::thread::spawn(move || { let mut bytes = vec![]; let done = stdout.take(GROK_OUT + 1).read_to_end(&mut bytes).is_ok(); let _ = give.send(done.then_some(bytes)); });
-        let started = Instant::now();
-        let bytes = got.recv_timeout(GROK_WAIT).ok().flatten();
-        let status = loop {
-            match child.try_wait() {
-                Ok(Some(status)) => break Some(status),
-                Ok(None) if bytes.is_some() && started.elapsed() < GROK_WAIT => std::thread::sleep(Duration::from_millis(20)),
-                _ => { let _ = child.kill(); let _ = child.wait(); break None; }
-            }
-        };
-        if !status?.success() { return None; }
-        let bytes = bytes?;
-        if bytes.len() as u64 > GROK_OUT { return None; }
+        let bytes = bounded(command, GROK_WAIT, GROK_OUT)?;
         String::from_utf8(bytes).ok()
     }
 }
@@ -370,6 +393,18 @@ fn short(path: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    #[test]
+    fn a_command_ends_with_what_it_left_behind() {
+        let sh = |text: &str| { let mut c = Command::new("sh"); c.args(["-c", text]); c };
+        assert_eq!(bounded(sh("echo ok"), Duration::from_secs(5), 100).unwrap(), b"ok\n");
+        assert!(bounded(sh("exit 3"), Duration::from_secs(5), 100).is_none());
+        let started = Instant::now();
+        assert!(bounded(sh("sleep 30 & echo early"), Duration::from_millis(300), 100).is_none());
+        for _ in 0..100 { if READERS.load(std::sync::atomic::Ordering::SeqCst) == 0 { break; } std::thread::sleep(Duration::from_millis(20)); }
+        assert_eq!(READERS.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
     fn w(at: u64, minutes: u64, used: f64, resets: u64) -> Window { Window { minutes, used, resets, at, extra: false } }
     fn r(windows: Vec<Window>, refused: Option<u64>) -> Reading { Reading { refusal: refused.map(|at| Refusal { at, named: None, before: windows.clone() }), windows, cut: refused.is_some() } }
     fn until(all: &[&Reading], now: u64) -> Option<u64> { together(all, now).1 }

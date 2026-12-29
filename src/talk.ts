@@ -6,7 +6,7 @@ type Message={id:number;exchange:number;number:number;from:string;to:string;text
 type View={on:boolean;limit:number;messages:Message[];take?:{ids:number[];text:string}|null};
 const stateLabel:Record<Message['state'],string>={waiting:'Waiting',sending:'Sending',delivered:'Delivered',cancelled:'Cancelled',failed:'Not delivered'};
 /** The "AIs can talk" switch of this project window. Off until the user switches it on; then it stays on for every project. */
-export function createTalk(toggle:HTMLButtonElement,log:HTMLButtonElement,hooks:{/** The user switched it, which counts for every project until the next time. */chosen?:(on:boolean)=>void;project:()=>string;ready:()=>boolean;sessions:()=>Item[];notice:(message:unknown,error?:boolean)=>void;/** Messages wait for a prompt of the user in this terminal. */needsUser?:(text:string,session:number)=>void;/** That AI is idle with an empty message box. */idle?:(session:number)=>boolean;/** Type a message there and send it. */type?:(session:number,text:string,wanted:()=>boolean)=>Promise<boolean>}){
+export function createTalk(toggle:HTMLButtonElement,log:HTMLButtonElement,hooks:{/** The user switched it, which counts for every project until the next time. */chosen?:(on:boolean)=>void;/** What was chosen last, in any window. */wanted?:()=>boolean;project:()=>string;ready:()=>boolean;sessions:()=>Item[];notice:(message:unknown,error?:boolean)=>void;/** Messages wait for a prompt of the user in this terminal. */needsUser?:(text:string,session:number)=>void;/** That AI is idle with an empty message box. */idle?:(session:number)=>boolean;/** Type a message there and send it. */type?:(session:number,text:string,wanted:()=>boolean)=>Promise<boolean>}){
  const typing=new Set<number>(),blocked=new Map<number,number>();
  const told=new Set<number>();
  let on=false,limit=6,messages:Message[]=[],timer:ReturnType<typeof setTimeout>|undefined,chain:Promise<void>=Promise.resolve(),generation=0,/** Off was asked for, and counts at once: the backend confirms it later. */stopping=false,stops=0,repaint:(()=>void)|undefined;
@@ -54,12 +54,14 @@ export function createTalk(toggle:HTMLButtonElement,log:HTMLButtonElement,hooks:
   };
   const result=chain.then(run);chain=result.then(()=>{},()=>{});return result;
  }
- function schedule(){clearTimeout(timer);if(on)timer=setTimeout(()=>void sync().catch(e=>hooks.notice(`AIs stopped talking: ${e}`,true)).finally(schedule),1000);}
- async function set(next:boolean){
+ function schedule(){clearTimeout(timer);if(on)timer=setTimeout(()=>void (hooks.wanted?.()===false?follow():sync()).catch(e=>hooks.notice(`AIs stopped talking: ${e}`,true)).finally(schedule),1000);}
+ /** The choice was made in another window, so it is applied here and not written again. */
+ async function follow(){const next=hooks.wanted?.();if(next!==undefined&&next!==(on&&!stopping))await set(next,false);}
+ async function set(next:boolean,choice=true){
   if(next&&!hooks.ready())return;
-  hooks.chosen?.(next);
+  if(choice)hooks.chosen?.(next);
   stopping=!next;if(!next)stops++;
-  try{await sync(next);if(on===next)hooks.notice(on?`Your AIs can message each other now, up to ${limit} messages for each thing you ask. An idle AI starts on a message by itself.`:'AIs can no longer message each other.');}catch(e){hooks.notice(e,true);}
+  try{await sync(next);if(on===next)hooks.notice(on?`Your AIs can message each other now, up to ${limit} messages for each thing you ask. An idle AI starts on a message by itself.`:'AIs can no longer message each other.');}catch(e){if(next&&choice)hooks.chosen?.(false);hooks.notice(e,true);}
   schedule();
  }
  toggle.onclick=()=>void set(!on);
@@ -81,5 +83,5 @@ export function createTalk(toggle:HTMLButtonElement,log:HTMLButtonElement,hooks:
  paint();
  return {paint,on:()=>on,set,
   /** Before the project changes. */
-  async leave(){const was=on;stopping=true;stops++;if(was)await sync(false).catch(()=>{});generation++;on=false;stopping=false;messages=[];clearTimeout(timer);paint();}};
+  follow,async leave(){const was=on;stopping=true;stops++;if(was)await sync(false).catch(()=>{});generation++;on=false;stopping=false;messages=[];clearTimeout(timer);paint();}};
 }

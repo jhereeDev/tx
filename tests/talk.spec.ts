@@ -125,3 +125,13 @@ test('switching off or leaving stops a typed message at once, also when the answ
   await page.waitForTimeout(2600);expect(await written(),end).not.toContain('\r');
  }
 });
+test('the switch stays on for every project, and another window can turn it off here too',async({page})=>{
+ await opened(page,{accounts:1});await page.keyboard.press('F10');await expect(page.locator('.pane-status')).toHaveText('Ready');const toggle=page.locator('#talk-toggle'),kept=()=>page.evaluate(()=>localStorage.getItem('ax.talk.always'));
+ await toggle.click();await expect(toggle).toHaveText('AIs can talk: on');expect(await kept()).toBe('on');
+ // What the browser tells a window when another one changed the setting.
+ const other=(value:string|null)=>page.evaluate(v=>{if(v)localStorage.setItem('ax.talk.always',v);else localStorage.removeItem('ax.talk.always');dispatchEvent(new StorageEvent('storage',{key:'ax.talk.always',newValue:v}));},value);
+ await other(null);await expect(toggle).toHaveText('AIs can talk');expect((await given(page)).at(-1).on).toBe(false);expect(await kept()).toBeNull();
+ await other('on');await expect(toggle).toHaveText('AIs can talk: on');
+ // Also without the event, within a second.
+ await page.evaluate(()=>localStorage.removeItem('ax.talk.always'));await expect(toggle).toHaveText('AIs can talk',{timeout:4000});expect((await given(page)).at(-1).on).toBe(false);
+});

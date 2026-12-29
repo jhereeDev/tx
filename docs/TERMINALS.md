@@ -125,7 +125,7 @@ The menus work as in VS Code. Shift+F10 or the menu key opens them too.
 - **Explorer:** New File, New Folder, Open, Reveal in File Explorer (Shift+Alt+R), Open in Integrated Terminal, Cut, Copy, Paste (Ctrl+X, C, V), Copy Path (Shift+Alt+C), Copy Relative Path, Rename (F2) and Delete (Del).
 - **Editor tabs:** Close, Close Others, Close to the Right, Close All, Copy Path.
 
-Text you select in a terminal is copied at once. Claude draws its own selection and asks TX to copy it. TX accepts that only within two seconds after you selected something or pressed Ctrl+C in that terminal, so other output cannot replace your clipboard. A terminal can never read it.
+Text you select in a terminal is copied at once. Claude draws its own selection and asks TX to copy it. TX does that at once only for text in the rows you just marked, once for each selection. Something else that a program wants to copy right after a selection or Enter, such as Claude's `/copy`, is shown to you first with a Copy button. At any other time it is ignored. A terminal can never read your clipboard.
 
 Cut, Copy and Paste work inside the open project, not with File Explorer. A copy never replaces a file: it becomes `name copy.ts`. TX does not copy links, a `.git` folder, or more than 20,000 entries or 1 GB at once. Delete moves to the project's `.lean-ide-trash` folder. Rename, Cut and Delete need saved files. There is no Open to the Side yet, because TX has one editor.
 

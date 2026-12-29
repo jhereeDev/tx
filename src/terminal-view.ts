@@ -23,7 +23,7 @@ async function accelerate(terminal: Terminal) {
   } catch { terminal.element?.setAttribute('data-renderer', 'dom'); }
 }
 
-export function createTerminal(parent: HTMLElement, notice: (message: string) => void, buildNumber: number | null, confirmPaste: (message: string) => Promise<boolean> = async () => false, scrollback = 3000, picture?: (file: File) => void, canPaste:()=>boolean=()=>parent.isConnected) {
+export function createTerminal(parent: HTMLElement, notice: (message: string) => void, buildNumber: number | null, confirmPaste: (message: string) => Promise<boolean> = async () => false, scrollback = 3000, picture?: (file: File) => void, canPaste:()=>boolean=()=>parent.isConnected, /** A program wants to copy something the user did not select. */ offer?: (text: string) => void) {
   const terminal = new Terminal({
     cursorBlink: true, cursorInactiveStyle: 'outline', scrollback, allowProposedApi: false, smoothScrollDuration: matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 110,
     fontFamily: '"MesloLGL Nerd Font Mono", "CaskaydiaCove Nerd Font Mono", "Cascadia Mono", Consolas, "Liberation Mono", monospace', fontSize: 13.5, lineHeight: 1.15,
@@ -32,30 +32,41 @@ export function createTerminal(parent: HTMLElement, notice: (message: string) =>
   });
   const fit = new FitAddon(); terminal.loadAddon(fit); terminal.open(parent); void accelerate(terminal);
   const search = new SearchAddon(); terminal.loadAddon(search); const find = createFind(parent.parentElement ?? parent, terminal, search);
-  // Selected text is copied at once. A CLI that draws its own selection (Claude) asks for it through OSC 52, and
-  // output may write the clipboard only just after the user selected or copied in this very terminal. Reading it is never answered.
-  let selectedAt = -Infinity;
+  // Selected text is copied at once. A CLI that draws its own selection (Claude) asks for it through OSC 52. That is trusted
+  // only for text that stood in the rows the user just marked, once. Anything else it wants to copy right after a key or a
+  // selection is shown to the user first, and at any other time it is ignored. Reading the clipboard is never answered.
+  let armed = -Infinity, asked = -Infinity, marked = '', lastClick = -Infinity;
+  const packed = (text: string) => text.replace(/\s+/g, '');
   const copy = (text: string) => void navigator.clipboard.writeText(text).catch(() => notice('Clipboard copy was unavailable.'));
+  const rowAt = (y: number) => { const screen = parent.querySelector('.xterm-screen')?.getBoundingClientRect(); return screen?.height ? Math.max(0, Math.min(terminal.rows - 1, Math.floor((y - screen.top) / screen.height * terminal.rows))) : 0; };
   parent.addEventListener('pointerdown', down => {
     if (down.button !== 0) return;
+    marked = ''; armed = -Infinity;
     window.addEventListener('pointerup', up => {
       const moved = Math.hypot(up.clientX - down.clientX, up.clientY - down.clientY) > 4, again = performance.now() - lastClick < 500; lastClick = performance.now();
       if (!moved && !again) return;
-      selectedAt = performance.now(); setTimeout(() => { if (parent.isConnected && terminal.hasSelection()) copy(terminal.getSelection()); });
+      const from = rowAt(Math.min(down.clientY, up.clientY)), to = rowAt(Math.max(down.clientY, up.clientY)), buffer = terminal.buffer.active;
+      for (let row = from; row <= to; row++) marked += packed(buffer.getLine(buffer.viewportY + row)?.translateToString(true) ?? '');
+      armed = performance.now(); setTimeout(() => { if (parent.isConnected && terminal.hasSelection()) copy(terminal.getSelection()); });
     }, { once: true, capture: true });
   }, true);
-  let lastClick = -Infinity;
   terminal.parser.registerOscHandler(52, data => {
-    const encoded = data.slice(data.indexOf(';') + 1);
-    if (performance.now() - selectedAt > 2000 || !document.hasFocus() || !encoded || encoded === '?' || encoded.length > 1400000) return true;
-    try { const text = new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(atob(encoded), c => c.charCodeAt(0))); if (text) copy(text); } catch { /* Not text: nothing is copied. */ }
+    const encoded = data.slice(data.indexOf(';') + 1), now = performance.now(), selected = now - armed < 2000;
+    if (!selected && now - asked > 2000 || !document.hasFocus() || !encoded || encoded === '?' || encoded.length > 1400000) return true;
+    armed = asked = -Infinity;
+    try {
+      const text = new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(atob(encoded), c => c.charCodeAt(0)));
+      if (!text.trim()) return true;
+      if (selected && text.split('\n').every(line => marked.includes(packed(line)))) copy(text); else offer?.(text);
+    } catch { /* Not text: nothing is copied. */ }
     return true;
   });
   terminal.attachCustomKeyEventHandler(event => {
     if (event.type !== 'keydown' || event.isComposing || event.getModifierState('AltGraph')) return true;
     if (event.ctrlKey && event.key.toLowerCase() === 'v') return false; // Let the browser deliver a real paste event.
     if (event.ctrlKey && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'f') { event.preventDefault(); find.open(); return false; }
-    if (event.ctrlKey && event.key.toLowerCase() === 'c') selectedAt = performance.now();
+    if (event.ctrlKey && event.key.toLowerCase() === 'c' && marked) armed = performance.now();
+    if (event.key === 'Enter') asked = performance.now(); // For example Claude's /copy.
     if (event.ctrlKey && event.key.toLowerCase() === 'c' && terminal.hasSelection()) {
       event.preventDefault();
       void navigator.clipboard.writeText(terminal.getSelection()).catch(() => notice('Clipboard copy was unavailable.'));
