@@ -3,7 +3,9 @@ import type {Item} from './terminals';
 /** Which AIs there are and what each one does, the one that needs the user first. Tabs and panes stay where they are. */
 const WORDS:Record<string,string>={starting:'Starting',working:'Working',waiting:'Needs you',ready:'Ready',unknown:'Open',exited:'Stopped'};
 /** The CLI names its task in the title, behind a spinner or a mark. Its own name alone says nothing. */
-export function task(title:string,name:string){const text=title.replace(/^[^\p{L}\p{N}]+/u,'').trim();return /^(claude( code)?|codex|grok|.*[\\/].*)$/i.test(text)||text.toLowerCase()===name.toLowerCase()?'':text;}
+export function task(title:string,name:string){
+ // Codex writes `project | id of its conversation`. Neither says what it does.
+ const parts=title.replace(/^[^\p{L}\p{N}]+/u,'').trim().split(' | '),rest=parts.filter(p=>!/^[0-9a-f]{8}-[0-9a-f-]*(\.{3}|…)?$/i.test(p)),text=rest.length<parts.length&&rest.length<2?'':rest.join(' | ');return /^(claude( code)?|codex|grok|.*[\\/].*)$/i.test(text)||text.toLowerCase()===name.toLowerCase()?'':text;}
 export function createAiList(host:HTMLElement,hooks:{sessions:()=>Item[];active:()=>number|undefined;show:(id:number)=>void}){
  let last='';
  function paint(){

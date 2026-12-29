@@ -32,21 +32,37 @@ export function createTerminal(parent: HTMLElement, notice: (message: string) =>
   });
   const fit = new FitAddon(); terminal.loadAddon(fit); terminal.open(parent); void accelerate(terminal);
   const search = new SearchAddon(); terminal.loadAddon(search); const find = createFind(parent.parentElement ?? parent, terminal, search);
-  // Selected text is copied at once. A CLI that draws its own selection (Claude) asks for it through OSC 52. That is trusted
-  // only for text that stood in the rows the user just marked, once. Anything else it wants to copy right after a key or a
-  // selection is shown to the user first, and at any other time it is ignored. Reading the clipboard is never answered.
-  let armed = -Infinity, asked = -Infinity, marked = '', lastClick = -Infinity;
+  // Selected text is copied at once. A CLI that draws its own selection (Claude) asks for it through OSC 52. TX copies that
+  // without a question only when it is, letter for letter, what stood between the two ends of the mouse's way, once per
+  // selection. Anything else it wants to copy right after a key or a selection is shown to the user first, and at any other
+  // time it is ignored. Reading the clipboard is never answered.
+  let armed = -Infinity, asked = -Infinity, lastClick = -Infinity, marked: ((text: string) => boolean) | undefined;
   const packed = (text: string) => text.replace(/\s+/g, '');
   const copy = (text: string) => void navigator.clipboard.writeText(text).catch(() => notice('Clipboard copy was unavailable.'));
-  const rowAt = (y: number) => { const screen = parent.querySelector('.xterm-screen')?.getBoundingClientRect(); return screen?.height ? Math.max(0, Math.min(terminal.rows - 1, Math.floor((y - screen.top) / screen.height * terminal.rows))) : 0; };
+  const cellAt = (event: PointerEvent) => {
+    const screen = parent.querySelector('.xterm-screen')?.getBoundingClientRect(); if (!screen?.height || !screen.width) return { row: 0, column: 0 };
+    const at = (part: number, all: number) => Math.max(0, Math.min(all - 1, Math.floor(part * all)));
+    return { row: at((event.clientY - screen.top) / screen.height, terminal.rows), column: at((event.clientX - screen.left) / screen.width, terminal.cols) };
+  };
+  /** What the user saw between two cells. CLIs differ by one cell at the ends, and in blanks and line breaks. */
+  function between(a: { row: number; column: number }, b: { row: number; column: number }) {
+    const [from, to] = a.row < b.row || a.row === b.row && a.column <= b.column ? [a, b] : [b, a], buffer = terminal.buffer.active, seen = new Set<string>();
+    for (const first of [-1, 0, 1]) for (const last of [0, 1, 2]) {
+      let text = '';
+      for (let row = from.row; row <= to.row; row++) text += buffer.getLine(buffer.viewportY + row)?.translateToString(true, row === from.row ? Math.max(0, from.column + first) : 0, row === to.row ? Math.max(0, to.column + last) : terminal.cols) ?? '';
+      seen.add(packed(text));
+    }
+    const breaks = to.row - from.row;
+    // A line break more than the user saw could run a command where the text is pasted.
+    return (text: string) => seen.has(packed(text)) && !/[^\P{Cc}\n\t]/u.test(text.replace(/\r\n/g, '\n')) && (text.trim().match(/\n/g)?.length ?? 0) <= breaks;
+  }
   parent.addEventListener('pointerdown', down => {
     if (down.button !== 0) return;
-    marked = ''; armed = -Infinity;
+    marked = undefined; armed = -Infinity; const start = cellAt(down);
     window.addEventListener('pointerup', up => {
       const moved = Math.hypot(up.clientX - down.clientX, up.clientY - down.clientY) > 4, again = performance.now() - lastClick < 500; lastClick = performance.now();
       if (!moved && !again) return;
-      const from = rowAt(Math.min(down.clientY, up.clientY)), to = rowAt(Math.max(down.clientY, up.clientY)), buffer = terminal.buffer.active;
-      for (let row = from; row <= to; row++) marked += packed(buffer.getLine(buffer.viewportY + row)?.translateToString(true) ?? '');
+      if (moved) marked = between(start, cellAt(up));
       armed = performance.now(); setTimeout(() => { if (parent.isConnected && terminal.hasSelection()) copy(terminal.getSelection()); });
     }, { once: true, capture: true });
   }, true);
@@ -57,7 +73,7 @@ export function createTerminal(parent: HTMLElement, notice: (message: string) =>
     try {
       const text = new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(atob(encoded), c => c.charCodeAt(0)));
       if (!text.trim()) return true;
-      if (selected && text.split('\n').every(line => marked.includes(packed(line)))) copy(text); else offer?.(text);
+      if (selected && marked?.(text)) copy(text); else offer?.(text);
     } catch { /* Not text: nothing is copied. */ }
     return true;
   });

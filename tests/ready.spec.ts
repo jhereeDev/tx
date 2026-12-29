@@ -1,5 +1,5 @@
 import {test,expect} from '@playwright/test';
-import {boot,calls,opened} from './shell-fixture';
+import {boot,calls,opened,say} from './shell-fixture';
 import {account} from './actions';
 const status=(page:any,index:number)=>page.locator('.terminal-pane').nth(index).locator('.pane-status');
 const end=(page:any,index:number,code=0)=>page.evaluate(({index,code}:any)=>{const w=window as any;(Object.values(w.terms)[index] as any).lifecycle.onmessage({kind:'closed',exit_code:code});},{index,code});
@@ -96,4 +96,9 @@ test('a conversation open elsewhere is reported once',async({page})=>{
  await opened(page,{accounts:3});await page.evaluate(()=>{(window as any).conflict=true;localStorage.setItem('ax.launch.v1','["account:x1"]');});await page.keyboard.press('F10');await expect(status(page,0)).toHaveText('Ready');
  for(const n of ['c','d'])await page.evaluate(n=>{const w=window as any;(Object.values(w.terms)[0] as any).output.onmessage(new TextEncoder().encode(`\x1b]0;01a2bb0${n}-dd2c-70c1-83f7-60d2e...\x07`).buffer);},n);
  await expect(page.getByText(/also open in another terminal/)).toHaveCount(1);
+});
+test('the list of AIs shows the task from the title, never the id of a conversation',async({page})=>{
+ await opened(page,{accounts:3});await page.keyboard.press('F10');await expect(page.locator('.pane-status')).toHaveCount(3);const row=(name:string)=>page.locator('.ai-row',{hasText:name}).locator('small');
+ await say(page,0,'\x1b]0;✳ Fix the cart total\x07');await expect(row('Claude One')).toHaveText('Fix the cart total');
+ await say(page,2,'\x1b]0;project | 6970828c-8a93-4ad6-8b71-b36434b7...\x07');await page.waitForTimeout(800);await expect(row('Codex One')).toHaveText('Ready');
 });
