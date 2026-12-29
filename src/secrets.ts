@@ -9,16 +9,16 @@ export function createSecrets(hooks:Hooks){
  const call=<T>(given:object)=>invoke<T>('secret',{project:hooks.project(),given});
  function show(){
   const open=hooks.sessions().filter(t=>t.running);if(!open.length){hooks.notice('Open an AI first, then give it the secret.',true);return;}
-  const body=document.createElement('div'),name=labelledInput('Name',{id:'secret-name',placeholder:'STRIPE_KEY'}),value=labelledInput('Value',{id:'secret-value',type:'password'}),who=document.createElement('label'),pick=document.createElement('select'),caption=document.createElement('span');
-  value.input.autocomplete='new-password';who.className='ax-field';caption.textContent='For';pick.id='secret-to';pick.append(...open.map(t=>new Option(t.displayName??t.profile.label,String(t.id),false,t.id===hooks.active())));who.append(caption,pick);body.append(name.field,value.field,who);
+  const body=document.createElement('div'),name=labelledInput('Name',{id:'secret-name',placeholder:'STRIPE_KEY'}),value=document.createElement('label'),secret=document.createElement('textarea'),who=document.createElement('label'),pick=document.createElement('select'),caption=document.createElement('span');
+  /* A password field would drop the line breaks of a private key. The style shows dots instead of the text. */value.className='ax-field';value.append(Object.assign(document.createElement('span'),{textContent:'Value'}),secret);secret.id='secret-value';secret.rows=3;secret.autocomplete='off';secret.spellcheck=false;secret.setAttribute('autocorrect','off');secret.setAttribute('autocapitalize','off');who.className='ax-field';caption.textContent='For';pick.id='secret-to';pick.append(...open.map(t=>new Option(t.displayName??t.profile.label,String(t.id),false,t.id===hooks.active())));who.append(caption,pick);body.append(name.field,value,who);
   const dialog=createDialog({id:'secret-dialog',title:'Give an AI a secret',description:'TX puts the value into a file in its own data folder and only its path into the prompt. The AI can read that file, so what it reads goes to its provider like anything else. TX deletes the file when you close the project, with the button below, or after a day, as soon as TX has this project open.',body,actions:[
    {id:'secret-forget',label:'Delete all secret files',run:async()=>{await call({forget:true});hooks.notice('All secret files of this project are deleted.');}},{id:'secret-cancel',label:'Cancel',cancel:true},
    {id:'secret-give',label:'Put it in the prompt',variant:'primary',run:async()=>{
-    const id=Number(pick.value),called=name.input.value.trim();if(!called)throw Error('Give the secret a name.');if(!value.input.value)throw Error('Enter the value.');
-    const {path}=await call<{path:string}>({name:called,value:value.input.value});value.input.value='';
+    const id=Number(pick.value),called=name.input.value.trim();if(!called)throw Error('Give the secret a name.');if(!secret.value)throw Error('Enter the value.');
+    const {path}=await call<{path:string}>({name:called,value:secret.value});secret.value='';
     // The dialog has to be gone before the terminal can take the text.
     setTimeout(()=>void hooks.send(id,words(called,path),'The path of the secret is in the prompt. Say what it is for, then press Enter.'));
-   }}],onClose:()=>{value.input.value='';dialog.destroy();}});
+   }}],onClose:()=>{secret.value='';dialog.destroy();}});
   dialog.open(name.input);
  }
  return {show,/** Deletes what is older than a day: whenever a project opens, and every hour. */sweep:()=>{if(hooks.project())void call({sweep:true}).catch(()=>{});},/** Before the project closes. */forget:()=>hooks.project()?call({forget:true}).catch(e=>hooks.notice(e,true)):Promise.resolve()};
