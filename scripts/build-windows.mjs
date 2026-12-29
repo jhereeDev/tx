@@ -73,7 +73,7 @@ if(!given.helper)fail('--helper is missing.','In WSL, at the same commit: bash s
 if(!existsSync(given.helper))fail(`${given.helper} does not exist.`);
 const linux=readFileSync(given.helper);
 if(linux.subarray(0,4).toString('latin1')!=='\x7fELF')fail(`${given.helper} is not a Linux program.`);
-const at=linux.indexOf('tx-commit:'),found=at<0?'':/^tx-commit:[0-9a-z]*(\+changes)?/.exec(linux.subarray(at,at+80).toString('latin1'))?.[0]??'';
+const at=linux.indexOf('tx-commit:'),found=at<0?'':/^tx-commit:(?:none|[0-9a-f]{40}(?:\+changes)?)/.exec(linux.subarray(at,at+80).toString('latin1'))?.[0]??'';
 if(!linux.includes(stamp)||linux.includes(`${stamp}+changes`))fail(`the helper is from ${found.replace('tx-commit:','')||'an unknown source'}, not from ${commit}.`,'In WSL, at that commit and without changes: bash scripts/build-wsl-helper.sh');
 mkdirSync(join(tree,'src-tauri','resources'),{recursive:true});copyFileSync(given.helper,helper);
 say('Helper is from the same commit');
