@@ -17,6 +17,8 @@ const QUESTIONS: usize = 5;
 const NEAR: f64 = 90.0;
 /// Below this an AI can still take over work.
 const ROOM: f64 = 80.0;
+/// How old a number may be to promise room.
+const FRESH: u64 = 6 * 3600;
 
 #[derive(Default, Serialize, Deserialize)]
 struct Board { workspace: PathBuf, #[serde(default)] goal: String, #[serde(default)] revision: u64, #[serde(default)] next: u64, #[serde(default)] tasks: Vec<Task>, #[serde(default)] questions: Vec<Question>, /** Limits the user has dismissed the warning for, until they reset. */ #[serde(default)] warned: Vec<Warned> }
@@ -224,7 +226,8 @@ pub fn call(base: &Path, config: &Config, name: &str, args: &Value) -> Result<St
 const TAKEN: &str = "The user took this task from you. Do not work on it any more.";
 /// Limits that are nearly used up, each with the AIs that surely have room, the freest first. What is not known is not room.
 fn near(known: &[Known], warned: &[Warned], now: u64) -> Vec<Value> {
-    let used = |k: &Known| talk::fullest(&k.windows, now).map(|w| w.used);
+    // An older number says how much was left then, not that there is room now.
+    let used = |k: &Known| talk::fullest(&k.windows, now).filter(|w| w.at + FRESH > now).map(|w| w.used);
     let mut free: Vec<_> = known.iter().filter(|k| k.until.is_none()).filter_map(|k| Some((used(k)?, k))).filter(|(u, _)| *u < ROOM).collect();
     free.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.id.cmp(&b.1.id)));
     let mut logins: Vec<&Known> = vec![];
@@ -283,7 +286,7 @@ pub fn user(base: &Path, workspace: &Path, given: &Value) -> Result<Value, Strin
     // Without the switch it learns this from the board, when it next looks or reports there.
     if let Some((old, to)) = lost.and_then(|(old, to)| Some((bridge::config(base, old)?, to))) {
         let left = to.map_or(String::new(), |to| format!(" {to} has it now. If your changes are half done, tell {to} with message_ai what is left."));
-        talk::tell(&old, format!("The user took task {} of the team board from you. Do not work on it any more.{left}", given["id"]));
+        talk::tell(&old, format!("The user took task {} of the team board from you. Before you do anything more on it, look at team_board: unless it says that the task is yours again, leave it.{left}", given["id"]));
     }
     Ok(shown)
 }

@@ -26,7 +26,7 @@ Claude reports its conversation through a hook that TX passes for that launch on
 
 ## AIs that talk to each other
 
-**AIs can talk**, in the terminal toolbar, lets the AI terminals of this project window message each other. It starts off and ends when you switch it off, close the project or close TX. Ask an AI in your own words, for example “ask Codex to check this”. **Messages** shows everything they sent.
+**AIs can talk**, in the terminal toolbar, lets the AI terminals of a project window message each other. It is off until you switch it on. Then it stays on, also in other projects and after a restart, until you switch it off. While it is on, messages can start work that uses your plans. Ask an AI in your own words, for example “ask Codex to check this”. **Messages** shows everything they sent.
 
 - One exchange ends after six messages in total. Pressing Enter in a terminal starts a new one.
 - TX never types into a terminal. Claude is woken by a hook that TX passes for that launch; Codex receives messages through `codex queue`.
@@ -121,8 +121,11 @@ The menus work as in VS Code. Shift+F10 or the menu key opens them too.
 - **A terminal, its tab or the bar above it:** Split, New Terminal, Copy, Paste, Find, Select All, Clear, Kill Terminal, Maximize Panel Size, Hide Panel. The tab also has Rename, which lasts until the terminal closes. A paste goes through the same check as Ctrl+V.
 - **Panel Position** puts the terminals at the bottom, left or right of the editor. **Align Panel** keeps them under the editor (Center) or gives them the full width under the explorer as well (Justify). TX remembers both.
 - **Split** on a shell starts another shell. On an AI it asks for another account, because one account runs in one terminal.
+- **The Files heading:** moves the files to the left or right, or hides them.
 - **Explorer:** New File, New Folder, Open, Reveal in File Explorer (Shift+Alt+R), Open in Integrated Terminal, Cut, Copy, Paste (Ctrl+X, C, V), Copy Path (Shift+Alt+C), Copy Relative Path, Rename (F2) and Delete (Del).
 - **Editor tabs:** Close, Close Others, Close to the Right, Close All, Copy Path.
+
+Text you select in a terminal is copied at once. Claude draws its own selection and asks TX to copy it. TX accepts that only within two seconds after you selected something or pressed Ctrl+C in that terminal, so other output cannot replace your clipboard. A terminal can never read it.
 
 Cut, Copy and Paste work inside the open project, not with File Explorer. A copy never replaces a file: it becomes `name copy.ts`. TX does not copy links, a `.git` folder, or more than 20,000 entries or 1 GB at once. Delete moves to the project's `.lean-ide-trash` folder. Rename, Cut and Delete need saved files. There is no Open to the Side yet, because TX has one editor.
 

@@ -1,5 +1,6 @@
 import {test,expect} from '@playwright/test';
 import {boot,calls,opened} from './shell-fixture';
+import {account} from './actions';
 const status=(page:any,index:number)=>page.locator('.terminal-pane').nth(index).locator('.pane-status');
 const end=(page:any,index:number,code=0)=>page.evaluate(({index,code}:any)=>{const w=window as any;(Object.values(w.terms)[index] as any).lifecycle.onmessage({kind:'closed',exit_code:code});},{index,code});
 const add=async(page:any)=>{await page.keyboard.press('Control+Shift+P');await page.keyboard.type('Add an AI account');await page.keyboard.press('Enter');return page.getByRole('dialog',{name:'Add AI account'});};
@@ -58,7 +59,7 @@ test('an AI that exited reopens in its conversation, and reopening can be turned
 });
 test('closing a project keeps its terminals for next time; closing a terminal forgets it',async({page})=>{
  await opened(page,{accounts:2});await page.keyboard.press('F10');await expect(page.locator('.terminal-pane')).toHaveCount(2);await expect(status(page,1)).toHaveText('Ready');
- await page.getByRole('button',{name:'Close terminal Claude Two'}).click();await page.getByRole('dialog').getByRole('button',{name:'Continue'}).click();await expect(page.locator('.terminal-pane')).toHaveCount(1);
+ await page.getByRole('button',{name:'Close Claude Two'}).click();await page.getByRole('dialog').getByRole('button',{name:'Continue'}).click();await expect(page.locator('.terminal-pane')).toHaveCount(1);
  await page.keyboard.press('Control+Shift+P');await page.keyboard.type('Close project');await page.keyboard.press('Enter');await page.locator('#leave-here').click();await expect(page.locator('#workspace-name')).toContainText('No folder open');
  await page.locator('#welcome-open').click();await expect.poll(async()=>(await calls(page,'start_terminal')).map((s:any)=>s.accountId)).toEqual(['c1','c2','c1']);
 });
@@ -88,7 +89,7 @@ test('saved terminals that do not fit or have no account yet are kept until forg
  await page.getByRole('button',{name:'Forget'}).click();expect(await saved()).toEqual(['account:c1']);
 });
 test('a sign-in that ends before its start is confirmed still opens the account',async({page})=>{
- await opened(page,{accounts:1});await page.evaluate(()=>{const w=window as any;w.instantLogin=true;});await page.locator('#agents-open').click();await page.locator('.agents-account').getByRole('button',{name:'Sign in',exact:true}).click();
+ await opened(page,{accounts:1});await page.evaluate(()=>{const w=window as any;w.instantLogin=true;});await page.locator('#agents-open').click();await account(page,'Claude One','Sign in');
  await expect.poll(async()=>(await calls(page,'start_terminal')).map((s:any)=>!!s.login)).toEqual([true,false]);await expect(page.locator('.terminal-pane')).toHaveCount(1);
 });
 test('a conversation open elsewhere is reported once',async({page})=>{

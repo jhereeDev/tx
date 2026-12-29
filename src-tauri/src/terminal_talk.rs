@@ -23,7 +23,7 @@ const OFF: &str = "The user has not switched on \"AIs can talk\" for this projec
 #[derive(Default, Serialize, Deserialize)]
 struct Room { on: bool, workspace: PathBuf, members: Vec<Member>, messages: Vec<Message>, next: u64, counts: BTreeMap<u64, u32>, /** Every terminal this room has seen. The position is its address, so an address is never reused. */ known: Vec<(u64, String)> }
 #[derive(Clone, Serialize, Deserialize)]
-struct Member { id: u64, provider: String, status: String, #[serde(default)] exchange: Option<u64>, /** Its subscription is used up until then. */ #[serde(default)] limited: Option<u64>, /** The percent used of its fullest limit, and when that resets. `None`: not known. */ #[serde(default)] used: Option<(f64, u64)>, /** Changes with every Enter of the user there. */ #[serde(default)] input: u64 }
+struct Member { id: u64, provider: String, status: String, #[serde(default)] exchange: Option<u64>, /** Its subscription is used up until then. */ #[serde(default)] limited: Option<u64>, /** The percent used of its fullest limit, when that resets, and when its CLI said so. `None`: not known. */ #[serde(default)] used: Option<(f64, u64, u64)>, /** Changes with every Enter of the user there. */ #[serde(default)] input: u64 }
 #[derive(Clone, Serialize, Deserialize)]
 struct Message { id: u64, exchange: u64, number: u32, from: u64, from_name: String, to: u64, to_name: String, text: String, at: u64, state: State, #[serde(default)] note: String,
     /** The receiver's `input` when a notice was written, or when another AI's message was delivered. */ #[serde(default)] input: u64,
@@ -253,7 +253,7 @@ pub fn sync(base: &Path, workspace: &Path, given: Sync) -> Result<Value, String>
     let view = with(&path, |room| {
         update(room, &workspace, given.on, seen);
         room.limits(&limits);
-        for m in &mut room.members { m.used = known.iter().find(|k| k.id == m.id).and_then(|k| fullest(&k.windows, now())).map(|w| (w.used, w.resets)); }
+        for m in &mut room.members { m.used = known.iter().find(|k| k.id == m.id).and_then(|k| fullest(&k.windows, now())).map(|w| (w.used, w.resets, w.at)); }
         if let Some(typed) = given.typed { room.typed(&typed.ids, typed.done); }
         let taken = given.take.and_then(|id| room.type_in(id)).map(|(ids, text)| json!({"ids": ids, "text": text}));
         let mut view = view(room);
@@ -385,7 +385,7 @@ pub fn call(config: &Config, name: &str, args: &Value) -> Result<String, String>
     with(path, |room| match name {
         "list_ais" => { room.member(me)?; Ok(json!(room.members.iter().filter(|m| m.id != me).map(|m| json!({"id": room.address(m.id), "name": room.name(m.id), "provider": m.provider, "status": if m.limited.is_some() { "usage limit reached" } else { &m.status }, "limit_resets_in_minutes": m.limited.map(|t| t.saturating_sub(now()).div_ceil(60)),
             // The window may have been asleep since it wrote this.
-            "usage": m.used.filter(|u| u.1 > now()).map(|(used, resets)| json!({"percent_used": used.round(), "resets_in_minutes": (resets - now()).div_ceil(60)}))})).collect::<Vec<_>>()).to_string()) }
+            "usage": m.used.filter(|u| u.1 > now()).map(|(used, resets, at)| json!({"percent_used": used.round(), "resets_in_minutes": (resets - now()).div_ceil(60), "reported_minutes_ago": now().saturating_sub(at) / 60}))})).collect::<Vec<_>>()).to_string()) }
         "message_ai" => room.send(me, args["to"].as_str().ok_or("Give the id of the AI to message.")?, args["message"].as_str().ok_or("Write a message.")?),
         _ => { room.member(me)?; Ok(room.take(me, State::Delivered).map_or("No new messages.".into(), |(_, text)| text)) }
     })?.ok_or(OFF)?
@@ -506,9 +506,10 @@ mod tests {
         assert_eq!(fullest(&[w(300, 99.0, t), w(10080, 40.0, t + 6000)], t).unwrap().used, 40.0);
         assert!(fullest(&[w(300, 99.0, t)], t).is_none() && fullest(&[], t).is_none());
         on(&path, vec![seen(1, "A", "ready", false), seen(2, "B", "ready", false), seen(3, "C", "ready", false), seen(4, "D", "ready", false)]);
-        with(&path, |r| { r.members[1].used = Some((71.6, t + 6000)); r.members[2].used = Some((95.0, t - 1)); }).unwrap();
+        with(&path, |r| { r.members[1].used = Some((71.6, t + 6000, t - 600)); r.members[2].used = Some((95.0, t - 1, t - 9000)); }).unwrap();
         let list: Value = serde_json::from_str(&call(&config(&path, 1), "list_ais", &json!({})).unwrap()).unwrap();
         assert_eq!(list[0]["usage"]["percent_used"], 72.0);
+        assert_eq!(list[0]["usage"]["reported_minutes_ago"], 10);
         assert!((99..=100).contains(&list[0]["usage"]["resets_in_minutes"].as_u64().unwrap()));
         for unknown in [&list[1], &list[2]] { assert!(unknown.as_object().unwrap().contains_key("usage") && unknown["usage"].is_null()); }
         drop(owner);

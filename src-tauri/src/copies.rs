@@ -173,7 +173,7 @@ fn began(ws: &Workspace, name: &str) -> Option<String> {
 /// `beside`: another copy that this one has to start from the same commit as, whatever was committed since.
 pub fn create(base: &Path, ws: &Workspace, name: &str, beside: &str) -> Result<String, String> {
     let name = slug(name)?;
-    let from = if beside.is_empty() { read(ws.root(), &["rev-parse", "--verify", "-q", "HEAD"]).map_or_else(|| "HEAD".to_owned(), |h| h.trim().to_owned()) } else { let other = folder(base, ws, beside)?; began(ws, &slug(beside)?).or_else(|| start(ws, &other)).ok_or("This copy has no common start with the project.")? };
+    let from = if beside.is_empty() { read(ws.root(), &["rev-parse", "--verify", "-q", "HEAD"]).map_or_else(|| "HEAD".to_owned(), |h| h.trim().to_owned()) } else { folder(base, ws, beside)?; began(ws, &slug(beside)?).ok_or("TX does not know any more where the first copy began, so another one could differ. Start the task again.")? };
     if read(ws.root(), &["rev-parse", "--show-toplevel"]).and_then(|t| fs::canonicalize(t.trim()).ok()).is_none_or(|t| t != ws.root()) { return Err("Copies need the main folder of a Git repository to be open.".into()); }
     if read(ws.root(), &["rev-parse", "--verify", "-q", "HEAD"]).is_none() { return Err("Make a first commit, so there is something to copy.".into()); }
     let place = store(base, ws);
@@ -183,7 +183,12 @@ pub fn create(base: &Path, ws: &Workspace, name: &str, beside: &str) -> Result<S
     let at = place.join(&name);
     if fs::symlink_metadata(&at).is_ok() { return Err(format!("A copy named {name} already exists.")); }
     write(ws.root(), &["worktree", "add", "-q", "-b", &format!("tx/{name}"), &dunce::simplified(&at).to_string_lossy(), &from])?;
-    let _ = write(ws.root(), &["config", "--local", &format!("branch.tx/{name}.txstart"), &from]);
+    // Without this note the next copy of the same task could begin elsewhere. This one is new and empty, so it can go.
+    if let Err(e) = write(ws.root(), &["config", "--local", &format!("branch.tx/{name}.txstart"), &from]) {
+        let _ = write(ws.root(), &["worktree", "remove", "--force", &dunce::simplified(&at).to_string_lossy()]);
+        let _ = write(ws.root(), &["branch", "-D", &format!("tx/{name}")]);
+        return Err(format!("Git could not note where this copy begins: {e}"));
+    }
     // Without its packages most projects cannot run their tests. A link that fails is not worth losing the copy.
     let tracked = lines(read(&at, &["ls-files"]));
     for link in challenge::dependencies(ws.root(), tracked.iter()) {

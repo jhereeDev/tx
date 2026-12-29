@@ -212,7 +212,7 @@ const GROK_WAIT: Duration = Duration::from_secs(8);
 #[cfg(not(test))]
 const GROK_OUT: u64 = 16 * 1024;
 #[derive(Clone)]
-struct GrokSeen { asked: u64, reading: Reading, plan: Option<String>, pay: Option<String> }
+struct GrokSeen { asked: u64, busy: bool, reading: Reading, plan: Option<String>, pay: Option<String> }
 static GROK: Mutex<Option<HashMap<PathBuf, GrokSeen>>> = Mutex::new(None);
 /// Tests give the answer. They never start the real CLI and never read a login.
 #[cfg(test)]
@@ -220,18 +220,15 @@ static TEST_GROK: Mutex<Option<String>> = Mutex::new(None);
 fn grok_key(home: &Path) -> PathBuf { fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf()) }
 fn grok(home: &Path, workspace: &Path, now: u64) -> (Reading, Option<String>, Option<String>) {
     let key = grok_key(home);
-    if let Ok(cache) = GROK.lock() {
-        if let Some(seen) = cache.as_ref().and_then(|all| all.get(&key)) {
-            if now.saturating_sub(seen.asked) < GROK_EVERY { return (seen.reading.clone(), seen.plan.clone(), seen.pay.clone()); }
-        }
-    }
-    // Marked first, so nobody asks a second time. The answer comes in the background: messages between the AIs and the
-    // numbers of the others never wait for this command.
+    // Looked up and marked under one lock, so two callers never ask at once. The answer comes in the background: messages
+    // between the AIs and the numbers of the others never wait for this command.
     let old = {
         let Ok(mut cache) = GROK.lock() else { return Default::default() };
-        let all = cache.get_or_insert_with(HashMap::new);
-        let seen = all.entry(key.clone()).or_insert_with(|| GrokSeen { asked: now, reading: Reading::default(), plan: None, pay: None });
+        let seen = cache.get_or_insert_with(HashMap::new).entry(key.clone()).or_insert_with(|| GrokSeen { asked: 0, busy: false, reading: Reading::default(), plan: None, pay: None });
+        // One that still runs is not joined by another, however long it takes.
+        if seen.busy || seen.asked > 0 && now.saturating_sub(seen.asked) < GROK_EVERY { return (seen.reading.clone(), seen.plan.clone(), seen.pay.clone()); }
         seen.asked = now;
+        seen.busy = true;
         seen.clone()
     };
     #[cfg(test)]
@@ -239,7 +236,7 @@ fn grok(home: &Path, workspace: &Path, now: u64) -> (Reading, Option<String>, Op
     let (home, workspace) = (home.to_path_buf(), workspace.to_path_buf());
     let ask = move || {
         let (reading, plan, pay) = match grok_ask(&home, &workspace).and_then(|text| grok_parse(&text, now)) { Some((reading, plan, pay)) => (reading, Some(plan), pay), None => Default::default() };
-        if let Ok(mut cache) = GROK.lock() { cache.get_or_insert_with(HashMap::new).insert(key, GrokSeen { asked: now, reading, plan, pay }); }
+        if let Ok(mut cache) = GROK.lock() { cache.get_or_insert_with(HashMap::new).insert(key, GrokSeen { asked: now, busy: false, reading, plan, pay }); }
     };
     #[cfg(not(test))]
     { std::thread::spawn(ask); (old.reading, old.plan, old.pay) }
@@ -283,18 +280,20 @@ fn grok_ask(home: &Path, workspace: &Path) -> Option<String> {
         #[cfg(windows)] { use std::os::windows::process::CommandExt; command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW); }
         let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
         let stdout = child.stdout.take()?;
+        // Read beside the wait: a program that the CLI left behind can hold this open after the CLI has ended.
+        let (give, got) = std::sync::mpsc::channel();
+        std::thread::spawn(move || { let mut bytes = vec![]; let done = stdout.take(GROK_OUT + 1).read_to_end(&mut bytes).is_ok(); let _ = give.send(done.then_some(bytes)); });
         let started = Instant::now();
+        let bytes = got.recv_timeout(GROK_WAIT).ok().flatten();
         let status = loop {
-            if started.elapsed() > GROK_WAIT { let _ = child.kill(); let _ = child.wait(); return None; }
             match child.try_wait() {
-                Ok(Some(status)) => break status,
-                Ok(None) => std::thread::sleep(Duration::from_millis(20)),
-                Err(_) => { let _ = child.kill(); let _ = child.wait(); return None; }
+                Ok(Some(status)) => break Some(status),
+                Ok(None) if bytes.is_some() && started.elapsed() < GROK_WAIT => std::thread::sleep(Duration::from_millis(20)),
+                _ => { let _ = child.kill(); let _ = child.wait(); break None; }
             }
         };
-        if !status.success() { return None; }
-        let mut bytes = vec![];
-        stdout.take(GROK_OUT + 1).read_to_end(&mut bytes).ok()?;
+        if !status?.success() { return None; }
+        let bytes = bytes?;
         if bytes.len() as u64 > GROK_OUT { return None; }
         String::from_utf8(bytes).ok()
     }

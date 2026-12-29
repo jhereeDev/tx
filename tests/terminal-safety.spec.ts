@@ -178,3 +178,13 @@ test('explicit multiline clipboard approval works when prompt stays unchanged',a
 test('clipboard refuses after output changes during confirmation',async({page})=>{
  await open(page);await spawn(page);await started(page);await hold(page,'confirm');await clipboard(page,'one\ntwo');await expect.poll(()=>get(page,'question')).toContain('Multiple lines may run as commands');await output(page,'new prompt');await expect(page.locator('.xterm-rows')).toContainText('new prompt');await release(page,'confirm');await expect.poll(()=>get(page,'notices')).toContain('The terminal changed while confirming. Paste again after checking the prompt.');expect(await get(page,'written')).toBe('');
 });
+
+test('an AI copies what was just selected, and nothing at any other time',async({page})=>{
+ await page.addInitScript(()=>{(window as any).copied=[];Object.defineProperty(navigator,'clipboard',{value:{writeText:async(t:string)=>{(window as any).copied.push(t);}}});});
+ await open(page);await spawn(page);await started(page);
+ const wanted='\x1b]52;c;'+Buffer.from('größe = 1','utf8').toString('base64')+'\x07';
+ await output(page,wanted);await page.waitForTimeout(150);expect(await get(page,'copied')).toEqual([]);
+ const box=(await page.locator('.terminal-instance').boundingBox())!;await page.mouse.move(box.x+20,box.y+200);await page.mouse.down();await page.mouse.move(box.x+120,box.y+200,{steps:4});await page.mouse.up();
+ await output(page,'\x1b]52;c;?\x07');await output(page,wanted);await expect.poll(()=>get(page,'copied')).toContain('größe = 1');const count=(await get(page,'copied')).length;
+ await page.waitForTimeout(2100);await output(page,wanted);await page.waitForTimeout(150);expect((await get(page,'copied')).length).toBe(count);
+});

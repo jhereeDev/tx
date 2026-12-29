@@ -6,7 +6,7 @@ import { createFind } from './find';
 import '@xterm/xterm/css/xterm.css';
 
 export const terminalTheme = {
-  background: '#0c0c0e', foreground: '#cdd6f4', cursor: '#f5e0dc', cursorAccent: '#0c0c0e',
+  background: '#121316', foreground: '#cdd6f4', cursor: '#f5e0dc', cursorAccent: '#121316',
   selectionBackground: '#585b7088', selectionInactiveBackground: '#585b7055',
   black: '#45475a', red: '#f38ba8', green: '#a6e3a1', yellow: '#f9e2af', blue: '#89b4fa', magenta: '#cba6f7', cyan: '#94e2d5', white: '#bac2de',
   brightBlack: '#6c7086', brightRed: '#f5a3ba', brightGreen: '#b9ecb5', brightYellow: '#fbebc6', brightBlue: '#a6c6fb', brightMagenta: '#dcc2fa', brightCyan: '#b0ebe1', brightWhite: '#f5f5ff',
@@ -25,19 +25,37 @@ async function accelerate(terminal: Terminal) {
 
 export function createTerminal(parent: HTMLElement, notice: (message: string) => void, buildNumber: number | null, confirmPaste: (message: string) => Promise<boolean> = async () => false, scrollback = 3000, picture?: (file: File) => void, canPaste:()=>boolean=()=>parent.isConnected) {
   const terminal = new Terminal({
-    cursorBlink: true, cursorInactiveStyle: 'outline', scrollback, allowProposedApi: false,
+    cursorBlink: true, cursorInactiveStyle: 'outline', scrollback, allowProposedApi: false, smoothScrollDuration: matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 110,
     fontFamily: '"MesloLGL Nerd Font Mono", "CaskaydiaCove Nerd Font Mono", "Cascadia Mono", Consolas, "Liberation Mono", monospace', fontSize: 13.5, lineHeight: 1.15,
     customGlyphs: true, rescaleOverlappingGlyphs: true, minimumContrastRatio: 1,
     windowsPty: buildNumber === null ? undefined : { backend: 'conpty', buildNumber }, theme: terminalTheme,
   });
   const fit = new FitAddon(); terminal.loadAddon(fit); terminal.open(parent); void accelerate(terminal);
   const search = new SearchAddon(); terminal.loadAddon(search); const find = createFind(parent.parentElement ?? parent, terminal, search);
-  // Terminal output must not write the OS clipboard through OSC 52.
-  terminal.parser.registerOscHandler(52, () => true);
+  // Selected text is copied at once. A CLI that draws its own selection (Claude) asks for it through OSC 52, and
+  // output may write the clipboard only just after the user selected or copied in this very terminal. Reading it is never answered.
+  let selectedAt = -Infinity;
+  const copy = (text: string) => void navigator.clipboard.writeText(text).catch(() => notice('Clipboard copy was unavailable.'));
+  parent.addEventListener('pointerdown', down => {
+    if (down.button !== 0) return;
+    window.addEventListener('pointerup', up => {
+      const moved = Math.hypot(up.clientX - down.clientX, up.clientY - down.clientY) > 4, again = performance.now() - lastClick < 500; lastClick = performance.now();
+      if (!moved && !again) return;
+      selectedAt = performance.now(); setTimeout(() => { if (parent.isConnected && terminal.hasSelection()) copy(terminal.getSelection()); });
+    }, { once: true, capture: true });
+  }, true);
+  let lastClick = -Infinity;
+  terminal.parser.registerOscHandler(52, data => {
+    const encoded = data.slice(data.indexOf(';') + 1);
+    if (performance.now() - selectedAt > 2000 || !document.hasFocus() || !encoded || encoded === '?' || encoded.length > 1400000) return true;
+    try { const text = new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(atob(encoded), c => c.charCodeAt(0))); if (text) copy(text); } catch { /* Not text: nothing is copied. */ }
+    return true;
+  });
   terminal.attachCustomKeyEventHandler(event => {
     if (event.type !== 'keydown' || event.isComposing || event.getModifierState('AltGraph')) return true;
     if (event.ctrlKey && event.key.toLowerCase() === 'v') return false; // Let the browser deliver a real paste event.
     if (event.ctrlKey && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'f') { event.preventDefault(); find.open(); return false; }
+    if (event.ctrlKey && event.key.toLowerCase() === 'c') selectedAt = performance.now();
     if (event.ctrlKey && event.key.toLowerCase() === 'c' && terminal.hasSelection()) {
       event.preventDefault();
       void navigator.clipboard.writeText(terminal.getSelection()).catch(() => notice('Clipboard copy was unavailable.'));

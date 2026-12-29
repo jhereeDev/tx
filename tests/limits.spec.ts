@@ -81,7 +81,7 @@ test('without numbers nothing is typed, and the plan still ends',async({page})=>
  await page.clock.fastForward(7*60*MIN);await page.clock.runFor(3000);expect(await awake(page)).toEqual([true,false]);expect(await typed(page)).toBe('');
 });
 test('closing the terminal ends the plan and lets the PC sleep',async({page})=>{
- await limited(page);await agree(page);await page.getByRole('button',{name:'Close terminal Codex One'}).click();await page.getByRole('button',{name:'Continue',exact:true}).click();await page.clock.runFor(3000);await expect.poll(()=>awake(page)).toEqual([true,false]);
+ await limited(page);await agree(page);await page.getByRole('button',{name:'Close Codex One'}).click();await page.getByRole('button',{name:'Continue',exact:true}).click();await page.clock.runFor(3000);await expect.poll(()=>awake(page)).toEqual([true,false]);
 });
 test('a refusal by Windows is said once and tried again',async({page})=>{
  await limited(page);await page.evaluate(()=>{const t=(window as any).__TAURI_INTERNALS__,real=t.invoke.bind(t);t.invoke=async(c:string,a:any)=>{if(c==='keep_awake'&&!(window as any).agrees){(window as any).calls.push({c,a});throw Error('no');}return real(c,a);};});

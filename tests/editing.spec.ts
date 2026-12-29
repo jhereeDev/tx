@@ -27,6 +27,7 @@ async function setup(page: Page) {
           if (w.files[args.path] !== args.expected) throw new Error('File changed on disk. Nothing was saved.');
           w.files[args.path] = args.text; return w.saveWarning || null;
         }
+        if (command === 'secret') return {};
         throw new Error(`Unexpected command ${command}`);
       },
     };

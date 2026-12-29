@@ -21,5 +21,5 @@ export function createSecrets(hooks:Hooks){
    }}],onClose:()=>{secret.value='';dialog.destroy();}});
   dialog.open(name.input);
  }
- return {show,/** Deletes what is older than a day: whenever a project opens, and every hour. */sweep:()=>{if(hooks.project())void call({sweep:true}).catch(()=>{});},/** Before the project or TX closes. Closing never waits longer than a moment for it. */forget:()=>hooks.project()?Promise.race([call({forget:true}).then(()=>{},e=>hooks.notice(e,true)),new Promise<void>(done=>setTimeout(done,3000))]):Promise.resolve()};
+ return {show,/** Deletes what is older than a day: whenever a project opens, and every hour. */sweep:()=>{if(hooks.project())void call({sweep:true}).catch(()=>{});},/** Before the project or TX closes. Says why something may be left, or nothing. */forget:():Promise<string|undefined>=>hooks.project()?Promise.race([call({forget:true}).then(()=>undefined,e=>String(e).replace(/^Error: /,'')),new Promise<string>(done=>setTimeout(()=>done('Deleting the secret files takes too long.'),3000))]):Promise.resolve(undefined)};
 }

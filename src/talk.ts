@@ -5,14 +5,14 @@ import type {Item} from './terminals';
 type Message={id:number;exchange:number;number:number;from:string;to:string;text:string;at:number;state:'waiting'|'sending'|'delivered'|'cancelled'|'failed';note:string;session?:number;/** Only a prompt from the user in that terminal passes it on. */needsUser?:boolean};
 type View={on:boolean;limit:number;messages:Message[];take?:{ids:number[];text:string}|null};
 const stateLabel:Record<Message['state'],string>={waiting:'Waiting',sending:'Sending',delivered:'Delivered',cancelled:'Cancelled',failed:'Not delivered'};
-/** The "AIs can talk" switch of this project window. It starts off, and ends with the project or the window. */
-export function createTalk(toggle:HTMLButtonElement,log:HTMLButtonElement,hooks:{project:()=>string;ready:()=>boolean;sessions:()=>Item[];notice:(message:unknown,error?:boolean)=>void;/** Messages wait for a prompt of the user in this terminal. */needsUser?:(text:string,session:number)=>void;/** That AI is idle with an empty message box. */idle?:(session:number)=>boolean;/** Type a message there and send it. */type?:(session:number,text:string,wanted:()=>boolean)=>Promise<boolean>}){
+/** The "AIs can talk" switch of this project window. Off until the user switches it on; then it stays on for every project. */
+export function createTalk(toggle:HTMLButtonElement,log:HTMLButtonElement,hooks:{/** The user switched it, which counts for every project until the next time. */chosen?:(on:boolean)=>void;project:()=>string;ready:()=>boolean;sessions:()=>Item[];notice:(message:unknown,error?:boolean)=>void;/** Messages wait for a prompt of the user in this terminal. */needsUser?:(text:string,session:number)=>void;/** That AI is idle with an empty message box. */idle?:(session:number)=>boolean;/** Type a message there and send it. */type?:(session:number,text:string,wanted:()=>boolean)=>Promise<boolean>}){
  const typing=new Set<number>(),blocked=new Map<number,number>();
  const told=new Set<number>();
  let on=false,limit=6,messages:Message[]=[],timer:ReturnType<typeof setTimeout>|undefined,chain:Promise<void>=Promise.resolve(),generation=0,/** Off was asked for, and counts at once: the backend confirms it later. */stopping=false,stops=0,repaint:(()=>void)|undefined;
  function paint(){
   toggle.setAttribute('aria-pressed',String(on));toggle.textContent=on?'AIs can talk: on':'AIs can talk';toggle.disabled=!hooks.project();
-  toggle.title=on?'Stop messages between AIs. Waiting messages are cancelled.':'Let the AIs open in this project message each other until you switch it off or close the project';
+  toggle.title=on?'Stop messages between AIs. Waiting messages are cancelled.':'Let the AIs of a project message each other. It stays on, also in other projects, until you switch it off';
   log.hidden=!messages.length;log.textContent=`Messages ${messages.length}`;repaint?.();
  }
  /** Once per terminal, as long as a message it was told about still waits there. */
@@ -57,6 +57,7 @@ export function createTalk(toggle:HTMLButtonElement,log:HTMLButtonElement,hooks:
  function schedule(){clearTimeout(timer);if(on)timer=setTimeout(()=>void sync().catch(e=>hooks.notice(`AIs stopped talking: ${e}`,true)).finally(schedule),1000);}
  async function set(next:boolean){
   if(next&&!hooks.ready())return;
+  hooks.chosen?.(next);
   stopping=!next;if(!next)stops++;
   try{await sync(next);if(on===next)hooks.notice(on?`Your AIs can message each other now, up to ${limit} messages for each thing you ask. An idle AI starts on a message by itself.`:'AIs can no longer message each other.');}catch(e){hooks.notice(e,true);}
   schedule();

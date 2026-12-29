@@ -42,7 +42,8 @@ pub fn sweep(folder: &Path, age: Duration) -> usize {
     let now = SystemTime::now();
     let entries = match fs::read_dir(folder) { Ok(entries) => entries, Err(e) => return usize::from(e.kind() != std::io::ErrorKind::NotFound) };
     let (known, unknown): (Vec<_>, Vec<_>) = entries.partition(Result::is_ok);
-    unknown.len() + known.into_iter().flatten().filter(|e| e.file_name().to_str().is_some_and(own) && e.file_type().is_ok_and(|t| t.is_dir()))
+    let unclear = known.iter().flatten().filter(|e| e.file_name().to_str().is_some_and(own) && e.file_type().is_err()).count();
+    unknown.len() + unclear + known.into_iter().flatten().filter(|e| e.file_name().to_str().is_some_and(own) && e.file_type().is_ok_and(|t| t.is_dir()))
         // A clock that was set back must not keep one forever.
         .filter(|e| age.is_zero() || e.metadata().and_then(|m| m.modified()).map_or(true, |t| now.duration_since(t).map_or(true, |a| a > age)))
         .filter(|e| fs::remove_dir_all(e.path()).is_err()).count()

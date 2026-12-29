@@ -33,6 +33,7 @@ async function boot(page: Page) {
           case 'start_terminal': case 'terminal_ack': case 'terminal_resize': case 'terminal_write': return;
           case 'read_recovery': return {text:''};
           case 'write_recovery': case 'watch_workspace': return;
+          case 'secret': return {};
           default: throw new Error('Unexpected ' + c);
         } } };
   });

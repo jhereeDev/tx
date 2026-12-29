@@ -1,6 +1,7 @@
 import {invoke} from '@tauri-apps/api/core';
 import {attachSuggestions,createDialog} from './ui';
 import {isAiCommand} from './launch';
+import {aiIcon} from './ai-icons';
 export type Account={id:string;name:string;provider:string;model:string;authMode:string;endpoint?:string;envKey?:string;configDir?:string;runtime:string;permissions?:string;hasSecret?:boolean};
 export type AccountList={revision:number;accounts:Account[]};
 type Options={old?:Account;list:AccountList;workspace:string;saved:(account:Account,isNew:boolean)=>void|Promise<void>;signIn:(id:string)=>void;closed?:()=>void};
@@ -16,10 +17,10 @@ export function openAccountForm(options:Options){
  const field=(parent:HTMLElement,label:string,value='',type='text')=>{const holder=document.createElement('label');holder.className='ax-field';holder.append(label);const input=document.createElement('input');input.type=type;input.setAttribute('aria-label',label);input.value=value;holder.append(input);parent.append(holder);return input;};
  const select=(parent:HTMLElement,label:string,values:string[],value:string)=>{const holder=document.createElement('label');holder.className='ax-field';holder.append(label);const input=document.createElement('select');input.setAttribute('aria-label',label);for(const v of values){const o=document.createElement('option');o.value=o.textContent=v;input.append(o);}input.value=value;holder.append(input);parent.append(holder);return input;};
  const group=(label:string)=>{const g=document.createElement('div');g.className='account-choices';g.setAttribute('role','radiogroup');g.setAttribute('aria-label',label);body.append(g);return g;};
- const choice=(parent:HTMLElement,name:string,title:string,detail:string,run:()=>void)=>{const label=document.createElement('label'),input=document.createElement('input'),text=document.createElement('strong'),small=document.createElement('small');input.type='radio';input.name=name;text.textContent=title;small.textContent=detail;label.append(input,text,small);parent.append(label);input.onchange=run;return {input,small};};
+ const choice=(parent:HTMLElement,name:string,title:string,detail:string,run:()=>void,logo?:string)=>{const label=document.createElement('label'),input=document.createElement('input'),text=document.createElement('strong'),small=document.createElement('small');input.type='radio';input.name=name;text.textContent=title;{const mark=logo&&aiIcon(logo,16);if(mark)text.prepend(mark);}small.textContent=detail;label.append(input,text,small);parent.append(label);input.onchange=run;return {input,small};};
 
  const ais=group('AI');
- const claude=choice(ais,'account-ai','Claude','Claude Code',()=>pick('claude')),codex=choice(ais,'account-ai','Codex','Codex CLI',()=>pick('codex')),grok=choice(ais,'account-ai','Grok','Grok CLI',()=>pick('grok'));
+ const claude=choice(ais,'account-ai','Claude','Claude Code',()=>pick('claude'),'claude'),codex=choice(ais,'account-ai','Codex','Codex CLI',()=>pick('codex'),'codex'),grok=choice(ais,'account-ai','Grok','Grok CLI',()=>pick('grok'),'grok');
  const name=field(body,'Account name',old?.name??'');name.maxLength=128;
  const logins=group('Sign-in');
  const fresh=choice(logins,'account-login','New sign-in','For another account. It stays separate from the others.',()=>{auth.value='cli-isolated';update();});
