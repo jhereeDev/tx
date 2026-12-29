@@ -86,3 +86,19 @@ test('a message is typed into an idle AI and sent once, but never into something
  await page.waitForTimeout(2300);const enters=(await written()).split('\r').length;await add(4,'fourth one');await expect.poll(written,{timeout:8000,intervals:[20]}).toContain('fourth one');await say(page,1,'\x1b[2J\x1b[HDo you want to proceed?\r\n❯ 1. Yes\r\n  2. No\r\n');
  await expect(page.locator('#notice')).toContainText('Press Enter there to send it');expect((await written()).split('\r').length).toBe(enters);
 });
+test('an unfinished prompt is never sent with a message, however it was written',async({page})=>{
+ await opened(page,{accounts:2});await page.keyboard.press('F10');await expect(page.locator('.pane-status')).toHaveCount(2);await expect.poll(async()=>(await calls(page,'start_terminal')).length).toBe(2);
+ const box=(text='')=>say(page,1,`\x1b[?2004h\x1b[2J\x1b[H› ${text}`);await say(page,0,'\x1b[?2004h\x1b[2J\x1b[H❯ ');await box();await expect(page.locator('.pane-status').last()).toHaveText('Ready');
+ await page.locator('#talk-toggle').click();await expect(page.locator('#talk-toggle')).toHaveText('AIs can talk: on');await page.locator('.terminal-tab').nth(1).click();
+ const id=(await calls(page,'start_terminal'))[1].id,written=async()=>(await calls(page,'terminal_write')).filter((a:any)=>a.id===id).map((a:any)=>a.data).join('');
+ await page.evaluate(id=>{(window as any).talk.messages.push({id:1,exchange:1,number:1,from:'Claude',to:'Codex Pro',text:'from a teammate',at:1798434000,state:'waiting',note:'',session:id,needsUser:true});(window as any).talk.messages[0].needsUser=false;},id);
+ const offer=(on:boolean)=>page.evaluate(on=>{(window as any).talk.messages[0].needsUser=on;},on),held=async()=>{await offer(true);await page.waitForTimeout(3400);expect(await written()).not.toContain('teammate');await offer(false);};
+ // A new line with Shift+Enter, also in an empty box.
+ await page.keyboard.press('Shift+Enter');expect(await written()).toBe('\x1b\r');await held();await page.keyboard.press('Enter');
+ // A backslash and Enter is a new line too.
+ await page.keyboard.type('one\\');await page.keyboard.press('Enter');await held();await page.keyboard.press('Enter');
+ // Enter picked a file name, so the text is still in the box.
+ await page.keyboard.type('fix @a');await page.keyboard.press('Enter');await box('fix @a.ts ');await held();
+ // Sent. A faint suggestion is no text of the user.
+ await page.keyboard.press('Enter');await box('\x1b[2mAsk Codex to do anything\x1b[0m');await offer(true);await expect.poll(written,{timeout:8000}).toContain('from a teammate\x1b[201~\r');
+});
