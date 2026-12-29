@@ -119,6 +119,8 @@ const packages=join(tree,'package-lock.json'),mark=join(tree,'node_modules','.tx
 if(!existsSync(mark)||readFileSync(mark,'utf8')!==sha(packages)){if(!npm)fail('npm was not found beside Node.','Install Node with npm.');say('Installing packages');node(npm,'ci','--no-audit','--no-fund');writeFileSync(mark,sha(packages));}
 visualStudio();
 env.TX_BUILD_STAMP=stamp;
+// The incremental cache keeps a copy for every commit and grows by gigabytes; a build of one exact commit gains little from it.
+env.CARGO_INCREMENTAL='0';
 const tauri=join(tree,'node_modules','@tauri-apps','cli','tauri.js'),mode=given.testApp?'debug':'release',target=join(tree,'src-tauri','target',mode),bundles=join(target,'bundle','nsis');
 rmSync(join(tree,'dist'),{recursive:true,force:true});rmSync(join(target,'lean-ide.exe'),{force:true});
 if(!given.testApp)rmSync(bundles,{recursive:true,force:true});

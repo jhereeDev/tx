@@ -2,6 +2,15 @@
 
 TX (formerly AX) is an experimental preview, not a production assurance claim.
 
+## TX 1.6.2
+
+AI terminals can build native code again, Settings names the commit a build was made from, and two display fixes.
+
+- Terminals started by TX now know the standard Windows folders. In the native app, a small Rust program in an AI terminal failed with "linker not found" before the change, and built and ran after it.
+- Beside the editor, the terminal buttons stay on one line; in a very narrow panel whole buttons move to a second row. The project page counts accounts that arrive late.
+- 293 browser tests with mocked IPC. The Rust tests run on GitHub for Linux and Windows with every pull request.
+- Not tested: updating an installed 1.6.1.
+
 ## TX 1.6.1
 
 Messages between AIs no longer need a first prompt from the user, and the Team count follows the board in a window without running AIs.
