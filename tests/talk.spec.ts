@@ -112,3 +112,16 @@ test('switching the AIs off, or a screen TX does not know, leaves a typed messag
   if(end==='off')await page.locator('#talk-toggle').click();else await say(page,1,strange);await page.waitForTimeout(3600);expect(await written()).not.toContain('\r');
  }
 });
+test('switching off or leaving stops a typed message at once, also when the answer of the backend is late',async({page})=>{
+ const box='\x1b[?2004h\x1b[2J\x1b[H❯ ';
+ for(const end of ['off','leave']){
+  await opened(page,{accounts:2});await page.keyboard.press('F10');await expect.poll(()=>page.evaluate(()=>Object.keys((window as any).terms).length)).toBe(2);for(const i of [0,1])await say(page,i,box);
+  await page.locator('#talk-toggle').click();await expect(page.locator('#talk-toggle')).toHaveText('AIs can talk: on');await page.waitForTimeout(2200);
+  // Every answer about switching off takes three seconds.
+  await page.evaluate(()=>{const t=(window as any).__TAURI_INTERNALS__,real=t.invoke.bind(t);t.invoke=async(c:string,a:any)=>{if(c==='terminal_talk'&&a.given.on===false)await new Promise(r=>setTimeout(r,3000));return real(c,a);};});
+  const id=(await calls(page,'start_terminal'))[1].id;await page.evaluate(id=>{(window as any).talk.messages=[{id:1,exchange:1,number:1,from:'Claude One',to:'Claude Two',text:'hello there',at:1798434000,state:'waiting',note:'',session:id,needsUser:true}];},id);
+  const written=async()=>(await calls(page,'terminal_write')).map((a:any)=>a.data).join('');await expect.poll(written,{timeout:8000,intervals:[10]}).toContain('hello there');
+  await page.evaluate(e=>document.getElementById(e==='off'?'talk-toggle':'close-project')!.click(),end);await page.waitForTimeout(100);const dialog=page.locator('dialog[open]');if(await dialog.count())await dialog.getByRole('button',{name:/stop|close/i}).first().click();
+  await page.waitForTimeout(2600);expect(await written(),end).not.toContain('\r');
+ }
+});
