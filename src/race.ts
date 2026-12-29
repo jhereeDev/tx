@@ -17,19 +17,20 @@ export function createRace(hooks:Hooks){
  const waiting=new Map<number,{text:string;since:number;busy?:boolean}>();
  /** Bumped when the project closes, so that a start still running stops. */
  let generation=0;
- const call=<T>(request:object)=>invoke<T>('copies',{given:{...request,workspaceRoot:hooks.project()}});
- const mine=()=>races()[hooks.project()]??[];
- const keep=(list:Race[])=>{const all=races();all[hooks.project()]=list.slice(-10);localStorage.setItem(KEY,JSON.stringify(all));};
+ // Always for the project it began in, which may no longer be the open one when an answer arrives.
+ const call=<T>(project:string,request:object)=>invoke<T>('copies',{given:{...request,workspaceRoot:project}});
+ const mine=(project:string)=>races()[project]??[];
+ const keep=(project:string,list:Race[])=>{const all=races();all[project]=list.slice(-10);localStorage.setItem(KEY,JSON.stringify(all));};
  /** A new terminal may first ask whether its folder can be trusted. The task waits until its message box is free. */
  function tick(now=Date.now()){
   for(const [id,job] of waiting){
    if(job.busy)continue;const t=hooks.sessions().find(t=>t.id===id);
-   // Closed, or the user already gave it something else to do.
    if(!t?.running){waiting.delete(id);continue;}
+   if(t.prompts){waiting.delete(id);hooks.tell(`${t.profile.label} did not get the task, because you sent it something else first.`,id);continue;}
    if(t.status==='working'){if(t.used)waiting.delete(id);continue;}
    if(now-job.since>WAIT){waiting.delete(id);hooks.tell(`${t.profile.label} did not get its task, because its message box was never free.`,id);continue;}
    if(!hooks.idle(id))continue;
-   job.busy=true;void hooks.type(id,job.text,()=>waiting.get(id)===job).then(done=>{if(done!=='refused')waiting.delete(id);}).catch(()=>{}).finally(()=>{job.busy=false;});
+   job.busy=true;void hooks.type(id,job.text,()=>waiting.get(id)===job&&!hooks.sessions().find(t=>t.id===id)?.prompts).then(done=>{if(done!=='refused')waiting.delete(id);}).catch(()=>{}).finally(()=>{job.busy=false;});
   }
  }
  function show(){
@@ -46,8 +47,10 @@ export function createRace(hooks:Hooks){
    for(const profile of who){
     if(hooks.project()!==own||mark!==generation)return;
     try{
-     const copy=await call<string>({action:'create',name:`${short} ${profile.label}`,...(begun.copies.length?{beside:begun.copies[0].name}:{})});begun.copies.push({name:copy,ai:profile.label});keep([...mine().filter(r=>r!==begun&&r.copies[0]?.name!==begun.copies[0].name),begun]);
-     const item=await hooks.open(profile,copy);if(mark!==generation)return;if(!item?.running)throw Error('its terminal did not open');waiting.set(item.id,{text:`${text}\n\n${NOTE}`,since:Date.now()});
+     const copy=await call<string>(own,{action:'create',name:`${short} ${profile.label}`,...(begun.copies.length?{beside:begun.copies[0].name}:{})});begun.copies.push({name:copy,ai:profile.label});keep(own,[...mine(own).filter(r=>r!==begun&&r.copies[0]?.name!==begun.copies[0].name),begun]);
+     // It stays as a copy of that project, but nothing opens in another one.
+     if(hooks.project()!==own||mark!==generation)return;
+     const item=await hooks.open(profile,copy);if(hooks.project()!==own||mark!==generation)return;if(!item?.running)throw Error('its terminal did not open');waiting.set(item.id,{text:`${text}\n\n${NOTE}`,since:Date.now()});
     }catch(e){failed+=`${failed?' ':''}${profile.label}: ${String(e).replace(/^Error: /,'')}`;}
    }
    if(!begun.copies.length)throw Error(failed);
@@ -58,16 +61,16 @@ export function createRace(hooks:Hooks){
    if(ais.length<2)dialog.setError('This needs two AI accounts for this project. Add another one in Agents.');else if(room<2)dialog.setError('Close some terminals first. This needs room for at least two.');});
  }
  function compare(){
-  const all=[...mine()].reverse();if(!all.length){hooks.notice('Nothing to compare yet. Start with “One task, several AIs…”.');return;}
+  const own=hooks.project(),all=[...mine(own)].reverse();if(!all.length){hooks.notice('Nothing to compare yet. Start with “One task, several AIs…”.');return;}
   const body=node('div','','race'),pick=node('select'),columns=node('div','','race-columns');pick.id='race-pick';pick.setAttribute('aria-label','Task');pick.append(...all.map((r,i)=>new Option(r.task.split('\n')[0].slice(0,90),String(i))));body.append(pick,columns);let turn=0;
   const dialog=createDialog({id:'race-compare',title:'Compare',description:'What each AI changed in its copy. To commit it or bring it in, open Separate copies.',body,actions:[{id:'race-refresh',label:'Refresh',run:()=>{void paint();return false;}},{id:'race-copies',label:'Separate copies…',variant:'primary',run:()=>{setTimeout(hooks.copies);}},{id:'race-close',label:'Close',cancel:true}],onClose:()=>dialog.destroy()});
   async function paint(){
    const now=++turn,race=all[Number(pick.value)];
    try{
-    const found=await call<Copy[]>({action:'list'}),cards=await Promise.all(race.copies.map(async({name,ai})=>{
+    const found=await call<Copy[]>(own,{action:'list'}),cards=await Promise.all(race.copies.map(async({name,ai})=>{
      const card=node('article','','copy-card'),copy=(Array.isArray(found)?found:[]).find(c=>c.name===name);card.dataset.copy=name;card.append(node('strong',ai));
      if(!copy||copy.missing){card.append(node('p','Its copy was removed.'));return card;}
-     const live=hooks.sessions().find(t=>t.running&&t.profile.copy===name),seen=copy.files.length||copy.open.length?await call<{text:string;cut:boolean}>({action:'diff',name}):{text:'',cut:false},lines=seen.text.split('\n');
+     const live=hooks.sessions().find(t=>t.running&&t.profile.copy===name),seen=copy.files.length||copy.open.length?await call<{text:string;cut:boolean}>(own,{action:'diff',name}):{text:'',cut:false},lines=seen.text.split('\n');
      const added=lines.filter(l=>l[0]==='+'&&!l.startsWith('+++')).length,gone=lines.filter(l=>l[0]==='-'&&!l.startsWith('---')).length,files=new Set([...copy.files,...copy.open.map(l=>l.slice(3))]).size;
      card.append(node('p',`${live?live.status==='working'?'Still working':live.status==='waiting'?'Needs you':'Its terminal is open':'No AI open here'} · ${files?`${files} file${files===1?'':'s'}, +${added} −${gone}${seen.cut?' or more':''}`:'no changes yet'}`));
      const text=node('pre','','copy-diff');for(const line of lines.slice(0,1500)){const kind=/^(\+\+\+|---|diff |index )/.test(line)?'head':line[0]==='+'?'add':line[0]==='-'?'del':line.startsWith('@@')?'at':'',row=node('span',line+'\n');if(kind)row.dataset.kind=kind;text.append(row);}
