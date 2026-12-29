@@ -186,9 +186,13 @@ test('an AI copies what was just selected, and nothing else without a click',asy
  // The mouse belongs to the program here, as in Claude, so xterm itself selects nothing.
  await output(page,'\x1b[?1000h\x1b[?1006hgröße = 1\r\nother line\r\n');await expect(page.locator('.xterm-rows')).toContainText('other line');
  await output(page,ask('größe = 1'));await page.waitForTimeout(150);expect(await get(page,'copied')).toEqual([]);
- const screen=(await page.locator('.xterm-screen').boundingBox())!,mark=async()=>{await page.mouse.move(screen.x+4,screen.y+6);await page.mouse.down();await page.mouse.move(screen.x+90,screen.y+6,{steps:4});await page.mouse.up();};
+ // `größe = 1` are the first nine cells. The mouse goes from the first to the last of them.
+ const screen=(await page.locator('.xterm-screen').boundingBox())!,cols=await page.evaluate(()=>(window as any).terminals.active().term.cols),cell=screen.width/cols,mark=async(to=8.5)=>{await page.mouse.move(screen.x+cell*.5,screen.y+6);await page.mouse.down();await page.mouse.move(screen.x+cell*to,screen.y+6,{steps:4});await page.mouse.up();};
  await mark();await output(page,'\x1b]52;c;?\x07');await output(page,ask('größe = 1'));await expect.poll(()=>get(page,'copied')).toEqual(['größe = 1']);
- // One selection, one copy. Then something that was not in the marked row.
- await output(page,ask('größe'));await mark();await output(page,ask('other line'));await page.waitForTimeout(150);expect(await get(page,'copied')).toEqual(['größe = 1']);
+ // One selection, one copy. Then what was not marked: another line, a part of it, more than it, and a line break in it.
+ await output(page,ask('größe = 1'));
+ for(const other of ['other line','größe','größe = 1other','größe\n= 1']){await mark();await output(page,ask(other));}
+ await mark(4.5);await output(page,ask('größe = 1'));
+ await page.waitForTimeout(150);expect(await get(page,'copied')).toEqual(['größe = 1']);
  await mark();await page.waitForTimeout(2100);await output(page,ask('größe = 1'));await page.waitForTimeout(150);expect(await get(page,'copied')).toEqual(['größe = 1']);
 });

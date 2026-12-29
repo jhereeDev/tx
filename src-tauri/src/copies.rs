@@ -27,7 +27,7 @@ fn command(root: &Path, args: &[&str]) -> Command {
     #[cfg(windows)] { use std::os::windows::process::CommandExt; c.creation_flags(0x08000000); }
     c
 }
-fn read(root: &Path, args: &[&str]) -> Option<String> { let mut c = command(root, args); c.env("GIT_OPTIONAL_LOCKS", "0"); snapshots::output(c, Instant::now() + LIMIT).ok().map(|b| String::from_utf8_lossy(&b).into_owned()) }
+pub(crate) fn read(root: &Path, args: &[&str]) -> Option<String> { let mut c = command(root, args); c.env("GIT_OPTIONAL_LOCKS", "0"); snapshots::output(c, Instant::now() + LIMIT).ok().map(|b| String::from_utf8_lossy(&b).into_owned()) }
 /// A command that changes something runs to its end: stopping it halfway would leave locks and half a merge.
 fn write(root: &Path, args: &[&str]) -> Result<(), String> { finish(command(root, args)) }
 fn finish(mut c: Command) -> Result<(), String> {

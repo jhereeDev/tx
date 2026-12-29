@@ -34,7 +34,7 @@ enum State { Todo, Doing, Blocked, Done }
 struct Task { id: u64, title: String, state: State, #[serde(default)] owner: Option<Owner>, #[serde(default)] files: Vec<String>, #[serde(default)] note: String, /** Written by the user, so an AI cannot reword it. */ #[serde(default)] by_user: bool, changed: u64, /** Goes up with every change, so nobody replaces what they have not seen. */ #[serde(default)] rev: u64, /** Terminals the user took it from. */ #[serde(default)] taken: Vec<u64> }
 impl Task { fn touch(&mut self) { self.changed = now(); self.rev += 1; } }
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
-pub(crate) struct Owner { pub session: u64, pub name: String, #[serde(default)] pub provider: String, /** Its separate copy of the project. */ #[serde(default)] copy: Option<PathBuf> }
+pub(crate) struct Owner { pub session: u64, pub name: String, #[serde(default)] pub provider: String, /** Its separate copy of the project. */ #[serde(default)] pub copy: Option<PathBuf> }
 #[derive(Clone, Serialize, Deserialize)]
 struct Question { id: u64, session: u64, name: String, #[serde(default)] task: Option<u64>, text: String, at: u64, /** What TX put in its prompt for the user. */ #[serde(default)] answer: String, /** The user pressed Enter there afterwards. TX cannot see what was sent. */ #[serde(default)] answered: bool }
 

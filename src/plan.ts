@@ -8,7 +8,7 @@ type Mate={key:string;session:number;name:string;provider:string;open:boolean};
 type Step={n:number;title:string;detail:string;files:string[];check:string;who:string;reviewer:string|null;state:'todo'|'working'|'review'|'yours'|'done'|'skipped';since:number;sent:Sent;tries:number;back:string;result:null|{summary:string;checks:string;at:number;/** Its files are as they were before. */nothing:boolean};verdict:null|{ok:boolean;findings:string;name:string;current:boolean}};
 type Plan={goal:string;stage:'none'|'asked'|'proposed'|'running'|'paused'|'finished'|'stopped';rev:number;lead:number;asked:Sent;sends:number;most:number;active:number|null;crew:Mate[];steps:Step[];send:null|{token:number;session:number;text:string}};
 type Column='todo'|'working'|'you'|'review'|'done';
-type Hooks={project:()=>string;sessions:()=>Item[];idle:(id:number)=>boolean;limited:(id:number)=>number|undefined;/** Types it and presses Enter, as long as `wanted`. */send:(id:number,text:string,wanted:()=>boolean)=>Promise<string>;focus:(id:number)=>void;changes:()=>void;changed:()=>void;tell:(text:string)=>void;notice:(message:unknown,error?:boolean)=>void};
+type Hooks={project:()=>string;sessions:()=>Item[];idle:(id:number)=>boolean;limited:(id:number)=>number|undefined;/** Types it and presses Enter, as long as `wanted`. */send:(id:number,text:string,wanted:()=>Promise<boolean>)=>Promise<string>;focus:(id:number)=>void;changed:()=>void;tell:(text:string)=>void;notice:(message:unknown,error?:boolean)=>void};
 const NAMES:[Column,string][]=[['todo','To do'],['working','Working'],['you','Needs you'],['review','Review'],['done','Done']];
 /** An AI that is ready this long after it got a step has stopped without handing it in. */
 const QUIET=45_000;
@@ -43,12 +43,12 @@ export function createPlan(hooks:Hooks){
  function label(){const a=active();if(plan.stage==='asked')return{text:'Planning…',attention:plan.asked==='unsure'};if(plan.stage==='proposed')return{text:'Approve plan',attention:true};if(a)return{text:`Plan ${a.n} of ${plan.steps.length}`,attention:!!why(a)};return{text:'Plan',attention:false};}
  async function ask(action:string,given:object={}){
   const project=hooks.project();if(!project)return;const next=await invoke<Plan|null>('terminal_board',{project,given:{...given,action:`plan-${action}`}});
-  if(project!==hooks.project()||!next?.steps)return;plan=next;shown=project;failed='';return next;
+  if(project!==hooks.project()||!next?.steps)return;/* A slow answer is older than what is shown. */if(shown===project&&next.rev<plan.rev)return;plan=next;shown=project;failed='';return next;
  }
  /** Types what TX was given into the terminal, and says whether it went out. */
  async function deliver(send:NonNullable<Plan['send']>){
   const project=hooks.project();let ok=false;
-  try{ok=await hooks.send(send.session,send.text,()=>hooks.project()===project&&plan.stage!=='paused'&&plan.stage!=='stopped')!=='refused';}
+  try{ok=await hooks.send(send.session,send.text,async()=>hooks.project()===project&&(await invoke<{send:{live?:boolean}|null}|null>('terminal_board',{project,given:{action:'plan-live',token:send.token}}).catch(()=>null))?.send?.live===true)!=='refused';}
   finally{if(hooks.project()===project)await ask('sent',{token:send.token,ok}).catch(()=>{/* It shows as unsure, and nothing is sent twice. */});}
   return ok;
  }
@@ -114,12 +114,20 @@ export function createPlan(hooks:Hooks){
    if(s.state==='yours'){
     const text=node('textarea');text.rows=2;text.placeholder=s.verdict&&!s.verdict.ok?'Anything to add? The review goes along.':'What should change?';text.setAttribute('aria-label',`What should change in step ${s.n}`);text.value=words.get(s.n)??'';text.oninput=()=>{words.set(s.n,text.value);};e.append(text);
     const accept=push(sure===s.n?'Accept anyway':'Accept',()=>void run('accept',{step:s.n,anyway:sure===s.n}).then(r=>{sure=r==='changed'?s.n:undefined;last='';repaint?.();}),s.verdict&&!s.verdict.ok?'secondary':'primary'),back=push('Send back',()=>{if(!text.value.trim()&&(!s.verdict||s.verdict.ok)){text.focus();return;}void run('back',{step:s.n,text:text.value}).then(r=>{if(r===true)words.delete(s.n);});},s.verdict&&!s.verdict.ok?'primary':'secondary');
-    actions.append(accept,back,push('See changes',()=>{dialog.close();hooks.changes();}));give();
+    actions.append(accept,back,push('See changes',()=>void changes(s)));give();
    }else{
     if(here(m))actions.append(push('Show',()=>open(m),reason?'primary':'secondary'));
     if(reason&&plan.stage==='running'){if(stuck?.rev===plan.rev)actions.append(push('Try again',()=>void run('view')));else if(s.sent!=='no')actions.append(push('Send again',()=>void run('again',{step:s.n})));if(s.state==='review')actions.append(push('Go on without review',()=>void run('unreviewed',{step:s.n})));else{give();actions.append(push('Skip',()=>void run('skip',{step:s.n})));}}
    }
    if(actions.childElementCount)e.append(actions);return e;
+  }
+  /** Exactly what was handed in, also if the files changed since. */
+  async function changes(s:Step){
+   try{
+    const project=hooks.project(),got=await invoke<{text:string}|null>('terminal_board',{project,given:{action:'plan-diff',step:s.n}}),pre=node('pre','','plan-diff');
+    for(const line of (got?.text||'No file was changed.').split('\n')){const row=node('span',line+'\n');if(/^\+(?!\+\+ )/.test(line))row.className='added';else if(/^-(?!-- )/.test(line))row.className='removed';else if(/^(diff |@@)/.test(line))row.className='place';pre.append(row);}
+    const view=createDialog({id:'plan-diff-dialog',title:`Step ${s.n}: what was handed in`,body:pre,actions:[{id:'plan-diff-close',label:'Close',cancel:true}],onClose:()=>view.destroy()});view.open();
+   }catch(e){dialog.setError(plain(e));}
   }
   const unfolded=new WeakSet<Step>(),opened=new Set<number>(),words=new Map<number,string>();let sure:number|undefined;
   function board(){

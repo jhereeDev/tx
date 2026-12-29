@@ -15,6 +15,8 @@ const MAX_TEXT: usize = 8000;
 const MAX_LOG: usize = 200;
 const EXPIRES: u64 = 30 * 60;
 const HANDOVER: u64 = 20;
+/// So long messages wait for a handoff that the user has not sent yet.
+const PENDING: u64 = 24 * 3600;
 /// Longer than a move to a fresh session takes. After that a forgotten hold ends by itself.
 const HOLD: u64 = 60;
 /// The sender of notices. No terminal has this number.
@@ -59,8 +61,8 @@ impl Room {
     }
     fn moved(&mut self, from: u64, to: u64) {
         self.holds.retain(|h| h.0 != from);
-        // Kept until the window lists it, and not given to it between the handoff and its Enter.
-        self.holds.push((to, now() + 15));
+        // Until the handoff was sent there, however long the user takes. The window releases it, also when the terminal closes.
+        self.holds.push((to, now() + PENDING));
         for m in self.messages.iter_mut().filter(|m| m.to == from && m.state == State::Waiting) { m.to = to; }
     }
     fn off(&mut self) {
@@ -485,7 +487,9 @@ mod tests {
         on(&path, vec![seen(1, "A", "ready", false)]);
         on(&path, vec![seen(1, "A", "ready", false), seen(3, "B", "ready", false)]);
         assert!(take(&path, 3).is_none());
-        with(&path, |r| for h in &mut r.holds { h.1 = 0; }).unwrap();
+        // Minutes later the handoff is still in the message box.
+        with(&path, |r| assert!(r.holds.iter().all(|h| h.0 != 3 || h.1 > now() + 3600))).unwrap();
+        with(&path, |r| r.holds.retain(|h| h.0 != 3)).unwrap();
         assert!(take(&path, 3).unwrap().contains("hi"));
         drop(owner); let _ = fs::remove_dir_all(base);
     }

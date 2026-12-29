@@ -18,6 +18,9 @@ export function createFresh(hooks:{sessions:()=>Item[];can:()=>boolean;idle:(id:
  const told=new Map<number,string>(),moving=new Set<number>(),placing=new Set<number>();
  /** The text for a session that did not show its message box yet. */
  const waiting=new Map<number,string>();
+ /** The handoff is in the message box: how many prompts the user had sent there. Messages of other AIs wait until it is out. */
+ const unsent=new Map<number,number>();
+ const free=(id:number)=>{unsent.delete(id);void ask({action:'stay',id}).catch(()=>{});};
  const mode=():FreshMode=>{const m=localStorage.getItem(MODE);return m==='off'||m==='auto'?m:'ask';};
  const name=(t:Item)=>t.displayName??t.profile.label;
  const find=(id:number)=>hooks.sessions().find(t=>t.id===id);
@@ -34,7 +37,7 @@ export function createFresh(hooks:{sessions:()=>Item[];can:()=>boolean;idle:(id:
  }
  /** A CLI draws its message box anew when it loses the focus, for example to this button. So look a few times. */
  async function settled(id:number){for(let i=0;i<8;i++){if(hooks.idle(id))return true;await new Promise(r=>setTimeout(r,200));}return false;}
- async function place(id:number){const text=waiting.get(id),t=find(id);if(!text||!t||placing.has(id))return;placing.add(id);if(!await settled(id)){placing.delete(id);hooks.notice(`Empty the message box of ${name(t)} first, or answer its question.`,true);return;}try{await hooks.insert(id,text);waiting.delete(id);paint();hooks.notice(`The handoff is in the message box of ${name(t)}. Press Enter to continue.`);}catch(e){hooks.notice(plain(e),true);}finally{placing.delete(id);}}
+ async function place(id:number){const text=waiting.get(id),t=find(id);if(!text||!t||placing.has(id))return;placing.add(id);if(!await settled(id)){placing.delete(id);hooks.notice(`Empty the message box of ${name(t)} first, or answer its question.`,true);return;}try{const before=t.prompts??0;await hooks.insert(id,text);waiting.delete(id);unsent.set(id,before);paint();hooks.notice(`The handoff is in the message box of ${name(t)}. Press Enter to continue.`);}catch(e){hooks.notice(plain(e),true);}finally{placing.delete(id);}}
  async function go(id:number,auto:boolean){
   const source=find(id);if(!source||moving.has(id))return;
   if(!hooks.can()){if(!auto)hooks.notice('Wait until the project is open.',true);return;}
@@ -56,17 +59,18 @@ export function createFresh(hooks:{sessions:()=>Item[];can:()=>boolean;idle:(id:
    if(!auto){await place(next.id);return;}
    if(placing.has(next.id))return;placing.add(next.id);const sent=await hooks.send(next.id,text,wanted).finally(()=>placing.delete(next.id));
    if(sent==='refused'){paint();hooks.tell(`A fresh session of ${name(next)} is open. Click “Insert handoff” there to continue.`,'attention',next.id);return;}
-   waiting.delete(next.id);if(sent==='sent')hooks.tell(`${name(next)} went on in a fresh session, because its chat was nearly full.`,'done',next.id,{label:'Handoffs',run:()=>void show(next.id)});
+   waiting.delete(next.id);if(sent==='sent')free(next.id);else unsent.set(next.id,next.prompts??0);if(sent==='sent')hooks.tell(`${name(next)} went on in a fresh session, because its chat was nearly full.`,'done',next.id,{label:'Handoffs',run:()=>void show(next.id)});
   }catch(e){hooks.notice(`No fresh session was started: ${plain(e)}`,true);}
   finally{if(asked&&!replaced)void ask({action:'stay',id}).catch(()=>{});moving.delete(id);paint();}
  }
  async function update(){
+  for(const [id,before] of unsent){const t=find(id);if(!t||(t.prompts??0)>before)free(id);}
   if(busy||!hooks.can())return;const open=hooks.sessions().filter(t=>t.running&&t.launched&&!t.profile.login&&t.profile.command==='claude');
   if(!open.length){if(views.size){views.clear();paint();}return;}
   busy=true;
   try{
    const list=await ask<View[]>({action:'view',ids:open.map(t=>t.id),mode:mode()});if(!Array.isArray(list))return;views=new Map(list.map(v=>[v.id,v]));
-   for(const id of waiting.keys())if(!find(id))waiting.delete(id);
+   for(const id of waiting.keys())if(!find(id)){waiting.delete(id);free(id);}
    paint();
    for(const v of list){
     const t=find(v.id);if(!t||moving.has(v.id))continue;

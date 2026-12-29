@@ -38,3 +38,10 @@ test('the user accepts a result, or sends it back with the findings',async({page
  await page.evaluate(()=>{(window as any).failPlan={};});await card.getByRole('button',{name:'Accept anyway'}).click();await expect.poll(async()=>(await given(page,'accept')).at(-1)).toMatchObject({step:1,anyway:true});
  await page.setViewportSize({width:900,height:640});expect(await page.locator('#plan-dialog').evaluate(d=>d.scrollWidth<=d.clientWidth+1)).toBe(true);
 });
+test('a plan that was stopped in another window meanwhile types nothing, and See changes shows what was handed in',async({page})=>{
+ await ready(page);for(let i=0;i<2;i++)await say(page,i,'\x1b[?2004h\x1b[2J\x1b[H❯ ');const ids=await set(page,'paused',[{}]);
+ await page.evaluate(id=>{const w=window as any;w.planStopped=true;w.planSend={token:7,session:id,text:'TOO LATE'};w.onPlan={'plan-take':(p:any)=>{p.rev++;p.steps[0].state='working';p.steps[0].sent='sending';}};w.plan.stage='running';w.plan.rev++;},ids[0]);
+ await expect.poll(async()=>(await given(page,'sent')).at(-1),{timeout:9000}).toMatchObject({token:7,ok:false});expect(await typed(page,ids[0])).not.toContain('TOO LATE');
+ await page.evaluate(()=>{(window as any).planDiff='diff --git a/a.ts b/a.ts\n-one\n+two';});await set(page,'running',[{state:'yours',result:{summary:'s',checks:'c',at:1,nothing:false}}]);
+ await page.locator('#plan-open').click();await page.locator('#plan-dialog').getByRole('button',{name:'See changes'}).click({timeout:9000});await expect(page.locator('#plan-diff-dialog .added')).toHaveText('+two\n');
+});

@@ -1353,7 +1353,7 @@ const board=createBoard($<HTMLButtonElement>('status-team'),{project:()=>root,un
  focus:id=>{layout.toggleTerminal(true);terminals.focus(id);},goOn:id=>continuity?.continueFrom(id),later:{cut:ids=>resume.cut(ids),planned:id=>resume.planned(id),all:()=>resume.all(),plan:goOnLater,cancel:id=>resume.cancel(id)},
  tell:text=>{toasts.show({text,tone:'attention',action:{label:'Show',run:()=>board.show()}});if(desktop&&notifies()&&(away||!document.hasFocus()))void invoke('notify_user',{title:`Team · ${projectName(root)}`,body:text}).catch(()=>{});}});
 const plan=createPlan({project:()=>root,sessions:aiSessions,idle:id=>terminals.idle(id),limited:id=>usage.limits().find(l=>l.ids.includes(id))?.until,send:(id,text,wanted)=>terminals.deliver(id,text,'A step of the plan',wanted),
- focus:id=>{layout.toggleTerminal(true);terminals.focus(id);},changes:()=>$('changes-tab').click(),changed:()=>aiList.paint(),notice,
+ focus:id=>{layout.toggleTerminal(true);terminals.focus(id);},changed:()=>aiList.paint(),notice,
  tell:text=>{toasts.show({text,tone:'attention',action:{label:'Show',run:()=>plan.show()}});if(desktop&&notifies()&&(away||!document.hasFocus()))void invoke('notify_user',{title:`Plan · ${projectName(root)}`,body:text}).catch(()=>{});}});
 const aiList=createAiList($('ai-list'),{plan:()=>plan.label(),openPlan:()=>plan.show(),sessions:()=>terminals.sessions().filter(t=>isAiCommand(t.profile.command)&&!t.profile.login),active:()=>terminals.active()?.id,show:id=>{layout.toggleTerminal(true);terminals.focus(id);}});
 const workingSince=new Map<number,number>();
