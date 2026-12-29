@@ -1,8 +1,8 @@
 const KEY='ax.recording.v1';
 /** Where the main window shows names of accounts, projects, folders and branches. Dialogs, files and terminals are not here. */
-const PRIVATE='#workspace-name,#status-project,#status-branch,#runtime-status,#directory-path,#notice,#status-usage,#session-detail,#profile-menu>span,.recent-project,.pane-label,.terminal-tab,.toast>span,.agents-location,.agents-accounts,.agents-history,.agents-view select';
+const PRIVATE='#workspace-name,#status-project,#status-branch,#runtime-status,#directory-path,#notice,#status-usage,#session-detail,#profile-menu>span,.recent-project,.pane-label,.terminal-tab,.toast>span,.agents-location,.agents-accounts,.agents-history,.agents-view select,.chat-meta,.ax-chat select,.ax-chat [data-pool],.ax-menu.names button';
 /** Tooltips there name them too. */
-const TIPS=PRIVATE+',.pane-focus,.terminal-tabs,.agents-view';
+const TIPS=PRIVATE+',.pane-focus,.terminal-tabs,.agents-view,.ax-chat';
 /** Covers names while the user shares or records the screen. It stays on until switched off, also after a restart. */
 export function createRecording(changed:()=>void){
  const chip=document.createElement('button');chip.id='recording';chip.textContent='Recording mode';chip.title='Names in the main window are covered. Click to show them again.';chip.onclick=()=>set(false);document.querySelector('.statusbar')!.prepend(chip);
