@@ -155,3 +155,10 @@ test('the first AI leads until the user chooses another one or none',async({page
  await choose();await expect.poll(lead).toBeNull();await expect(page.locator('.ai-lead')).toHaveCount(0);await page.waitForTimeout(1500);expect(await lead()).toBeNull();
  await page.keyboard.press('Control+Shift+P');await page.locator('#palette-input').fill('lead the others');await page.keyboard.press('Enter');await expect(page.locator('.ai-lead')).toHaveCount(1);
 });
+test('of two terminals with one account, the chosen one leads',async({page})=>{
+ await opened(page,{accounts:3});await page.keyboard.press('F10');await expect(page.locator('.terminal-pane')).toHaveCount(3);await page.locator('#talk-toggle').click();await expect(page.locator('#talk-toggle')).toHaveText('AIs can talk: on');
+ await page.keyboard.press('Control+Shift+P');await page.locator('#palette-input').fill('New terminal: Claude One');await page.keyboard.press('Enter');await expect(page.locator('.terminal-pane')).toHaveCount(4);
+ const all=await calls(page,'start_terminal'),lead=async()=>(await given(page)).at(-1).lead??null;expect(all[3].accountId).toBe(all[0].accountId);await expect.poll(lead).toBe(all[0].id);
+ await page.locator('.terminal-pane').nth(3).locator('.xterm-screen').click({button:'right'});await page.getByRole('menuitemradio',{name:'Let this AI lead the others'}).click();
+ await expect.poll(lead).toBe(all[3].id);await page.waitForTimeout(1500);expect(await lead()).toBe(all[3].id);await expect(page.locator(`.ai-row[data-ai="${all[3].id}"] .ai-lead`)).toHaveCount(1);await expect(page.locator('.ai-lead')).toHaveCount(1);
+});

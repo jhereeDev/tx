@@ -1310,11 +1310,13 @@ const aiSessions=()=>terminals.sessions().filter(t=>t.running&&isAiCommand(t.pro
 const LEAD='tx.lead.v1',leadKey=(t:{profile:{accountId?:string;label:string;work?:string}})=>`${t.profile.accountId??t.profile.label}|${t.profile.work??''}`;
 const leads=():Record<string,string>=>{try{const v=JSON.parse(localStorage.getItem(LEAD)??'{}');return v&&typeof v==='object'&&!Array.isArray(v)?v:{};}catch{return {};}};
 const canLead=()=>terminals.sessions().filter(t=>t.running&&isAiCommand(t.profile.command)&&!t.profile.login);
+/** The very terminal that leads. Two terminals can have one account, and the kept key alone cannot tell them apart. */
+let leader:{root:string;id:number}|undefined;
 /** The first AI of a project leads until the user chooses another one, or none. */
 const leadId=()=>{if(!root)return;const key=leads()[root];if(key==='none')return;const open=canLead();
- if(key)return open.find(t=>leadKey(t)===key)?.id;
- if(open.length<2||!talk?.on())return;localStorage.setItem(LEAD,JSON.stringify({...leads(),[root]:leadKey(open[0])}));return open[0].id;};
-function setLead(t:import('./terminals').Item){const all=leads(),off=leadId()===t.id;all[root]=off?'none':leadKey(t);localStorage.setItem(LEAD,JSON.stringify(all));aiList.paint();
+ if(key){const same=open.filter(t=>leadKey(t)===key),now=same.find(t=>leader?.root===root&&t.id===leader.id)??same[0];if(now)leader={root,id:now.id};return now?.id;}
+ if(open.length<2||!talk?.on())return;localStorage.setItem(LEAD,JSON.stringify({...leads(),[root]:leadKey(open[0])}));leader={root,id:open[0].id};return open[0].id;};
+function setLead(t:import('./terminals').Item){const all=leads(),off=leadId()===t.id;all[root]=off?'none':leadKey(t);leader=off?undefined:{root,id:t.id};localStorage.setItem(LEAD,JSON.stringify(all));aiList.paint();
  notice(off?`${t.displayName??t.profile.label} no longer leads. The AIs have the limit of six messages again.`:`${t.displayName??t.profile.label} leads now. It can hand out work to the other AIs without the limit of six messages, and that uses their limits too.${talk.on()?'':' Switch on “AIs can talk” so that it can reach them.'}`);}
 const talk=createTalk($<HTMLButtonElement>('talk-toggle'),$<HTMLButtonElement>('talk-log'),{lead:leadId,chosen:on=>{setTalksHere(root,on);renderWelcome();},wanted:()=>talksHere(root),project:()=>root,ready:()=>!switching&&!closing,sessions:()=>terminals.sessions(),notice,
  idle:id=>terminals.idle(id),type:async(id,text,wanted)=>(await terminals.deliver(id,text,undefined,wanted))!=='refused',
