@@ -2,6 +2,18 @@
 
 TX (formerly AX) is an experimental preview, not a production assurance claim.
 
+## TX 1.10.0
+
+News as cards, documents as articles, one AI that leads the others, and prompts from the phone that count like typed ones.
+
+- Browser tests with mocked IPC and Rust tests run on GitHub for Linux and Windows with every pull request.
+- In the native Windows app with stand-in AIs: the first AI leads by itself, a small AI wrote a document that was kept, and addresses other than web pages were refused.
+- The author's own TX: a lead gave four tasks and a review to four real AIs, and all of them answered.
+- The cards were tried with two real answers of Grok in different forms. An AI that writes news in another form can give fewer cards; the full text is always there.
+- Another AI reviewed the code. It found one fault, which is fixed and has a test.
+- That pushing, publishing, spending, deleting and writing to people need the user is an instruction to the AIs, not a lock.
+- Not tested: opening a news link in the browser from the native app, and the points listed for TX 1.9.0.
+
 ## TX 1.9.0
 
 Projects of one folder as a bar, dragging, the PC's AIs on another device over Tailscale, local AI with speech, AIs by API key, tasks when TX starts, news through Grok, starting with Windows, and a window with what is new.

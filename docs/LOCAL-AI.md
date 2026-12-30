@@ -12,6 +12,7 @@ You do not need both. For talking only, do steps 1, 4 and 5. For the text jobs o
 - It does not replace Claude, Codex or Grok. It is much smaller and makes more mistakes.
 - It does not change files, run commands or press Enter. It gives you text, and you decide.
 - Talking works in **English only**, and the text appears after you let go of the key, not while you speak.
+- **Documentation** and **Summary** open as an article and are kept in this project under **Reading**, **Documents**, the newest 100. **Edit text** changes what you copy, not the kept one.
 - **Documentation** and **Summary** give drafts. In our test, one summary said an unfinished upload had worked, and two documentation drafts stated small things the code did not say. Check them against the source before you use them.
 - TX downloads and installs nothing for this. You do that yourself, in the steps below.
 

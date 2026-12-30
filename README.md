@@ -1,13 +1,13 @@
 # TX
 
-Formerly AX. TX 1.9.0 is available as an experimental Windows preview.
+Formerly AX. TX 1.10.0 is available as an experimental Windows preview.
 
 A Windows coding workspace built around real Claude Code, Codex and Grok terminals.
 Edit files, work in Windows or WSL, and prepare a handoff when switching AI accounts.
 
 **Experimental preview.** The Windows installer is unsigned. TX is not affiliated with OpenAI, Anthropic or xAI. Bring your own installed CLIs and accounts.
 
-[Download the Windows preview](https://github.com/jhereeDev/tx/releases/tag/v1.9.0) · [Install](docs/INSTALL.md) · [Terminal workflow](docs/TERMINALS.md) · [Your AIs on another device](docs/REMOTE.md) · [Local AI](docs/LOCAL-AI.md) · [Build from source](docs/DEVELOPMENT.md)
+[Download the Windows preview](https://github.com/jhereeDev/tx/releases/tag/v1.10.0) · [Install](docs/INSTALL.md) · [Terminal workflow](docs/TERMINALS.md) · [Your AIs on another device](docs/REMOTE.md) · [Local AI](docs/LOCAL-AI.md) · [Build from source](docs/DEVELOPMENT.md)
 
 ![Four AI terminals side by side in TX, with a list of what each AI is doing](docs/images/terminals.png)
 
@@ -34,6 +34,8 @@ Edit files, work in Windows or WSL, and prepare a handoff when switching AI acco
 - **Scheduled tasks**: an AI looks at the project at a planned time, or when TX starts, and reports. It can only read. Ready-made: open pull requests, and news about people and companies you choose, found by Grok.
 - **Separate copies**: give an AI its own branch and folder, look at its work, then bring it in.
 - **New project** sets up Git and one brief that Claude and Codex both read. An existing project shows what is ready.
+- **One AI leads**: with AIs can talk on, the first AI of a project hands out work to the others, and they start on it at once. Choose another lead, or none.
+- **Reading**: news as cards you can filter, open and save, and documents of the small AIs as articles.
 - **AIs can talk**: let the open AI terminals message each other, with a visible log and a limit. Grok reads its messages at the end of its next answer.
 - **Usage**: see what each subscription has used and when it resets. After a reset TX can wake Codex and tell the AI that is waiting for it.
 - **Keep running**: close the window and your AIs carry on. Open TX again to come back to them.
