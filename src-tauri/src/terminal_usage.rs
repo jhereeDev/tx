@@ -365,7 +365,7 @@ pub(crate) fn pay_notice(login: &str) -> Option<String> {
 /// For the window: what is known about each of its AI terminals.
 pub fn view(base: &Path, workspace: &Path, ids: &[u64], now: u64) -> Result<Value, String> {
     let workspace = fs::canonicalize(workspace).map_err(|e| e.to_string())?;
-    let sessions: Vec<_> = ids.iter().take(16).filter(|id| bridge::owns(**id)).filter_map(|id| Some((*id, bridge::config(base, *id).filter(|c| c.workspace == workspace)?))).collect();
+    let sessions: Vec<_> = ids.iter().take(crate::terminal::ALL_PROJECTS).filter(|id| bridge::owns(**id)).filter_map(|id| Some((*id, bridge::config(base, *id).filter(|c| c.workspace == workspace)?))).collect();
     let mut all = known(base, &sessions, now);
     all.sort_by_key(|k| ids.iter().position(|id| *id == k.id));
     Ok(all.into_iter().map(|k| {

@@ -261,7 +261,7 @@ pub fn user(base: &Path, workspace: &Path, given: &Value) -> Result<Value, Strin
     let action = given["action"].as_str().unwrap_or("view");
     if let Some(plan) = action.strip_prefix("plan-") { return crate::terminal_plan::user(base, &workspace, plan, given); }
     let to = match given["session"].as_u64() { Some(id) => Some(bridge::config(base, id).filter(|c| c.workspace == workspace).map(|c| owner(&c)).ok_or("That AI is no longer open in this project.")?), None => None };
-    let mut ais: Vec<_> = given["ais"].as_array().into_iter().flatten().take(16).filter_map(Value::as_u64).filter(|id| bridge::owns(*id)).filter_map(|id| Some((id, bridge::config(base, id).filter(|c| c.workspace == workspace)?))).collect();
+    let mut ais: Vec<_> = given["ais"].as_array().into_iter().flatten().take(crate::terminal::ALL_PROJECTS).filter_map(Value::as_u64).filter(|id| bridge::owns(*id)).filter_map(|id| Some((id, bridge::config(base, id).filter(|c| c.workspace == workspace)?))).collect();
     if place(base, &workspace).is_dir() {
         let owners = with(base, &workspace, |board| Ok(board.tasks.iter().filter(|t| t.state != State::Done).filter_map(|t| t.owner.as_ref().map(|o| o.session)).collect::<Vec<_>>()))?;
         for id in owners { if !ais.iter().any(|(seen, _)| *seen == id) {

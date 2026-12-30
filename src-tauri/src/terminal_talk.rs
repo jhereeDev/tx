@@ -265,12 +265,16 @@ struct Typed { ids: Vec<u64>, done: bool }
 /// `entered`: the user pressed Enter in that terminal since the last call, outside a question.
 #[derive(Deserialize)]
 struct Seen { id: u64, name: String, status: String, #[serde(default)] entered: bool }
+/// The AIs of this window and project that really run, with their provider.
+fn present(base: &Path, workspace: &Path, members: Vec<Seen>) -> Vec<(Seen, String)> {
+    members.into_iter().take(crate::terminal::ALL_PROJECTS).filter(|m| bridge::owns(m.id))
+        .filter_map(|m| bridge::config(base, m.id).filter(|c| c.workspace == workspace).map(|c| (m, c.provider))).collect()
+}
 /// Called by the window about once a second while the switch is on, and when it changes.
 pub fn sync(base: &Path, workspace: &Path, given: Sync) -> Result<Value, String> {
     let workspace = fs::canonicalize(workspace).map_err(error)?;
     let path = room(base)?;
-    let seen: Vec<_> = given.members.into_iter().take(16).filter(|m| bridge::owns(m.id))
-        .filter_map(|m| bridge::config(base, m.id).filter(|c| c.workspace == workspace).map(|c| (m, c.provider))).collect();
+    let seen = present(base, &workspace, given.members);
     let sessions: Vec<_> = seen.iter().filter_map(|(m, _)| Some((m.id, bridge::config(base, m.id)?))).collect();
     let known = crate::terminal_usage::known(base, &sessions, now());
     let limits: Vec<_> = known.iter().map(|k| (k.id, k.until, k.cut)).collect();
@@ -581,6 +585,18 @@ mod tests {
         for unknown in [&list[1], &list[2]] { assert!(unknown.as_object().unwrap().contains_key("usage") && unknown["usage"].is_null()); }
         drop(owner);
         fs::remove_dir_all(base).unwrap();
+    }
+    #[test]
+    fn all_ais_of_a_window_with_many_projects_take_part() {
+        let place = std::env::temp_dir().join(format!("tx-many-{}", std::process::id())); let _ = fs::remove_dir_all(&place); let (base, ws) = (place.join("sessions"), place.join("ws")); fs::create_dir_all(&ws).unwrap();
+        let ids: Vec<u64> = (71_000..71_028).collect();
+        for id in &ids { bridge::attach(&base, *id, &ws, None, "claude", None, vec![], None, &mut vec![]).unwrap(); }
+        let members = ids.iter().map(|id| Seen { id: *id, name: format!("AI {id}"), status: "ready".into(), entered: false }).collect();
+        assert_eq!(present(&base, &fs::canonicalize(&ws).unwrap(), members).len(), 28);
+        let reading = json!({"rate_limits": {"five_hour": {"used_percentage": 40.0, "resets_at": now() + 3600}}}).to_string();
+        crate::terminal_usage::record(&bridge::session_dir(&base, 71_027), reading.as_bytes(), now()).unwrap();
+        assert!(crate::terminal_usage::view(&base, &ws, &ids, now()).unwrap().as_array().unwrap().iter().any(|r| r["id"] == 71_027));
+        for id in ids { bridge::release(id); } fs::remove_dir_all(place).unwrap();
     }
     #[test]
     fn list_includes_your_separate_windows_and_paid_notice() {

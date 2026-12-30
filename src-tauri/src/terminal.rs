@@ -15,9 +15,10 @@ const WINDOW: usize = 64 * 1024;
 /// Terminals that may be starting or running at once.
 /// The most the user can set, for one project.
 pub const MAX_SESSIONS: usize = 8;
-/// For all projects of a workspace together.
+/// For all projects of a workspace together. Whatever looks at all terminals of a window looks at this many.
+pub const ALL_PROJECTS: usize = 32;
 #[cfg(not(test))]
-const MAX_RUNNING: usize = 32;
+const MAX_RUNNING: usize = ALL_PROJECTS;
 #[cfg(test)]
 const MAX_RUNNING: usize = MAX_SESSIONS;
 /// The only launchable profiles. Anything else is refused, whatever the settings say.
