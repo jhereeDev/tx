@@ -33,25 +33,58 @@ impl Store {
     }
     /// Short metadata transaction shared by every TX window.
     pub fn lock(&self) -> Result<File> {
-        let file=self.lock_file("store.lock")?;
-        let deadline=std::time::Instant::now()+std::time::Duration::from_secs(4);
-        loop { match file.try_lock_exclusive() { Ok(())=>return Ok(file),Err(_) if std::time::Instant::now()<deadline=>std::thread::sleep(std::time::Duration::from_millis(5)),Err(_)=>return Err(fail("storage")) } }
+        let file = self.lock_file("store.lock")?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
+        loop {
+            match file.try_lock_exclusive() {
+                Ok(()) => return Ok(file),
+                Err(_) if std::time::Instant::now() < deadline => {
+                    std::thread::sleep(std::time::Duration::from_millis(5))
+                }
+                Err(_) => return Err(fail("storage")),
+            }
+        }
     }
-    fn lock_file(&self,name:&str)->Result<File>{
-        let path=self.root.join(name);regular(&path)?;
-        OpenOptions::new().create(true).truncate(false).read(true).write(true).open(path).map_err(|_|fail("storage"))
+    fn lock_file(&self, name: &str) -> Result<File> {
+        let path = self.root.join(name);
+        regular(&path)?;
+        OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(path)
+            .map_err(|_| fail("storage"))
     }
     /// Long lease only while this window shares. The label is a folder name, never its path.
-    pub fn host(&self,folder:&str)->Result<File>{
-        use std::io::{Read,Seek,SeekFrom};
-        let mut file=self.lock_file("sharing.lock")?;
-        if file.try_lock_exclusive().is_err(){
-            let mut label=String::new();let _=file.take(512).read_to_string(&mut label);
-            let label:String=label.chars().filter(|c|!c.is_control()).take(120).collect();
-            let mut error=fail("host_busy");error.message=format!("Machines is shared by the {} window. Stop sharing there first.",if label.is_empty(){"other TX"}else{&label});return Err(error);
+    pub fn host(&self, folder: &str) -> Result<File> {
+        use std::io::{Read, Seek, SeekFrom};
+        let mut file = self.lock_file("sharing.lock")?;
+        if file.try_lock_exclusive().is_err() {
+            let mut label = String::new();
+            let _ = file.take(512).read_to_string(&mut label);
+            let label: String = label
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(120)
+                .collect();
+            let mut error = fail("host_busy");
+            error.message = format!(
+                "Machines is shared by the {} window. Stop sharing there first.",
+                if label.is_empty() { "other TX" } else { &label }
+            );
+            return Err(error);
         }
-        let label:String=folder.chars().filter(|c|!c.is_control()).take(120).collect();
-        file.set_len(0).and_then(|()|file.seek(SeekFrom::Start(0))).and_then(|_|file.write_all(label.as_bytes())).and_then(|()|file.sync_all()).map_err(|_|fail("storage"))?;
+        let label: String = folder
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(120)
+            .collect();
+        file.set_len(0)
+            .and_then(|()| file.seek(SeekFrom::Start(0)))
+            .and_then(|_| file.write_all(label.as_bytes()))
+            .and_then(|()| file.sync_all())
+            .map_err(|_| fail("storage"))?;
         Ok(file)
     }
     pub fn load(&self) -> Result<Option<Value>> {
@@ -174,36 +207,80 @@ pub fn protect(bytes: &[u8], encrypt: bool) -> Result<Vec<u8>> {
 }
 
 /// Dependency seams for ordinary storage and recovery tests.
-pub trait Lease:Send+Sync {}
+pub trait Lease: Send + Sync {}
 impl Lease for File {}
 pub trait Transaction {
-    fn load(&self)->Result<Option<Value>>;
-    fn save(&self,value:&Value)->Result<()>;
+    fn load(&self) -> Result<Option<Value>>;
+    fn save(&self, value: &Value) -> Result<()>;
 }
-pub trait Storage:Send+Sync {
-    fn transaction(&self)->Result<Box<dyn Transaction+'_>>;
-    fn share(&self,label:&str)->Result<Box<dyn Lease>>;
+pub trait Storage: Send + Sync {
+    fn transaction(&self) -> Result<Box<dyn Transaction + '_>>;
+    fn share(&self, label: &str) -> Result<Box<dyn Lease>>;
 }
-struct FileTransaction<'a>{store:&'a Store,_lock:File}
-impl Transaction for FileTransaction<'_>{
-    fn load(&self)->Result<Option<Value>>{self.store.load()}
-    fn save(&self,value:&Value)->Result<()>{self.store.save(value)}
+struct FileTransaction<'a> {
+    store: &'a Store,
+    _lock: File,
 }
-impl Storage for Store{
-    fn transaction(&self)->Result<Box<dyn Transaction+'_>>{Ok(Box::new(FileTransaction{store:self,_lock:self.lock()?}))}
-    fn share(&self,label:&str)->Result<Box<dyn Lease>>{Ok(Box::new(self.host(label)?))}
+impl Transaction for FileTransaction<'_> {
+    fn load(&self) -> Result<Option<Value>> {
+        self.store.load()
+    }
+    fn save(&self, value: &Value) -> Result<()> {
+        self.store.save(value)
+    }
+}
+impl Storage for Store {
+    fn transaction(&self) -> Result<Box<dyn Transaction + '_>> {
+        Ok(Box::new(FileTransaction {
+            store: self,
+            _lock: self.lock()?,
+        }))
+    }
+    fn share(&self, label: &str) -> Result<Box<dyn Lease>> {
+        Ok(Box::new(self.host(label)?))
+    }
 }
 #[derive(Default)]
-pub struct MemoryStore { value:std::sync::Mutex<Option<Value>>, owner:std::sync::Arc<std::sync::Mutex<Option<String>>> }
-struct MemoryTransaction<'a>{value:std::cell::RefCell<std::sync::MutexGuard<'a,Option<Value>>>}
-impl Transaction for MemoryTransaction<'_>{
-    fn load(&self)->Result<Option<Value>>{Ok((**self.value.borrow()).clone())}
-    fn save(&self,value:&Value)->Result<()>{**self.value.borrow_mut()=Some(value.clone());Ok(())}
+pub struct MemoryStore {
+    value: std::sync::Mutex<Option<Value>>,
+    owner: std::sync::Arc<std::sync::Mutex<Option<String>>>,
+}
+struct MemoryTransaction<'a> {
+    value: std::cell::RefCell<std::sync::MutexGuard<'a, Option<Value>>>,
+}
+impl Transaction for MemoryTransaction<'_> {
+    fn load(&self) -> Result<Option<Value>> {
+        Ok((**self.value.borrow()).clone())
+    }
+    fn save(&self, value: &Value) -> Result<()> {
+        **self.value.borrow_mut() = Some(value.clone());
+        Ok(())
+    }
 }
 struct MemoryLease(std::sync::Arc<std::sync::Mutex<Option<String>>>);
-impl Lease for MemoryLease{}
-impl Drop for MemoryLease{fn drop(&mut self){if let Ok(mut owner)=self.0.lock(){*owner=None;}}}
-impl Storage for MemoryStore{
-    fn transaction(&self)->Result<Box<dyn Transaction+'_>>{Ok(Box::new(MemoryTransaction{value:std::cell::RefCell::new(self.value.lock().map_err(|_|fail("storage"))?)}))}
-    fn share(&self,label:&str)->Result<Box<dyn Lease>>{let mut owner=self.owner.lock().map_err(|_|fail("storage"))?;if let Some(name)=owner.as_ref(){let mut e=fail("host_busy");e.message=format!("Machines is shared by the {name} window. Stop sharing there first.");return Err(e);}*owner=Some(label.into());Ok(Box::new(MemoryLease(self.owner.clone())))}
+impl Lease for MemoryLease {}
+impl Drop for MemoryLease {
+    fn drop(&mut self) {
+        if let Ok(mut owner) = self.0.lock() {
+            *owner = None;
+        }
+    }
+}
+impl Storage for MemoryStore {
+    fn transaction(&self) -> Result<Box<dyn Transaction + '_>> {
+        Ok(Box::new(MemoryTransaction {
+            value: std::cell::RefCell::new(self.value.lock().map_err(|_| fail("storage"))?),
+        }))
+    }
+    fn share(&self, label: &str) -> Result<Box<dyn Lease>> {
+        let mut owner = self.owner.lock().map_err(|_| fail("storage"))?;
+        if let Some(name) = owner.as_ref() {
+            let mut e = fail("host_busy");
+            e.message =
+                format!("Machines is shared by the {name} window. Stop sharing there first.");
+            return Err(e);
+        }
+        *owner = Some(label.into());
+        Ok(Box::new(MemoryLease(self.owner.clone())))
+    }
 }

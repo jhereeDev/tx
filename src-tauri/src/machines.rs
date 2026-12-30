@@ -1,5 +1,5 @@
 //! Two installations belonging to one user. The host owns authorization and delivery lifetimes.
-use crate::machines_store::{Store,Storage,Transaction,Lease};
+use crate::machines_store::{Lease, Storage, Store, Transaction};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -26,6 +26,7 @@ pub fn fail(code: &str) -> Error {
             "unsupported" => "This action is not available in this slice.",
             "unreachable" => "The other machine could not be reached.",
             "conflict" => "This request ID already belongs to another action.",
+            "already_paired" => "Remove this machine first, then pair again.",
             "stale_screen" => "Refresh the complete question before answering.",
             "expired" => "This request expired. Look at the current state.",
             "not_shared" => "This project is not shared.",
@@ -47,6 +48,19 @@ pub(crate) fn random() -> Result<String> {
     let mut b = [0u8; 32];
     getrandom::fill(&mut b).map_err(|_| fail("internal"))?;
     Ok(b.iter().map(|b| format!("{b:02x}")).collect())
+}
+fn computer_name() -> String {
+    let raw = std::env::var("COMPUTERNAME")
+        .or_else(|_| std::env::var("HOSTNAME"))
+        .unwrap_or_else(|_| "My TX".into());
+    raw.chars().filter(|c| !c.is_control()).take(120).collect()
+}
+fn confirmation(ticket: &str, host: &str, peer: &str) -> String {
+    let digest = Sha256::digest(serde_json::to_vec(&[ticket, host, peer]).unwrap_or_default());
+    format!(
+        "{:06}",
+        u32::from_be_bytes(digest[..4].try_into().unwrap()) % 1_000_000
+    )
 }
 fn hash(s: &str) -> String {
     Sha256::digest(s.as_bytes())
@@ -153,40 +167,86 @@ struct Inner {
     attempts: HashMap<String, Attempt>,
     keys: HashMap<String, String>,
     peer_states: HashMap<String, String>,
+    current: Option<String>,
     sessions: HashMap<String, Session>,
     requests: HashMap<String, Pending>,
 }
-pub trait Clock:Send+Sync {fn now(&self)->Duration; fn unix_seconds(&self)->u64;}
-pub struct SystemClock { began:Instant, unix:u64 }
-impl Default for SystemClock {fn default()->Self{Self{began:Instant::now(),unix:std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs()}}}
-impl Clock for SystemClock{fn now(&self)->Duration{self.began.elapsed()}fn unix_seconds(&self)->u64{self.unix+self.began.elapsed().as_secs()}}
+pub trait Clock: Send + Sync {
+    fn now(&self) -> Duration;
+    fn unix_seconds(&self) -> u64;
+}
+pub struct SystemClock {
+    began: Instant,
+    unix: u64,
+}
+impl Default for SystemClock {
+    fn default() -> Self {
+        Self {
+            began: Instant::now(),
+            unix: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs(),
+        }
+    }
+}
+impl Clock for SystemClock {
+    fn now(&self) -> Duration {
+        self.began.elapsed()
+    }
+    fn unix_seconds(&self) -> u64 {
+        self.unix + self.began.elapsed().as_secs()
+    }
+}
 /// Injectable conversation reader; the coordinator checks grants before and after this call.
-pub type ChatReader=dyn Fn(&str,u64,&str)->Option<Value>+Send+Sync;
+pub type ChatReader = dyn Fn(&str, u64, &str) -> Option<Value> + Send + Sync;
 pub type Emit = dyn Fn(&str, Value) + Send + Sync;
 pub struct Coordinator {
     inner: Mutex<Inner>,
     store: Arc<dyn Storage>,
-    host_lease:Mutex<Option<Box<dyn Lease>>>,
-    clock:Arc<dyn Clock>,
-    chat:Arc<ChatReader>,
+    host_lease: Mutex<Option<Box<dyn Lease>>>,
+    clock: Arc<dyn Clock>,
+    chat: Arc<ChatReader>,
     emit: Arc<Emit>,
 }
-struct Locked<'a>{inner:std::sync::MutexGuard<'a,Inner>,_disk:Box<dyn Transaction+'a>}
-impl std::ops::Deref for Locked<'_>{type Target=Inner;fn deref(&self)->&Inner{&self.inner}}
-impl std::ops::DerefMut for Locked<'_>{fn deref_mut(&mut self)->&mut Inner{&mut self.inner}}
+struct Locked<'a> {
+    inner: std::sync::MutexGuard<'a, Inner>,
+    _disk: Box<dyn Transaction + 'a>,
+}
+impl std::ops::Deref for Locked<'_> {
+    type Target = Inner;
+    fn deref(&self) -> &Inner {
+        &self.inner
+    }
+}
+impl std::ops::DerefMut for Locked<'_> {
+    fn deref_mut(&mut self) -> &mut Inner {
+        &mut self.inner
+    }
+}
 impl Coordinator {
     pub fn open(base: &Path, emit: Arc<Emit>) -> Result<Arc<Self>> {
-        Self::with(Arc::new(Store::open(base)?),Arc::new(SystemClock::default()),emit,Arc::new(|_,_,_|None))
+        Self::with(
+            Arc::new(Store::open(base)?),
+            Arc::new(SystemClock::default()),
+            emit,
+            Arc::new(|_, _, _| None),
+        )
     }
-    pub fn with(store:Arc<dyn Storage>,clock:Arc<dyn Clock>,emit:Arc<Emit>,chat:Arc<ChatReader>)->Result<Arc<Self>>{
-        let disk=store.transaction()?;
+    pub fn with(
+        store: Arc<dyn Storage>,
+        clock: Arc<dyn Clock>,
+        emit: Arc<Emit>,
+        chat: Arc<ChatReader>,
+    ) -> Result<Arc<Self>> {
+        let disk = store.transaction()?;
         let saved: Saved = match disk.load()? {
             Some(v) => serde_json::from_value(v).map_err(|_| fail("storage"))?,
             None => Saved {
                 network: None,
                 owner: None,
                 version: 1,
-                machine: json!({"id":random()?,"name":"My TX"}),
+                machine: json!({"id":random()?,"name":computer_name()}),
                 projects: vec![],
                 inbound: vec![],
                 peers: vec![],
@@ -211,8 +271,10 @@ impl Coordinator {
         disk.save(&serde_json::to_value(&saved).map_err(|_| fail("storage"))?)?;
         drop(disk);
         Ok(Arc::new(Self {
-            store,clock,chat,
-            host_lease:Mutex::new(None),
+            store,
+            clock,
+            chat,
+            host_lease: Mutex::new(None),
             emit,
             inner: Mutex::new(Inner {
                 saved,
@@ -224,32 +286,80 @@ impl Coordinator {
                 attempts: HashMap::new(),
                 keys,
                 peer_states: HashMap::new(),
+                current: None,
                 sessions: HashMap::new(),
                 requests: HashMap::new(),
             }),
         }))
     }
     fn lock(&self) -> Result<Locked<'_>> {
-        let mut inner=self.inner.lock().map_err(|_|fail("internal"))?;
-        let disk=self.store.transaction()?;
-        let saved:Saved=serde_json::from_value(disk.load()?.ok_or_else(||fail("storage"))?).map_err(|_|fail("storage"))?;
-        #[cfg(windows)] {
-            let mut keys=HashMap::new();
-            for p in &saved.peers {if !p.sealed.is_empty(){keys.insert(p.id.clone(),String::from_utf8(crate::machines_store::protect(&p.sealed,false)?).map_err(|_|fail("storage"))?);}}
-            inner.keys=keys;
+        let mut inner = self.inner.lock().map_err(|_| fail("internal"))?;
+        let disk = self.store.transaction()?;
+        let saved: Saved = serde_json::from_value(disk.load()?.ok_or_else(|| fail("storage"))?)
+            .map_err(|_| fail("storage"))?;
+        #[cfg(windows)]
+        {
+            let mut keys = HashMap::new();
+            for p in &saved.peers {
+                if !p.sealed.is_empty() {
+                    keys.insert(
+                        p.id.clone(),
+                        String::from_utf8(crate::machines_store::protect(&p.sealed, false)?)
+                            .map_err(|_| fail("storage"))?,
+                    );
+                }
+            }
+            inner.keys = keys;
         }
-        #[cfg(not(windows))] inner.keys.retain(|id,_|saved.peers.iter().any(|p|&p.id==id));
-        inner.saved=saved;
-        Ok(Locked{inner,_disk:disk})
+        #[cfg(not(windows))]
+        inner
+            .keys
+            .retain(|id, _| saved.peers.iter().any(|p| &p.id == id));
+        inner.saved = saved;
+        let now = self.clock.now();
+        let mut expired = vec![];
+        for p in inner.requests.values_mut() {
+            if p.outcome.is_none() && now.saturating_sub(p.born) >= Duration::from_secs(40) {
+                let result = json!({"state":"uncertain","why":"Delivery confirmation expired."});
+                if let Some(sender) = p.sender.take() {
+                    let _ = sender.send(result.clone());
+                }
+                p.outcome = Some(result);
+                expired.push(p.token.clone());
+            }
+        }
+        inner.requests.retain(|_, p| {
+            p.outcome.is_none() || now.saturating_sub(p.born) < Duration::from_secs(1200)
+        });
+        if !expired.is_empty() {
+            (self.emit)(
+                "machines-cancel",
+                json!({"tokens":expired,"reason":"expired"}),
+            );
+        }
+        Ok(Locked { inner, _disk: disk })
     }
-    pub fn owns_host(&self)->bool {self.host_lease.lock().is_ok_and(|lease|lease.is_some())}
-    pub fn claim_host(&self,folder:&str)->Result<()> {
-        let mut lease=self.host_lease.lock().map_err(|_|fail("internal"))?;
-        if lease.is_none(){*lease=Some(self.store.share(folder)?);}Ok(())
+    pub fn maintain(&self) -> Result<()> {
+        drop(self.lock()?);
+        Ok(())
+    }
+    pub fn owns_host(&self) -> bool {
+        self.host_lease.lock().is_ok_and(|lease| lease.is_some())
+    }
+    pub fn claim_host(&self, folder: &str) -> Result<()> {
+        let mut lease = self.host_lease.lock().map_err(|_| fail("internal"))?;
+        if lease.is_none() {
+            *lease = Some(self.store.share(folder)?);
+        }
+        Ok(())
     }
     /// Call only after the listener and forwarding are closed.
-    pub fn release_host(&self){if let Ok(mut lease)=self.host_lease.lock(){lease.take();}}
-    fn save(&self, s: &Inner) -> Result<()> {
+    pub fn release_host(&self) {
+        if let Ok(mut lease) = self.host_lease.lock() {
+            lease.take();
+        }
+    }
+    fn save(&self, s: &Locked<'_>) -> Result<()> {
         s._disk
             .save(&serde_json::to_value(&s.saved).map_err(|_| fail("storage"))?)
     }
@@ -276,6 +386,7 @@ impl Coordinator {
             s.pairs.clear();
             s.sessions.clear();
             s.shared.clear();
+            s.current = None;
             self.cancel(&mut s, "shutdown");
         }
         self.changed("shutdown");
@@ -295,7 +406,6 @@ impl Coordinator {
         s.sessions.clear();
         s.saved.network = Some(net.id.clone());
         s.saved.owner = Some(net.owner.clone());
-        s.saved.machine["name"] = net.host.split('.').next().unwrap_or("My TX").into();
         self.save(&s)?;
         s.network = Some(net);
         s.on = true;
@@ -313,9 +423,9 @@ impl Coordinator {
             .iter()
             .map(|p| json!({"peer_id":p.peer_id,"name":p.name,"grants":p.grants}))
             .collect();
-        let requests:Vec<Value>=s.pairs.iter().filter(|(_,p)|p.answer.is_none() && self.clock.now().saturating_sub(p.born).as_secs()<120).map(|(t,p)|json!({"ticket":t,"machine":p.machine,"expires_in":120-self.clock.now().saturating_sub(p.born).as_secs()})).collect();
+        let requests:Vec<Value>=s.pairs.iter().filter(|(_,p)|p.answer.is_none() && self.clock.now().saturating_sub(p.born).as_secs()<120).map(|(t,p)|json!({"ticket":t,"machine":p.machine,"confirmation":confirmation(t,s.saved.machine["id"].as_str().unwrap_or(""),p.machine["id"].as_str().unwrap_or("")),"expires_in":120-self.clock.now().saturating_sub(p.born).as_secs()})).collect();
         Ok(
-            json!({"machine":s.saved.machine,"on":s.on,"address":s.network.as_ref().map(|n|format!("http://{}:47832",n.host)),"network_id":s.network.as_ref().map(|n|&n.id),"projects":projects,"peers":peers,"requests":requests,"grants":grants,"capabilities":{"start":false},"transport":if s.on {"Private Tailscale forwarding enabled."} else {"Sharing is off."}}),
+            json!({"machine":s.saved.machine,"current_project_id":s.current,"on":s.on,"address":s.network.as_ref().map(|n|format!("http://{}:47832",n.host)),"network_id":s.network.as_ref().map(|n|&n.id),"projects":projects,"peers":peers,"requests":requests,"grants":grants,"capabilities":{"start":false},"transport":if s.on {"Private Tailscale forwarding enabled."} else {"Sharing is off."}}),
         )
     }
     /// Local IPC only. main.rs validates the owning workspace before project/publish.
@@ -336,6 +446,10 @@ impl Coordinator {
             return Err(fail("expired"));
         }
         match action {
+            "rename" => {
+                s.saved.machine["name"] = name(v, "name")?.into();
+                self.save(&s)?;
+            }
             "project" => {
                 let path = text(v, "project", 4096)?;
                 let label = name(v, "name")?;
@@ -362,6 +476,7 @@ impl Coordinator {
                         id
                     }
                 };
+                s.current = Some(id.clone());
                 // Fail closed if the change cannot be recorded.
                 s.shared.retain(|p| p != &id);
                 s.sessions.retain(|_, a| a.value["project_id"] != id);
@@ -418,7 +533,7 @@ impl Coordinator {
                     if next.values().any(|a: &Session| a.terminal == terminal) {
                         return Err(fail("invalid_request"));
                     }
-                    next.insert(id.clone(),Session{terminal,updated:self.clock.now(),value:json!({"id":id,"project_id":project,"name":label,"provider":provider,"status":status,"screen":screen,"text":raw,"incomplete":ai["incomplete"]==true})});
+                    next.insert(id.clone(),Session{terminal,updated:self.clock.now(),value:json!({"id":id,"project_id":project,"name":label,"provider":provider,"status":status,"screen":screen,"request_epoch":self.clock.unix_seconds()/600,"text":raw,"incomplete":ai["incomplete"]==true})});
                 }
                 s.sessions.retain(|_, a| a.value["project_id"] != project);
                 s.sessions.extend(next);
@@ -454,14 +569,19 @@ impl Coordinator {
                 let p = s
                     .pairs
                     .get(&ticket)
-                    .filter(|p| p.answer.is_none() && self.clock.now().saturating_sub(p.born) < Duration::from_secs(120))
+                    .filter(|p| {
+                        p.answer.is_none()
+                            && self.clock.now().saturating_sub(p.born) < Duration::from_secs(120)
+                    })
                     .ok_or_else(|| fail("expired"))?;
                 let peer_id = text(&p.machine, "id", 128)?;
                 let label = name(&p.machine, "name")?;
                 let key_hash = p.key_hash.clone();
                 if allow {
                     if s.saved.inbound.iter().any(|p| p.peer_id == peer_id) {
-                        return Err(fail("conflict"));
+                        let mut e = fail("already_paired");
+                        e.message = "Remove this machine first, then pair again.".into();
+                        return Err(e);
                     }
                     let net = s.network.clone().ok_or_else(|| fail("network_changed"))?;
                     s.saved.inbound.push(Inbound {
@@ -527,6 +647,17 @@ impl Coordinator {
         self.changed(action);
         self.view()
     }
+    pub fn current_project(&self, path: Option<&str>) -> Result<()> {
+        let mut s = self.lock()?;
+        s.current = path.and_then(|path| {
+            s.saved
+                .projects
+                .iter()
+                .find(|p| p.path == path)
+                .map(|p| p.id.clone())
+        });
+        Ok(())
+    }
     pub fn remembered_network(&self, path: &str) -> Result<Option<(String, String)>> {
         let s = self.lock()?;
         Ok(
@@ -553,6 +684,7 @@ impl Coordinator {
             .find(|p| p.path == path && p.remember)
             .map(|p| p.id.clone())
             .ok_or_else(|| fail("not_shared"))?;
+        s.current = Some(id.clone());
         if !s.shared.contains(&id) {
             s.shared.push(id);
         }
@@ -586,7 +718,8 @@ impl Coordinator {
                     .replace([' ', '-'], "")
                     .to_ascii_uppercase();
                 let (expected, born, tries) = s.code.as_mut().ok_or_else(|| fail("expired"))?;
-                if self.clock.now().saturating_sub(*born) > Duration::from_secs(120) || *tries >= 5 {
+                if self.clock.now().saturating_sub(*born) > Duration::from_secs(120) || *tries >= 5
+                {
                     return Err(fail("expired"));
                 }
                 *tries += 1;
@@ -600,11 +733,11 @@ impl Coordinator {
                     Pair {
                         machine,
                         key_hash: hash(key),
-                        born: Duration::now(),
+                        born: self.clock.now(),
                         answer: None,
                     },
                 );
-                let result = json!({"ticket":ticket,"host":s.saved.machine});
+                let result = json!({"ticket":ticket,"host":s.saved.machine,"confirmation":confirmation(&ticket,s.saved.machine["id"].as_str().unwrap_or(""),s.pairs[&ticket].machine["id"].as_str().unwrap_or(""))});
                 drop(s);
                 self.changed("pairing");
                 return Ok(result);
@@ -650,7 +783,7 @@ impl Coordinator {
                 .projects
                 .iter()
                 .filter(|p| allowed(&p.id, false))
-                .map(|p| json!({"id":p.id,"name":p.name,"shared":true,"remember":p.remember}))
+                .map(|p| json!({"id":p.id,"name":p.name,"shared":true,"remember":p.remember,"permission":peer.grants.iter().find(|g|g.project_id==p.id).map(|g|&g.permission)}))
                 .collect();
             let ais: Vec<Value> = s
                 .sessions
@@ -676,12 +809,46 @@ impl Coordinator {
             .filter(|a| self.clock.now().saturating_sub(a.updated) < Duration::from_secs(5))
             .ok_or_else(|| fail("expired"))?;
         let project = ai.value["project_id"].as_str().unwrap_or("").to_owned();
-        if !allowed(&project, v["action"] != "session") {
+        if !allowed(&project, v["action"] != "session" && v["action"] != "chat") {
             return Err(fail("denied"));
         }
         if v["action"] == "session" {
             return Ok(ai.value.clone());
         }
+        if v["action"] == "chat" {
+            let seen = v["seen"]
+                .as_str()
+                .filter(|s| s.len() <= 256 && plain(s))
+                .ok_or_else(|| fail("invalid_request"))?;
+            let terminal = ai.terminal;
+            let path = s
+                .saved
+                .projects
+                .iter()
+                .find(|p| p.id == project)
+                .ok_or_else(|| fail("not_shared"))?
+                .path
+                .clone();
+            drop(s);
+            let result = (self.chat)(&path, terminal, seen).unwrap_or(Value::Null);
+            let s = self.lock()?;
+            let authorized = s.on
+                && s.sessions
+                    .get(&session)
+                    .is_some_and(|a| a.terminal == terminal && a.value["project_id"] == project)
+                && s.shared.contains(&project)
+                && s.saved.inbound.iter().any(|p| {
+                    p.peer_id == peer.peer_id
+                        && equal(&p.key_hash, &hash(key))
+                        && p.grants.iter().any(|g| g.project_id == project)
+                });
+            return if authorized {
+                Ok(result)
+            } else {
+                Err(fail("denied"))
+            };
+        }
+
         let terminal = ai.terminal;
         let screen = ai.value["screen"].clone();
         let status = ai.value["status"].clone();
@@ -691,6 +858,20 @@ impl Coordinator {
             return Err(fail("invalid_request"));
         }
         let request = text(v, "request_id", 128)?;
+        let issued = request
+            .split_once(':')
+            .and_then(|(at, id)| {
+                if id.is_empty() {
+                    None
+                } else {
+                    at.parse::<u64>().ok()
+                }
+            })
+            .ok_or_else(|| fail("invalid_request"))?;
+        let epoch = self.clock.unix_seconds() / 600;
+        if issued > epoch || epoch - issued > 1 {
+            return Err(fail("expired"));
+        }
         let unique = format!("{}:{request}", peer.peer_id);
         let fingerprint = hash(&serde_json::to_string(v).map_err(|_| fail("invalid_request"))?);
         if let Some(old) = s.requests.get(&unique) {
@@ -745,7 +926,7 @@ impl Coordinator {
                 session,
                 fingerprint,
                 token,
-                born: Duration::now(),
+                born: self.clock.now(),
                 screen: if action == "answer" {
                     v["screen"].as_u64()
                 } else {
@@ -770,7 +951,7 @@ impl Coordinator {
             crate::machines_net::request(net, address, key, body)
         })
     }
-    fn client_with(
+    pub fn client_with(
         &self,
         v: &Value,
         net: &crate::machines_net::Network,
@@ -791,6 +972,15 @@ impl Coordinator {
                 &json!({"action":"pair_request","machine":machine,"code":v["code"]}),
             )?;
             let ticket = text(&result, "ticket", 128)?;
+            if result["confirmation"]
+                != confirmation(
+                    &ticket,
+                    result["host"]["id"].as_str().unwrap_or(""),
+                    machine["id"].as_str().unwrap_or(""),
+                )
+            {
+                return Err(fail("denied"));
+            }
             text(&result["host"], "id", 128)?;
             name(&result["host"], "name")?;
             let mut s = self.lock()?;
@@ -806,7 +996,7 @@ impl Coordinator {
                     network: net.identity.id.clone(),
                     host: result["host"].clone(),
                     key,
-                    born: Duration::now(),
+                    born: self.clock.now(),
                 },
             );
             return Ok(result);
@@ -913,7 +1103,7 @@ impl Coordinator {
         }
     }
 }
-fn valid(s: &Inner, token: &str,now:Duration) -> bool {
+fn valid(s: &Inner, token: &str, now: Duration) -> bool {
     s.on && s.requests.values().any(|p| {
         p.token == token
             && p.outcome.is_none()
@@ -946,12 +1136,17 @@ mod tests {
     }
     impl Fixture {
         fn new() -> Self {
+            Self::with_chat(Arc::new(|_, _, _| None))
+        }
+        fn with_chat(chat: Arc<ChatReader>) -> Self {
             let base = std::env::temp_dir().join(format!("tx-machines-test-{}", random().unwrap()));
             let events = Arc::new(Mutex::new(vec![]));
             let capture = events.clone();
-            let host = Coordinator::open(
-                &base,
+            let host = Coordinator::with(
+                Arc::new(Store::open(&base).unwrap()),
+                Arc::new(SystemClock::default()),
                 Arc::new(move |name, value| capture.lock().unwrap().push((name.into(), value))),
+                chat,
             )
             .unwrap();
             host.enable(crate::remote_access::Network {
@@ -1002,10 +1197,12 @@ mod tests {
     fn identity_is_stable_and_second_coordinator_is_refused() {
         let f = Fixture::new();
         let id = f.host.view().unwrap()["machine"]["id"].clone();
-        let other=Coordinator::open(&f.base,Arc::new(|_,_|{})).unwrap();
-        assert_eq!(other.view().unwrap()["machine"]["id"],id);
-        assert_eq!(other.claim_host("Other").unwrap_err().code,"host_busy");
-        f.host.stop();f.host.release_host();other.claim_host("Other").unwrap();
+        let other = Coordinator::open(&f.base, Arc::new(|_, _| {})).unwrap();
+        assert_eq!(other.view().unwrap()["machine"]["id"], id);
+        assert_eq!(other.claim_host("Other").unwrap_err().code, "host_busy");
+        f.host.stop();
+        f.host.release_host();
+        other.claim_host("Other").unwrap();
         let saved = f.host.store.transaction().unwrap().load().unwrap().unwrap();
         assert_eq!(saved["machine"]["id"], id);
     }
@@ -1042,7 +1239,7 @@ mod tests {
         let project = f.project();
         let key = f.pair(&project, "control");
         let session = f.publish(&project, "ready");
-        let body = json!({"action":"prompt","session_id":session,"request_id":"one","text":"Explain this project."});
+        let body = json!({"action":"prompt","session_id":session,"request_id":format!("{}:one",f.host.clock.unix_seconds()/600),"text":"Explain this project."});
         let host = f.host.clone();
         let request = body.clone();
         let secret = key.clone();
@@ -1202,7 +1399,14 @@ mod tests {
             .unwrap();
         assert_eq!(list["ais"].as_array().unwrap().len(), 1);
         assert!(paired.get("key").is_none());
-        let persisted = laptop.host.store.transaction().unwrap().load().unwrap().unwrap();
+        let persisted = laptop
+            .host
+            .store
+            .transaction()
+            .unwrap()
+            .load()
+            .unwrap()
+            .unwrap();
         let secrets = laptop.host.lock().unwrap().keys.clone();
         for key in secrets.values() {
             assert!(!persisted.to_string().contains(key));
@@ -1237,5 +1441,137 @@ mod tests {
             .unwrap();
         assert_eq!(restored["projects"][0]["id"], project);
         assert_eq!(restored["projects"][0]["shared"], true);
+    }
+    #[test]
+    fn completion_accepts_screen_updated_by_successful_answer() {
+        let f = Fixture::new();
+        let project = f.project();
+        f.pair(&project, "control");
+        let session = f.publish(&project, "waiting");
+        {
+            let mut s = f.host.lock().unwrap();
+            s.requests.insert(
+                "answer".into(),
+                Pending {
+                    peer: "other".into(),
+                    session,
+                    fingerprint: "body".into(),
+                    token: "answer-token".into(),
+                    born: f.host.clock.now(),
+                    screen: Some(1),
+                    sender: None,
+                    outcome: None,
+                },
+            );
+        }
+        assert_eq!(
+            f.host
+                .local(&json!({"action":"still","token":"answer-token"}))
+                .unwrap()["may"],
+            true
+        );
+        f.host.local(&json!({"action":"publish","project_id":project,"ais":[{"terminal_id":4,"name":"Claude","provider":"claude","status":"working","screen":2,"text":"Working"}]})).unwrap();
+        f.host
+            .local(&json!({"action":"complete","token":"answer-token","state":"sent"}))
+            .unwrap();
+        assert_eq!(
+            f.host.lock().unwrap().requests["answer"]
+                .outcome
+                .as_ref()
+                .unwrap()["state"],
+            "sent"
+        );
+    }
+    #[test]
+    fn independent_windows_refresh_metadata_without_taking_sharing() {
+        let store = Arc::new(crate::machines_store::MemoryStore::default());
+        let open = || {
+            Coordinator::with(
+                store.clone(),
+                Arc::new(SystemClock::default()),
+                Arc::new(|_, _| {}),
+                Arc::new(|_, _, _| None),
+            )
+            .unwrap()
+        };
+        let first = open();
+        let second = open();
+        first.claim_host("Personal").unwrap();
+        first
+            .local(&json!({"action":"rename","name":"Office PC"}))
+            .unwrap();
+        assert_eq!(second.view().unwrap()["machine"]["name"], "Office PC");
+        second.local(&json!({"action":"project","project":"/second","name":"Second","shared":false,"remember":false})).unwrap();
+        first.local(&json!({"action":"project","project":"/first","name":"First","shared":false,"remember":false})).unwrap();
+        assert_eq!(
+            second.view().unwrap()["projects"].as_array().unwrap().len(),
+            2
+        );
+        assert!(second
+            .claim_host("Work")
+            .unwrap_err()
+            .message
+            .contains("Personal"));
+        first.release_host();
+        second.claim_host("Work").unwrap();
+    }
+    #[test]
+    fn chat_reader_returns_messages_for_a_view_grant() {
+        let f = Fixture::with_chat(Arc::new(|project, id, seen| {
+            assert_eq!(project, "/disposable/project");
+            assert_eq!(id, 4);
+            assert_eq!(seen, "");
+            Some(json!({"rev":"one","messages":[{"who":"ai","text":"Hello"}]}))
+        }));
+        let project = f.project();
+        let key = f.pair(&project, "view");
+        let session = f.publish(&project, "ready");
+        let chat = f
+            .host
+            .receive(
+                &json!({"action":"chat","session_id":session,"seen":""}),
+                &key,
+            )
+            .unwrap();
+        assert_eq!(chat["messages"][0]["text"], "Hello");
+    }
+    struct TestClock(std::sync::atomic::AtomicU64);
+    impl Clock for TestClock {
+        fn now(&self) -> Duration {
+            Duration::from_secs(self.0.load(std::sync::atomic::Ordering::SeqCst))
+        }
+        fn unix_seconds(&self) -> u64 {
+            1_800_000_000 + self.now().as_secs()
+        }
+    }
+    #[test]
+    fn settled_receipts_expire_without_sleeping() {
+        let clock = Arc::new(TestClock(std::sync::atomic::AtomicU64::new(0)));
+        let host = Coordinator::with(
+            Arc::new(crate::machines_store::MemoryStore::default()),
+            clock.clone(),
+            Arc::new(|_, _| {}),
+            Arc::new(|_, _, _| None),
+        )
+        .unwrap();
+        {
+            let mut s = host.lock().unwrap();
+            s.requests.insert(
+                "finished".into(),
+                Pending {
+                    peer: "peer".into(),
+                    session: "session".into(),
+                    fingerprint: "body".into(),
+                    token: "token".into(),
+                    born: Duration::ZERO,
+                    screen: None,
+                    sender: None,
+                    outcome: Some(json!({"state":"sent"})),
+                },
+            );
+        }
+        clock.0.store(1201, std::sync::atomic::Ordering::SeqCst);
+        host.maintain().unwrap();
+        assert!(host.lock().unwrap().requests.is_empty());
     }
 }

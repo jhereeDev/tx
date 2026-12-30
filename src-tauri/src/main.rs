@@ -854,15 +854,26 @@ async fn machines(given:Value,window:tauri::Webview,app:tauri::AppHandle)->Resul
                 let mut slot=state.coordinator.lock().map_err(|_|fail("internal"))?;
                 if slot.is_none(){
                     let emit=app.clone();let base=data_dir(&app).map_err(|_|fail("storage"))?;
-                    let coordinator=lean_ide::machines::Coordinator::open(&base,Arc::new(move|event,value|{let _=emit.emit_to("main",event,value);} ))?;
+                    let reader=app.clone();
+                    let coordinator=lean_ide::machines::Coordinator::with(
+                        Arc::new(lean_ide::machines_store::Store::open(&base)?),Arc::new(lean_ide::machines::SystemClock::default()),
+                        Arc::new(move|event,value|{let _=emit.emit_to("main",event,value);}),
+                        Arc::new(move|project,id,seen|{
+                            let state=reader.state::<AppState>();if remote(&state).is_some(){return None;}
+                            let root=workspace_of(&state)?;if root!=std::fs::canonicalize(project).ok()?{return None;}
+                            lean_ide::terminal_chat::read(&data_dir(&reader).ok()?.join("terminal-sessions"),&root,id,seen).and_then(|chat|serde_json::to_value(chat).ok())
+                        }))?;
                     *slot=Some(coordinator);
                 }
                 slot.as_ref().unwrap().clone()
             };
             let action=given["action"].as_str().unwrap_or("");
+            if action=="view" || action=="restore" {
+                let current=match remote(&app.state::<AppState>()){Some(r)=>Some(r.public.clone()),None=>workspace(&app.state::<AppState>()).ok().map(|w|w.root().to_string_lossy().into_owned())};own.current_project(current.as_deref())?;
+            }
             if action=="network" {return serde_json::to_value(machines_net::look()?.identity).map_err(|_|fail("internal"));}
-            if ["pair_request","pair_poll","list","session","prompt","answer"].contains(&action) {
-                let network=machines_net::look()?;
+            if ["pair_request","pair_poll","list","session","chat","prompt","answer"].contains(&action) {
+                let network=if ["pair_request","pair_poll","prompt","answer"].contains(&action){machines_net::look()?}else{machines_net::cached()?};
                 if state.ended.load(Ordering::Acquire)!=epoch{return Err(fail("expired"));}
                 return own.client(&given,&network);
             }

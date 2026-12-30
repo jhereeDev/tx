@@ -16,6 +16,7 @@ use std::{
     time::{Duration, Instant},
 };
 pub const PORT: u16 = 47832;
+#[derive(Clone)]
 pub struct Network {
     pub identity: crate::remote_access::Network,
     peers: HashMap<String, Vec<IpAddr>>,
@@ -136,11 +137,53 @@ pub fn run(args: &[&str]) -> Result<Vec<u8>> {
     }
     Ok(bytes)
 }
-pub fn look() -> Result<Network> {
+fn read_status() -> Result<Network> {
     Network::parse(
         &serde_json::from_slice(&run(&["status", "--json"])?)
             .map_err(|_| fail("network_changed"))?,
     )
+}
+/// Process-shared status. A fresh call is mandatory for pairing, sharing and writes.
+pub struct StatusCache {
+    clock: Arc<dyn crate::machines::Clock>,
+    saved: std::sync::Mutex<Option<(Duration, Network)>>,
+}
+impl StatusCache {
+    pub fn new(clock: Arc<dyn crate::machines::Clock>) -> Self {
+        Self {
+            clock,
+            saved: std::sync::Mutex::new(None),
+        }
+    }
+    pub fn get(&self, fresh: bool, read: impl FnOnce() -> Result<Network>) -> Result<Network> {
+        let mut saved = self.saved.lock().map_err(|_| fail("internal"))?;
+        if !fresh {
+            if let Some((at, net)) = saved.as_ref() {
+                if self.clock.now().saturating_sub(*at) < Duration::from_secs(10) {
+                    return Ok(net.clone());
+                }
+            }
+        }
+        match read() {
+            Ok(net) => {
+                *saved = Some((self.clock.now(), net.clone()));
+                Ok(net)
+            }
+            Err(e) => {
+                *saved = None;
+                Err(e)
+            }
+        }
+    }
+}
+static STATUS: std::sync::LazyLock<StatusCache> = std::sync::LazyLock::new(|| {
+    StatusCache::new(Arc::new(crate::machines::SystemClock::default()))
+});
+pub fn look() -> Result<Network> {
+    STATUS.get(true, read_status)
+}
+pub fn cached() -> Result<Network> {
+    STATUS.get(false, read_status)
 }
 pub fn request(net: &Network, address: &str, key: &str, body: &Value) -> Result<Value> {
     let (url, ip) = net.destination(address)?;
@@ -182,6 +225,8 @@ pub fn request(net: &Network, address: &str, key: &str, body: &Value) -> Result<
             "expired",
             "busy",
             "not_paired",
+            "already_paired",
+            "restarted",
             "not_shared",
             "stale_screen",
             "conflict",
@@ -276,7 +321,14 @@ pub fn listen(host: Arc<Coordinator>) -> Result<Listener> {
                                         Ok(Ok(b)) => {
                                             match serde_json::from_slice::<Value>(&b.to_bytes()) {
                                                 Ok(v) => tokio::task::spawn_blocking(move || {
-                                                    let current = look()?;
+                                                    let current = if ["list", "session", "chat"]
+                                                        .contains(
+                                                            &v["action"].as_str().unwrap_or(""),
+                                                        ) {
+                                                        cached()?
+                                                    } else {
+                                                        look()?
+                                                    };
                                                     if own.network()? != current.identity {
                                                         own.stop();
                                                         return Err(fail("network_changed"));
@@ -338,5 +390,32 @@ mod tests {
         let net = Network::parse(&status()).unwrap();
         assert_eq!(net.identity.id, "test-network");
         assert_eq!(net.identity.host, "pc.test.ts.net");
+    }
+    #[test]
+    fn view_status_is_reused_but_expiry_and_writes_refresh_it() {
+        struct Clock(std::sync::atomic::AtomicU64);
+        impl crate::machines::Clock for Clock {
+            fn now(&self) -> Duration {
+                Duration::from_secs(self.0.load(Ordering::SeqCst))
+            }
+            fn unix_seconds(&self) -> u64 {
+                0
+            }
+        }
+        let clock = Arc::new(Clock(std::sync::atomic::AtomicU64::new(0)));
+        let cache = StatusCache::new(clock.clone());
+        let calls = std::cell::Cell::new(0);
+        let read = || {
+            calls.set(calls.get() + 1);
+            Network::parse(&status())
+        };
+        cache.get(false, read).unwrap();
+        cache.get(false, read).unwrap();
+        assert_eq!(calls.get(), 1);
+        cache.get(true, read).unwrap();
+        assert_eq!(calls.get(), 2);
+        clock.0.store(11, Ordering::SeqCst);
+        cache.get(false, read).unwrap();
+        assert_eq!(calls.get(), 3);
     }
 }
