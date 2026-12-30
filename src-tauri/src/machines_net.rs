@@ -227,6 +227,7 @@ pub fn request(net: &Network, address: &str, key: &str, body: &Value) -> Result<
             "not_paired",
             "already_paired",
             "restarted",
+            "restarted",
             "not_shared",
             "stale_screen",
             "conflict",
