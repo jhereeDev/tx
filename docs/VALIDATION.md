@@ -6,7 +6,7 @@ TX (formerly AX) is an experimental preview, not a production assurance claim.
 
 One AI plans the work and TX hands out the steps, a fresh session before a Claude chat is full, usage limits of Grok and between the AIs, copy on select, and a new look. It contains what was prepared as 1.7.1, which had no release of its own.
 
-- 375 browser tests with mocked IPC, also at 900×640, 1280×720 and 3440×1440. Linux Rust: 310 pass; the Rust code did not change after that run. The Rust tests run on GitHub for Linux and Windows with every pull request.
+- 376 browser tests with mocked IPC, also at 900×640, 1280×720 and 3440×1440. Linux Rust: 310 pass; the Rust code did not change after that run. The Rust tests run on GitHub for Linux and Windows with every pull request.
 - In the native Windows app with stand-in AIs, on an earlier build of this version: a plan from the goal to the last step. A step was handed out once, an old ticket and the wrong AI were refused, the review looked at the files as they were handed in, and a later change to them gave a warning before accepting.
 - With real AIs: the author ran a plan with one step in the installed app. Claude Code proposed and did it, and the author accepted the result.
 - The author found that AIs can talk was off after closing TX and restoring the workspace. That is fixed, and browser tests cover it.

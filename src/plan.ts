@@ -27,6 +27,8 @@ export function createPlan(hooks:Hooks){
  const active=()=>plan.stage==='running'||plan.stage==='paused'?plan.steps.find(s=>s.n===plan.active):undefined;
  /** Who the active step is with now. */
  const holder=(s:Step)=>mate(s.state==='review'?s.reviewer:s.who);
+ /** When the reached limit of this AI ends, or nothing if it has room. */
+ const resets=(id:number)=>{const until=hooks.limited(id);return until&&until*1000>Date.now()?until:undefined;};
  /** Why a step cannot go on without the user. A step that waits must never look as if it were on its way. */
  function why(s:Step):string{
   if(s.n!==plan.active||!active())return'';const m=holder(s),t=here(m),name=m?.name??'The AI';
@@ -34,7 +36,7 @@ export function createPlan(hooks:Hooks){
   if(plan.stage==='paused')return'The plan is paused.';
   if(stuck?.rev===plan.rev)return stuck.text;
   if(!m?.open)return`The terminal of ${name} is closed.`;
-  const until=hooks.limited(m.session);if(until)return`${name} reached its usage limit. It resets at ${clock(until)}.`;
+  const until=resets(m.session);if(until)return`${name} reached its usage limit. It resets at ${clock(until)}.`;
   if(s.sent==='unsure')return`TX cannot tell whether ${name} got this step. Look at its terminal.`;
   if(t?.status==='waiting')return`${name} needs an answer in its terminal.`;
   if(s.sent==='yes'&&quiet?.rev===plan.rev&&Date.now()-quiet.at>QUIET)return`${name} stopped without handing the step in.`;
@@ -56,7 +58,7 @@ export function createPlan(hooks:Hooks){
  }
  async function hand(){
   const s=active();if(!s||plan.stage!=='running'||sending||s.sent!=='no'||s.state!=='todo'&&s.state!=='review'||stuck?.rev===plan.rev)return;
-  const t=here(holder(s));if(!t||!hooks.idle(t.id))return;sending=true;const rev=plan.rev;
+  const t=here(holder(s));/* At its limit it would refuse the step, and TX would take it as sent. It goes out after the reset. */if(!t||resets(t.id)||!hooks.idle(t.id))return;sending=true;const rev=plan.rev;
   try{const got=await ask('take',{rev});if(got?.send)await deliver(got.send);}
   // Another window was faster, or the plan changed: the next look shows it.
   catch(e){await ask('view').catch(()=>{});if(plan.rev===rev)stuck={rev,text:plain(e)};}finally{sending=false;}
@@ -86,7 +88,7 @@ export function createPlan(hooks:Hooks){
    const ais=hooks.sessions().filter(t=>t.running&&t.launched&&!t.profile.login),goal=node('textarea'),goalField=node('label','','ax-field'),lead=node('select'),leadField=node('label','','ax-field');
    goal.id='plan-goal';goal.rows=4;goal.maxLength=4000;goal.placeholder='For example: customers can pay with a coupon, with tests.';goalField.append(node('span','What should be reached?'),goal);
    lead.id='plan-lead';for(const t of ais)lead.append(new Option(t.displayName??t.profile.label,String(t.id)));leadField.append(node('span','Which AI makes the plan?'),lead);
-   const go=push('Ask for a plan',()=>void(async()=>{go.disabled=true;if(!goal.value.trim()){goal.focus();go.disabled=false;return;}if(!hooks.idle(Number(lead.value))){dialog.setError('That AI is not free. Wait for its answer, and empty its message box.');go.disabled=false;return;}fresh=false;if(!await run('ask',{goal:goal.value,lead:Number(lead.value),ais:ais.map(t=>t.id)}))fresh=true;go.disabled=false;})(),'primary');go.id='plan-ask';
+   const go=push('Ask for a plan',()=>void(async()=>{go.disabled=true;if(!goal.value.trim()){goal.focus();go.disabled=false;return;}const until=resets(Number(lead.value));if(until){dialog.setError(`That AI reached its usage limit. It resets at ${clock(until)}. Choose another one.`);go.disabled=false;return;}if(!hooks.idle(Number(lead.value))){dialog.setError('That AI is not free. Wait for its answer, and empty its message box.');go.disabled=false;return;}fresh=false;if(!await run('ask',{goal:goal.value,lead:Number(lead.value),ais:ais.map(t=>t.id)}))fresh=true;go.disabled=false;})(),'primary');go.id='plan-ask';
    if(!ais.length){body.replaceChildren(node('p','Open at least one AI first. It makes the plan, and with a second one the work can be reviewed.','team-empty'));return;}
    body.replaceChildren(node('p','One AI splits the goal into steps. You change and approve them. Then TX hands out one step at a time, another AI reviews it, and you accept it.'),goalField,leadField,go);setTimeout(()=>goal.focus());
   }

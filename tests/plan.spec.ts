@@ -60,3 +60,12 @@ test('a click on Pause right before the Enter leaves the Enter to the user',asyn
  await expect.poll(()=>page.evaluate(()=>(window as any).clicked),{timeout:9000}).toBe(true);await page.waitForTimeout(1500);expect(await page.evaluate(()=>(window as any).early)).toBe(true);
  const sent=(await calls(page,'terminal_write')).filter((a:any)=>a.id===ids[0]).map((a:any)=>a.data);expect(sent.join('')).toContain('DO IT');expect(sent).not.toContain('\r');
 });
+test('an AI at its usage limit gets no step and makes no plan, and the step goes out after the reset',async({page})=>{
+ await page.addInitScript(()=>{const w=window as any,at=Math.floor(Date.now()/1000);w.reset=at+3600;w.usage=[{login:'claude|one',plan:'Max',windows:[{minutes:300,used:100,resets:w.reset}],at,until:w.reset}];});
+ await ready(page,1);await say(page,0,'\x1b[?2004h\x1b[2J\x1b[H❯ ');await expect(page.locator('#status-usage')).toBeVisible({timeout:9000});const dialog=page.locator('#plan-dialog');
+ await page.locator('#plan-open').click();await dialog.locator('#plan-goal').fill('Faster cart');await dialog.locator('#plan-ask').click();await expect(dialog).toContainText('reached its usage limit');expect(await given(page,'ask')).toEqual([]);
+ const ids=await set(page,'running',[{reviewer:null}]);await expect(dialog.locator('[data-column=you]')).toContainText('reached its usage limit',{timeout:8000});
+ await page.waitForTimeout(3500);expect(await given(page,'take')).toEqual([]);expect(await typed(page,ids[0])).not.toContain('DO IT');
+ await page.evaluate(id=>{const w=window as any;w.planSend={token:7,session:id,text:'DO IT'};w.onPlan={'plan-take':(p:any)=>{p.rev++;p.steps[0].state='working';p.steps[0].sent='sending';}};const now=Date.now;Date.now=()=>now()+3601_000;},ids[0]);
+ await expect.poll(()=>typed(page,ids[0]),{timeout:12000}).toContain('DO IT');expect(await given(page,'take')).toHaveLength(1);
+});
