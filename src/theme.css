@@ -372,3 +372,5 @@ body[data-recording] :is(.remote-address,.remote-code,.remote dd,.remote-devices
 .ask-text{max-height:360px;overflow:auto;font-size:13px;line-height:1.6;max-width:none;margin:0;width:100%}.ask-text h1{font-size:17px}.ask-text h2{font-size:15px;margin-top:18px}
 #local-article{max-height:min(44vh,480px);overflow:auto;padding:18px 20px;background:var(--editor);border:1px solid var(--border);border-radius:12px}#local-article[hidden]{display:none}
 .ai-lead{margin-left:6px;padding:1px 6px;border-radius:999px;background:color-mix(in srgb,var(--accent) 22%,transparent);color:var(--text);font-size:10px;font-weight:600;vertical-align:1px}
+
+#update-line:not([hidden]){display:flex;align-items:center;justify-content:flex-end;gap:10px;padding:4px 12px;background:var(--panel);border-bottom:1px solid var(--border);font-size:12px}#update-line button{padding:3px 7px}#update-notes-dialog pre{white-space:pre-wrap;max-width:65ch;max-height:60vh;overflow:auto;font:inherit}

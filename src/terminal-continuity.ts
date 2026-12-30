@@ -133,5 +133,5 @@ export function createTerminalContinuity(terminals:ReturnType<typeof createTermi
    try{const path=await invoke<string>('archive_terminal_checkpoints',{reset:true});loaded=undefined;records=[];hooks.notice('Original checkpoints archived at '+path);}catch(error){hooks.notice(error,true);}
   }else hooks.notice(e,true);
  });button.onclick=()=>start();changed();
- return {continueFrom:(id:number)=>start(id),capture:background,changed,flush:()=>chain};
+ return {continueFrom:(id:number)=>start(id),capture:background,changed,saveAll:async()=>{for(const item of terminals.sessions())await capture(item,terminals.snapshot(item.id),true);await chain;},flush:()=>chain};
 }

@@ -42,3 +42,7 @@ playwright-report/
 *.p12
 /src-tauri/resources/*
 !/src-tauri/resources/.gitkeep
+
+!/docs/UPDATES.md
+!/scripts/update-manifest.mjs
+!/scripts/update-manifest.test.mjs

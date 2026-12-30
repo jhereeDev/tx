@@ -43,3 +43,5 @@ pub mod copies;
 pub mod autostart;
 
 pub mod grok_read;
+
+pub mod updates;
