@@ -262,6 +262,7 @@ Evidence: `src/main.ts`, `src/recovery.ts`; `tests/keep.spec.ts`, `tests/project
 
 Reach: palette “Your AIs on your phone or laptop…”, or `#remote-badge` in the footer while it is on.
 Drive: `#remote-start` confirms the network and opens; `#remote-add` shows `.remote-code`; `#remote-type`, `#remote-look`, `#remote-no` answer a device; `#remote-stop` ends it. The page itself is `src-tauri/remote/`.
+The conversation on it comes from `terminal_chat.rs`; `#swap` changes between it and `#screen`, `#question` shows what an AI asks.
 Traps: never switch it on in a network with devices of others; TX refuses that. It needs Tailscale and changes its serve settings. Off at every start of TX. Rules and tests: `remote_access.rs`, `tests/remote.spec.ts`, `tests/remote-page.spec.ts`.
 
 ## Local AI and speech

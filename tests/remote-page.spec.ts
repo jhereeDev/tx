@@ -6,14 +6,14 @@ import {resolve} from 'node:path';
 const origin = 'http://tx.test';
 const csp = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const folder = resolve(import.meta.dirname, '../src-tauri/remote');
-const files = new Map(['index.html','app.js','app.css'].map(name=>[name,readFileSync(resolve(folder,name),'utf8')]));
+const files = new Map(['index.html','marks.js','app.js','app.css'].map(name=>[name,readFileSync(resolve(folder,name),'utf8')]));
 type Call = {path:string; body:any; headers:Record<string,string>};
 async function boot(page:Page, options:{paired?:boolean; may?:'look'|'type'; status?:string; text?:string} = {}) {
   const mock = {
     paired:options.paired ?? true, approval:'asked', pairWaitError:0, stateError:0, screenError:0,
     sendState:'sent', sendError:0, abortSend:false, sendWhy:'', keyError:0,
     screen:7, screenStatus:options.status ?? 'ready', text:options.text ?? 'Hello from the PC',
-    calls:[] as Call[], gate:null as null | Promise<void>, screenGate:null as null | Promise<void>,
+    calls:[] as Call[], chat:undefined as undefined | null | {rev:string; messages:{who:string; text:string; count?:number}[]}, gate:null as null | Promise<void>, screenGate:null as null | Promise<void>,
     state:{pc:'My PC',workspace:'Personal',may:options.may ?? 'type',rev:1,ais:[
       {id:'ready',name:'Codex',provider:'codex',project:'Other',status:'ready',title:'Building'},
       {id:'ask /?&',name:'Claude',provider:'claude',project:'TX',status:'waiting',title:'Needs a choice'},
@@ -52,6 +52,7 @@ async function boot(page:Page, options:{paired?:boolean; may?:'look'|'type'; sta
         if (mock.screenGate) await mock.screenGate;
         return mock.screenError ? json(route,{error:'Screen unavailable'},mock.screenError) : json(route,data);
       }
+      case '/api/chat': return mock.chat === undefined ? json(route,{error:'Missing route'},404) : json(route,{id:url.searchParams.get('id'),chat:mock.chat && url.searchParams.get('seen') === mock.chat.rev ? {...mock.chat,messages:[]} : mock.chat});
       case '/api/send':
         if (mock.gate) await mock.gate;
         if (mock.abortSend) return route.abort('connectionfailed');
@@ -336,6 +337,48 @@ for (const width of [360,1440]) {
       await page.getByRole('button',{name:'Go to latest text'}).click();
       await expect.poll(top).toBeGreaterThan(500);
     });
+    test('shows the conversation as messages, and the screen on request',async({page})=>{
+      const mock=await boot(page);
+      mock.chat={rev:'1',messages:[{who:'you',text:'Check *this*',count:1},{who:'steps',text:'Bash',count:12},{who:'ai',text:'## Done\n\nAll **good**, see `a.ts`.\n\n| # | Do | See |\n|---|---|---|\n| A | Tap **it** | A `x` list |\n\n1. one\n2. two\n\n```\nnpm test\n```\n[site](https://example.com/a) and https://example.com/b.'},{who:'other',text:'[TX] Message 1 of 6 from Codex: hi'}]};
+      await open(page);
+      const chat=page.locator('#chat');
+      await expect(chat).toBeVisible();await expect(page.locator('#screen')).toBeHidden();
+      await expect(chat.locator('.by-you')).toContainText('Check *this*');await expect(chat.locator('.by-you')).toContainText('1 picture');
+      await expect(chat.locator('.by-steps')).toHaveText('12 stepsBash');await expect(chat.locator('.by-ai h2')).toHaveText('Done');
+      await expect(chat.locator('.by-ai p strong')).toHaveText('good');await expect(chat.locator('td')).toHaveText(['A','Tap it','A x list']);
+      await expect(chat.locator('ol li')).toHaveText(['one','two']);await expect(chat.locator('.by-ai>pre')).toHaveText('npm test');
+      await expect(chat.locator('a')).toHaveText(['site','https://example.com/b']);await expect(chat.locator('a').first()).toHaveAttribute('rel','noopener noreferrer');
+      await expect(chat.locator('.by-other p')).toBeHidden();
+      // Answers use the whole width there is, also a row of a table.
+      const wide=(await chat.boundingBox())!.width;for(const part of ['.by-ai','.by-ai tr >> nth=-1'])expect((await chat.locator(part).boundingBox())!.width).toBeGreaterThan(Math.min(wide,760)*.85);
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth)).toBe(false);
+      await page.getByRole('button',{name:'Screen',exact:true}).click();await expect(page.locator('#screen')).toHaveText('Hello from the PC');await expect(chat).toBeHidden();
+      await page.getByRole('button',{name:'Chat',exact:true}).click();await expect(chat).toBeVisible();
+      mock.chat={rev:'2',messages:[...mock.chat.messages,{who:'ai',text:'More'}]};await expect(chat.locator('.said').last()).toHaveText('More');
+      await page.getByRole('button',{name:'All AIs'}).click();mock.chat=null;await open(page,'Grok');await expect(page.locator('#screen')).toBeVisible();await expect(chat).toBeHidden();await expect(page.locator('#swap')).toBeHidden();
+    });
+    test('words of an AI never become HTML or a dangerous link',async({page})=>{
+      const mock=await boot(page);const bad='<img src=x onerror="window.pwned=1"> [a](javascript:window.pwned=1) [b](data:text/html,x) **<script>window.pwned=1</script>**\n\n| <b>h</b> |\n|---|\n| <img src=x> |';
+      mock.chat={rev:'1',messages:[{who:'ai',text:bad},{who:'you',text:bad},{who:'other',text:bad},{who:'<x>',text:'odd'}]};
+      await open(page);await expect(page.locator('#chat')).toContainText('<img src=x onerror');
+      expect(await page.locator('#chat img,#chat script,#chat a,#chat b').count()).toBe(0);expect(await page.evaluate(()=>(window as any).pwned)).toBeUndefined();
+    });
+    test('a question shows the end of the screen above its answer keys',async({page})=>{
+      const mock=await boot(page,{status:'waiting',text:'First line\n'+'old\n'.repeat(60)+'─'.repeat(40)+' Allow this? '+'─'.repeat(40)+'\n│ Run npm test?        │\n│ 1. Yes               │\n│ 2. No                │\n\n'});
+      mock.chat={rev:'1',messages:[{who:'ai',text:'I want to run the tests.'}]};
+      await open(page,'Claude');const q=page.locator('#question');await expect(q).toBeVisible();await expect(q).toContainText('Run npm test?\n1. Yes\n2. No');expect(await q.textContent()).not.toContain('│');
+      // Nothing is left out, and the end is in view.
+      await expect(q).toContainText('First line');await expect(q).toContainText('──────── Allow this? ────────');expect(await q.evaluate(e=>e.scrollHeight-e.clientHeight-e.scrollTop)).toBeLessThan(3);
+      await page.getByRole('button',{name:'1',exact:true}).click();await expect.poll(()=>calls(mock,'/api/key').length).toBe(1);expect(calls(mock,'/api/key')[0].body).toMatchObject({key:'1',screen:7});
+      mock.screenStatus='ready';await expect(q).toBeHidden();
+    });
+    test('the conversation stays where the user reads and a failing one leaves the screen',async({page})=>{
+      const mock=await boot(page);const many=Array.from({length:30},(_,n)=>({who:'ai',text:`Answer ${n}\n\nwith a second line`}));mock.chat={rev:'1',messages:many};
+      await open(page);const chat=page.locator('#chat'),top=()=>chat.evaluate(e=>e.scrollTop);await expect.poll(top).toBeGreaterThan(500);
+      await chat.evaluate(e=>{e.scrollTop=30;e.dispatchEvent(new Event('scroll'));});mock.chat={rev:'2',messages:[...many,{who:'ai',text:'Newest'}]};
+      await expect(chat).toContainText('Newest');expect(await top()).toBe(30);await page.getByRole('button',{name:'Go to latest text'}).click();await expect.poll(top).toBeGreaterThan(500);
+      mock.chat={rev:'3',messages:[{who:'ai'} as any]};await page.waitForTimeout(2300);await expect(chat).toContainText('Newest');await expect(page.locator('#notice')).toBeEmpty();
+    });
     test('fits the viewport with 44px targets, including a keyboard-height viewport',async({page})=>{
       await boot(page,{status:'waiting'});
       await open(page);
@@ -546,3 +589,8 @@ for (const width of [360,1440]) {
     });
   });
 }
+
+test('the page has the same marks as TX',()=>{
+  const inTx=/const marks:Record<string,string\[\]>=(\{.*?\});/s.exec(readFileSync(resolve(import.meta.dirname,'../src/ai-icons.ts'),'utf8'))![1];
+  expect(files.get('marks.js')).toContain(inTx);
+});

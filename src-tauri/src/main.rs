@@ -814,6 +814,8 @@ async fn search_workspace(query: String, state: State<'_, AppState>) -> Result<V
         .await
         .map_err(|e| e.to_string())?
 }
+/// The folder of the open project, as its terminals know it.
+fn workspace_of(state: &AppState) -> Option<PathBuf> { std::fs::canonicalize(workspace(state).ok()?.root()).ok() }
 /// The way in for the user's own phone or laptop, while it is on.
 #[derive(Default)]
 struct RemoteAccess { running: Mutex<Option<(Arc<lean_ide::remote_access::Door>, std::thread::JoinHandle<()>)>>, answers: Arc<Mutex<HashMap<u64, std::sync::mpsc::SyncSender<Value>>>>, /** One switch at a time. */ turn: Mutex<()>, /** Grows when the page or its project ends. What was being switched on then goes off again. */ ended: std::sync::atomic::AtomicU64 }
@@ -862,7 +864,15 @@ async fn remote_access(given: Value, window: tauri::Webview, app: tauri::AppHand
                     if let Ok(mut all) = answers.lock() { all.remove(&token); }
                     got.map_err(|_| "The window on the PC did not answer. Look at the screen before you send it again.".into())
                 };
-                let new = Arc::new(access::Door::new(&base, slot, &workspace, net.clone(), Box::new(ask))?);
+                let reader = app.clone();
+                let chat = move |id: u64, seen: &str| {
+                    let state = reader.state::<AppState>();
+                    // The CLIs of a project in WSL keep their files there, so the page shows their screen.
+                    if remote(&state).is_some() { return None; }
+                    let root = workspace_of(&state)?;
+                    lean_ide::terminal_chat::read(&data_dir(&reader).ok()?.join("terminal-sessions"), &root, id, seen).and_then(|c| serde_json::to_value(c).ok())
+                };
+                let new = Arc::new(access::Door::new(&base, slot, &workspace, net.clone(), Box::new(ask), Box::new(chat))?);
                 let thread = access::listen(new.clone())?;
                 *state.running.lock().map_err(|e| e.to_string())? = Some((new.clone(), thread));
                 if let Err(e) = std::fs::write(&known, &net.id).map_err(|e| e.to_string()).and_then(|()| access::open(&base, slot)) { let _ = remote_off(&app); return Err(e); }

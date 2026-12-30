@@ -11,7 +11,7 @@ Projects of one folder as a bar, dragging, the PC's AIs on another device over T
 - The author uses the bar and speech to text in the installed app.
 - Another AI reviewed the remote access, the API keys and the start with Windows by reading the code, several times. What it found was fixed, with tests. This is no guarantee that nothing is left.
 - One real run showed that Grok accepts the restrictions of a web task and gives its answer in the expected form.
-- **Remote access was not tried with a real phone, laptop or Tailscale connection.** Its rules are tested with made-up requests.
+- Remote access was opened by the author on a real iPhone over a Tailscale network of their own: pairing, the yes on the PC, the list and the screen of an AI. The page was then made new, with the conversation instead of the terminal; **that new page was not tried on a real phone yet.**
 - Not tested: a real API key, starting with Windows after a real restart, a scheduled run of the news task, speech on a PC without an NVIDIA card in the app, a folder with projects in WSL in the native app, and Windows display scaling.
 - The packages of the Windows app have no known advisory that applies to it. Two advisories concern D-Bus notifications in a Linux desktop build, which TX does not ship.
 

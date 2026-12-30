@@ -148,7 +148,7 @@ struct Log { path: PathBuf, seen: Option<(u64, std::time::SystemTime)>, reading:
 /// By runtime folder and conversation: a copied folder has the same conversations.
 static LOGS: Mutex<Option<HashMap<(PathBuf, String), Log>>> = Mutex::new(None);
 /// The log of a known conversation. Its id starts with the time it began, and its folder is that day.
-fn log(home: &Path, id: &str) -> Option<PathBuf> {
+pub(crate) fn log(home: &Path, id: &str) -> Option<PathBuf> {
     let began = u64::from_str_radix(&id.replace('-', "")[..12], 16).ok()? / 86_400_000;
     // Codex uses the local date, which can be one day off.
     [began, began + 1, began.checked_sub(1)?].iter().find_map(|day| {

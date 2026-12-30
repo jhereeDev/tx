@@ -23,6 +23,7 @@ pub mod agent_runtime;
 mod agent_terminal_tests;
 
 pub mod terminal_bridge;
+pub mod terminal_chat;
 pub mod terminal_talk;
 pub mod asks;
 pub mod awake;

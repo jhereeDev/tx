@@ -13,12 +13,15 @@ const TRIES: u32 = 5;
 const UNUSED: u64 = 30 * 24 * 3600;
 const KEYS: [&str; 15] = ["enter", "esc", "up", "down", "1", "2", "3", "4", "5", "6", "7", "8", "9", "y", "n"];
 const POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
-const PAGE: [(&str, &str, &str); 3] = [
+const PAGE: [(&str, &str, &str); 4] = [
     ("/", "text/html; charset=utf-8", include_str!("../remote/index.html")),
     ("/app.js", "text/javascript; charset=utf-8", include_str!("../remote/app.js")),
+    ("/marks.js", "text/javascript; charset=utf-8", include_str!("../remote/marks.js")),
     ("/app.css", "text/css; charset=utf-8", include_str!("../remote/app.css")),
 ];
 
+/// For the Home Screen of a phone.
+const ICON: &[u8] = include_bytes!("../icons/icon.png");
 fn error(e: impl std::fmt::Display) -> String { e.to_string() }
 fn now() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() }
 fn random(bytes: usize) -> Result<String, String> { let mut b = vec![0_u8; bytes]; getrandom::fill(&mut b).map_err(error)?; Ok(b.iter().map(|b| format!("{b:02x}")).collect()) }
@@ -69,13 +72,15 @@ fn say(status: u16, value: Value) -> Reply { Reply { status, kind: "application/
 fn no(status: u16, why: &str) -> Reply { say(status, json!({ "error": why })) }
 /// What a device wants typed. The window answers, because only it knows the prompt and the screen.
 pub type Ask = dyn Fn(Value) -> Result<Value, String> + Send + Sync;
+/// The words of one AI's conversation, by its id and the state the page has already.
+pub type Chat = dyn Fn(u64, &str) -> Option<Value> + Send + Sync;
 /// One window that is switched on.
-pub struct Door { port: u16, slot: usize, file: PathBuf, workspace: String, /** Its last part, for people. */ title: String, net: Mutex<Option<Network>>, inner: Mutex<Inner>, ask: Box<Ask>, pub stop: AtomicBool }
+pub struct Door { port: u16, slot: usize, file: PathBuf, workspace: String, /** Its last part, for people. */ title: String, net: Mutex<Option<Network>>, inner: Mutex<Inner>, ask: Box<Ask>, chat: Box<Chat>, pub stop: AtomicBool }
 impl Door {
-    pub fn new(base: &Path, slot: usize, workspace: &str, net: Network, ask: Box<Ask>) -> Result<Self, String> {
+    pub fn new(base: &Path, slot: usize, workspace: &str, net: Network, ask: Box<Ask>, chat: Box<Chat>) -> Result<Self, String> {
         let file = base.join("remote").join("devices.json");
         fs::create_dir_all(base.join("remote")).map_err(error)?;
-        let door = Self { port: FIRST_PORT + slot as u16, slot, file, workspace: hash(workspace), title: plain(workspace.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or(""), 60), net: Mutex::new(Some(net)), inner: Mutex::default(), ask, stop: AtomicBool::new(false) };
+        let door = Self { port: FIRST_PORT + slot as u16, slot, file, workspace: hash(workspace), title: plain(workspace.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or(""), 60), net: Mutex::new(Some(net)), inner: Mutex::default(), ask, chat, stop: AtomicBool::new(false) };
         door.inner.lock().map_err(error)?.devices = door.read()?;
         Ok(door)
     }
@@ -114,7 +119,8 @@ impl Door {
         if header("tailscale-user-login").map(|n| n.to_ascii_lowercase()).as_deref() != Some(net.owner.as_str()) { return no(403, "This PC only answers its owner."); }
         // A page of another site may link here, but not load, frame or call anything.
         if header("sec-fetch-site").is_some_and(|s| !["same-origin", "none"].contains(&s.as_str()) && r.path != "/") { return no(403, "Not from another page."); }
-        if r.method == "GET" { if let Some((_, kind, text)) = PAGE.iter().find(|p| p.0 == r.path) { return Reply { status: 200, kind, body: text.as_bytes().to_vec(), cookie: None }; } }
+        if r.method == "GET" { if let Some((_, kind, text)) = PAGE.iter().find(|p| p.0 == r.path) { return Reply { status: 200, kind, body: text.as_bytes().to_vec(), cookie: None }; }
+            if r.path == "/icon.png" { return Reply { status: 200, kind: "image/png", body: ICON.to_vec(), cookie: None }; } }
         let given = match r.method {
             "GET" => Value::Null,
             "POST" => {
@@ -145,6 +151,16 @@ impl Door {
             ("GET", "/api/screen") => {
                 let id = r.query.split('&').find_map(|p| p.strip_prefix("id=")).unwrap_or("");
                 match (inner.screens.get(id), inner.ais.iter().find(|a| a["id"] == id)) { (Some((screen, text)), Some(ai)) => say(200, json!({"id": id, "screen": screen, "text": text, "status": ai["status"]})), _ => no(404, "This AI is not open any more.") }
+            }
+            // Like the screen, for every paired device. Null when TX cannot read this AI's conversation; the page then shows the screen.
+            ("GET", "/api/chat") => {
+                let part = |name: &str| r.query.split('&').find_map(|p| p.strip_prefix(name)).unwrap_or("");
+                let (id, seen) = (part("id="), part("seen=").to_owned());
+                if !inner.ais.iter().any(|a| a["id"] == id) { return no(404, "This AI is not open any more."); }
+                let Ok(id) = id.parse::<u64>() else { return no(404, "This AI is not open any more.") };
+                // Reading a file takes a moment, and nobody else should wait for it.
+                drop(inner);
+                say(200, json!({"id": id.to_string(), "chat": (self.chat)(id, &seen)}))
             }
             ("POST", path @ ("/api/send" | "/api/key")) => {
                 if device.may != May::Type { return no(403, "This device may only look."); }
@@ -376,7 +392,7 @@ mod tests {
     fn door(name: &str) -> Case { at(&place(name), 0, "/shop") }
     fn at(base: &Path, slot: usize, workspace: &str) -> Case {
         let asked = Arc::new(Mutex::new(vec![])); let seen = asked.clone();
-        let door = Door::new(base, slot, workspace, net(), Box::new(move |v| { seen.lock().unwrap().push(v); Ok(json!({"state": "sent"})) })).unwrap();
+        let door = Door::new(base, slot, workspace, net(), Box::new(move |v| { seen.lock().unwrap().push(v); Ok(json!({"state": "sent"})) }), Box::new(|id, seen| (id == 5).then(|| json!({"rev": "r1", "messages": if seen == "r1" { vec![] } else { vec![json!({"who": "ai", "text": "Hello"})] }})))).unwrap();
         door.window(&json!({"action": "publish", "workspace": workspace, "ais": [{"id": "5", "name": "Claude", "status": "waiting"}], "screens": {"5": {"screen": 3, "text": "Proceed?"}}})).unwrap();
         Case { door, asked }
     }
@@ -400,6 +416,15 @@ mod tests {
         let page = v["key"].as_str().unwrap().to_owned(); let cookie = cookie.unwrap(); assert!(cookie.contains("HttpOnly; SameSite=Strict"));
         assert_eq!(call(d, &good(), "POST", "/api/pair-wait", ticket).1["state"], "no", "a ticket works once");
         with(with(good(), "cookie", Some(&format!("other=1; {}", cookie.split(';').next().unwrap()))), "x-tx-key", Some(&page))
+    }
+    #[test]
+    fn a_conversation_is_for_paired_devices_and_open_ais_only() {
+        let c = door("chat"); assert_eq!(call(&c.door, &good(), "GET", "/api/chat?id=5", Value::Null).0, 401); assert_eq!(call(&c.door, &good(), "GET", "/icon.png", Value::Null).0, 200); assert_eq!(call(&c.door, &vec![], "GET", "/icon.png", Value::Null).0, 403);
+        let look = paired(&c.door, "look"); let got = call(&c.door, &look, "GET", "/api/chat?id=5&seen=", Value::Null); assert_eq!((got.0, &got.1["chat"]["messages"][0]["text"]), (200, &json!("Hello")));
+        assert_eq!(call(&c.door, &look, "GET", "/api/chat?id=5&seen=r1", Value::Null).1["chat"]["messages"], json!([]));
+        for id in ["6", "", "x", "../5"] { assert_eq!(call(&c.door, &look, "GET", &format!("/api/chat?id={id}"), Value::Null).0, 404); }
+        c.door.window(&json!({"action": "publish", "workspace": "/shop", "ais": [{"id": "7"}], "screens": {}})).unwrap(); assert_eq!(call(&c.door, &look, "GET", "/api/chat?id=7", Value::Null).1["chat"], Value::Null);
+        c.door.stop.store(true, Ordering::Release); assert_eq!(call(&c.door, &look, "GET", "/api/chat?id=7", Value::Null).0, 409);
     }
     #[test]
     fn only_a_network_of_the_user_alone_is_accepted() {
@@ -462,7 +487,7 @@ mod tests {
         let still = |id: &Value| c.door.window(&json!({"action": "still", "device": id})).unwrap()["may"] == true; assert!(!still(&id) && still(&other_id)); c.door.window(&json!({"action": "remove", "id": other_id})).unwrap(); assert!(!still(&other_id));
         c.door.window(&json!({"action": "remove", "id": id})).unwrap(); assert_eq!(call(&c.door, &look, "GET", "/api/state", Value::Null).0, 401);
         assert!(c.asked.lock().unwrap().is_empty());
-        fs::write(base.join("remote/devices.json"), "{").unwrap(); assert!(Door::new(&base, 0, "/shop", net(), Box::new(|_| Err(String::new()))).is_err());
+        fs::write(base.join("remote/devices.json"), "{").unwrap(); assert!(Door::new(&base, 0, "/shop", net(), Box::new(|_| Err(String::new())), Box::new(|_, _| None)).is_err());
     }
     #[test]
     fn keys_are_from_a_list_and_for_the_screen_that_was_seen() {

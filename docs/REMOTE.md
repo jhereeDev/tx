@@ -83,11 +83,15 @@ The browser may call the page "Not secure", because the address begins with `htt
 
 To change **Look only** into **May type** later, remove the device and add it again.
 
+**Like an app, on an iPhone:** open the address in Safari, tap **Share**, then **Add to Home Screen**. Open TX from there and connect in it. An iPhone keeps that connection apart from Safari, so do this before you enter a code, or make a second one. Android's Chrome has **Add to Home screen** in its menu.
+
 ## Using the page
 
 - The first page lists your AIs. The ones that **need you** come first.
-- Tap an AI to see its screen. The page updates by itself while it is open.
-- **To send a prompt**, write it and tap **Send**. "Sent to the PC." means the AI has it. "It is in the prompt on the PC, not sent." means somebody has to press Enter on the PC.
+- Tap an AI to read its conversation: your prompts, its answers and how many steps it took. Commands and their output are not in it. **Screen** shows its terminal as it is on the PC. The page updates by itself while it is open.
+- For Grok and for projects in WSL, TX shows only the screen.
+- **Look only** devices can read the conversation too, up to its last 80 parts.
+- **To send a prompt**, write it and tap the arrow. "Sent to the PC." means the AI has it. "It is in the prompt on the PC, not sent." means somebody has to press Enter on the PC.
 - **To answer a question**, use the buttons that appear: numbers, Enter, Esc, the arrows, y and n. They appear only while the AI is asking something. Read the question first. If the screen changed meanwhile, TX does not press the key.
 - TX does not type into an AI that is busy, or over text that you have begun to write on the PC.
 

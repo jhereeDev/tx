@@ -28,6 +28,13 @@ let listSignature = '';
 const drafts = new Map();
 const actionNotices = new Map();
 const uncertain = new Set();
+// The conversation of the open AI: undefined until asked, null when the PC cannot read it. Then its screen is shown.
+let chat;
+let chatRev = '';
+let nextChat = 0;
+let readingChat = false;
+let rawScreen = false;
+let drawn = [];
 const labels = {starting:'Starting', working:'Working', waiting:'Needs you', ready:'Ready', unknown:'Unknown', exited:'Closed'};
 
 function notice(text, connection = false) {
@@ -41,7 +48,7 @@ function actionNotice(id, text, show = true) {
 function focusHome() {
   if (!$('detail').hidden) {
     if (!$('send-form').hidden && !$('prompt').disabled) $('prompt').focus();
-    else $('screen').focus();
+    else pane().focus();
   } else if (!$('list').hidden) $('list-title').focus();
   else $('pair-title').focus();
 }
@@ -54,6 +61,34 @@ function recovered() {
 }
 function view(name) {
   for (const id of ['pair', 'list', 'detail']) $(id).hidden = id !== name;
+  document.body.dataset.view = name;
+}
+const chatting = () => !!chat && !rawScreen;
+const pane = () => $(chatting() ? 'chat' : 'screen');
+/** Rules drawn over the whole width of a PC would fill many lines of a phone. */
+const narrow = text => text.replace(/[─━═╌┄▔▁_-]{12,}/g, '────────');
+/** The screen as readable text, all of it: its keys answer exactly this screen, so nothing of the question may be missing. */
+function question(text) {
+  const lines = narrow(text).split('\n').map(line => line.replace(/^\s*[│┃]\s?/, '').replace(/\s*[│┃]?\s*$/, ''));
+  while (lines.length && !lines.at(-1)) lines.pop();
+  const kept = [];
+  for (const line of lines) if (line || kept.at(-1)) kept.push(line);
+  while (kept.length && /^─*$/.test(kept[0])) kept.shift();
+  return kept.join('\n').trimEnd();
+}
+function toEnd() { const p = pane(); p.scrollTop = p.scrollHeight; }
+function panes() {
+  const asks = shown && shown.id === selected && shown.status === 'waiting';
+  const was = pane() === $('chat') ? $('chat').hidden : $('screen').hidden;
+  $('chat').hidden = !chatting();
+  $('screen').hidden = chatting();
+  $('screen').classList.toggle('wrap', !chat);
+  $('swap').hidden = !chat;
+  $('swap').textContent = rawScreen ? 'Chat' : 'Screen';
+  $('question').hidden = !(asks && chatting());
+  const words = asks && chatting() ? question(shown.text) : '';
+  if ($('question').textContent !== words) { $('question').textContent = words; $('question').scrollTop = $('question').scrollHeight; }
+  if (was || follow) toEnd();
 }
 function controls() {
   const canType = state?.may === 'type';
@@ -68,6 +103,8 @@ function controls() {
   $('prompt').disabled = !canType;
   $('prompt').readOnly = busy || uncertain.has(selected);
   for (const button of $('keys').querySelectorAll('button')) button.disabled = locked;
+  $('ai-state').dataset.status = (live && shown.status) || state?.ais.find(ai=>ai.id === selected)?.status || '';
+  panes();
   $('uncertain').hidden = !uncertain.has(selected);
   $('checked').disabled = !connected || !live || busy;
   if ((!canType && promptFocused) || ($('keys').hidden && keyFocused && !busy && !pendingFocus)) queueMicrotask(focusHome);
@@ -87,6 +124,7 @@ function unpair() {
   listSignature = '';
   $('projects').replaceChildren();
   $('screen').textContent = '';
+  forgetChat();
   $('prompt').value = '';
   $('place').textContent = "Your PC's AIs";
   $('permission').textContent = '';
@@ -173,8 +211,10 @@ function renderList() {
       button.dataset.ai = ai.id;
       button.dataset.waiting = String(ai.status === 'waiting');
       const description = node('div', '');
-      description.append(node('strong', ai.name), node('small', [ai.provider, ai.title].filter(Boolean).join(' · ')));
-      button.append(description, node('span', labels[ai.status] || 'Unknown', 'state'));
+      description.append(node('strong', ai.name), node('small', ai.title || ai.provider || ''));
+      const status = node('span', labels[ai.status] || 'Unknown', 'state');
+      status.dataset.status = ai.status;
+      button.append(mark(ai), description, status);
       button.addEventListener('click', ()=>openAI(ai.id));
       group.append(button);
     }
@@ -195,6 +235,7 @@ function renderState() {
   if (selected) {
     const ai = state.ais.find(ai=>ai.id === selected);
     $('ai-title').textContent = ai.name;
+    if ($('ai-mark').dataset.of !== ai.id) { $('ai-mark').dataset.of = ai.id; $('ai-mark').replaceChildren(mark(ai)); }
     $('ai-state').textContent = labels[shown?.status || ai.status] || 'Unknown';
   }
   view(selected ? 'detail' : 'list');
@@ -217,6 +258,131 @@ async function readState() {
   } catch (error) { if (generation === epoch) { stateHealthy = false; failure(error); } }
   finally { readingState = false; }
 }
+function mark(ai) {
+  const box = node('span', '', 'mark');
+  box.dataset.provider = ai.provider;
+  box.setAttribute('aria-hidden', 'true');
+  const paths = Object.hasOwn(marks, ai.provider) ? marks[ai.provider] : null;
+  if (!paths) { box.textContent = (ai.name || '?').slice(0, 1).toUpperCase(); return box; }
+  const space = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(space, 'svg');
+  for (const [k, v] of Object.entries({viewBox:'0 0 24 24', width:'20', height:'20', fill:'currentColor', 'fill-rule':'evenodd'})) svg.setAttribute(k, v);
+  for (const d of paths) { const path = document.createElementNS(space, 'path'); path.setAttribute('d', d); path.setAttribute('clip-rule', 'evenodd'); svg.append(path); }
+  box.append(svg);
+  return box;
+}
+/** The box grows with the text, up to its largest height in the styles. */
+function grow() { const p = $('prompt'); p.rows = Math.min(6, Math.max(1, p.value.split('\n').reduce((n, line) => n + Math.max(1, Math.ceil(line.length / 34)), 0))); }
+function forgetChat() { chat = undefined; chatRev = ''; nextChat = 0; rawScreen = false; drawn = []; $('chat').replaceChildren(); }
+
+/* Markdown as elements, never as HTML: an AI may repeat words of any page. */
+function inline(parent, text) {
+  const pattern = /`([^`\n]+)`|\*\*([^*\n]+(?:\*(?!\*)[^*\n]+)*)\*\*|\[([^\]\n]+)\]\(([^()\s]+)\)|(https?:\/\/[^\s<>()"'`*]+)/g;
+  let at = 0;
+  for (const m of text.matchAll(pattern)) {
+    parent.append(text.slice(at, m.index));
+    at = m.index + m[0].length;
+    if (m[1] !== undefined) parent.append(node('code', m[1]));
+    else if (m[2] !== undefined) { const b = node('strong', ''); inline(b, m[2]); parent.append(b); }
+    else {
+      let target = m[4] ?? m[5];
+      const end = m[5] ? /[.,;:!?]+$/.exec(target)?.[0] ?? '' : '';
+      target = target.slice(0, target.length - end.length);
+      if (/^https?:\/\//i.test(target)) { const a = node('a', m[3] ?? target); a.href = target; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.title = target; parent.append(a, end); }
+      else parent.append(m[3]);
+    }
+  }
+  parent.append(text.slice(at));
+}
+const cells = line => line.trim().replace(/^\||\|$/g, '').split(/(?<!\\)\|/).map(c => c.trim().replaceAll('\\|', '|'));
+function words(text) {
+  const box = document.createDocumentFragment();
+  const lines = text.split('\n');
+  let list = null;
+  let part = [];
+  const flush = () => { if (part.length) { const p = node('p', ''); part.forEach((line, n) => { if (n) p.append(document.createElement('br')); inline(p, line); }); box.append(p); part = []; } };
+  for (let n = 0; n < lines.length; n++) {
+    const line = lines[n];
+    const fence = /^\s*(```+|~~~+)/.exec(line);
+    if (fence) {
+      flush(); list = null;
+      const code = [];
+      while (++n < lines.length && !lines[n].trim().startsWith(fence[1])) code.push(lines[n]);
+      const pre = node('pre', ''); pre.append(node('code', code.join('\n'))); pre.tabIndex = 0; box.append(pre);
+      continue;
+    }
+    if (line.includes('|') && /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/.test(lines[n + 1] ?? '') && lines[n + 1].includes('-')) {
+      flush(); list = null;
+      const heads = cells(line);
+      const table = node('table', ''), top = node('tr', ''), head = node('thead', ''), body = node('tbody', '');
+      for (const h of heads) { const th = node('th', ''); inline(th, h); top.append(th); }
+      head.append(top); n++;
+      while (lines[n + 1]?.includes('|')) {
+        const row = node('tr', '');
+        cells(lines[++n]).slice(0, heads.length).forEach((c, i) => { const td = node('td', ''); td.dataset.head = heads[i].replace(/[*`]/g, ''); inline(td, c); row.append(td); });
+        body.append(row);
+      }
+      table.append(head, body); box.append(table);
+      continue;
+    }
+    const title = /^(#{1,6})\s+(.*)$/.exec(line);
+    if (title) { flush(); list = null; const h = node(title[1].length < 3 ? 'h2' : 'h3', ''); inline(h, title[2]); box.append(h); continue; }
+    if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) { flush(); list = null; box.append(document.createElement('hr')); continue; }
+    const item = /^(\s*)([-*+]|\d{1,4}[.)])\s+(.*)$/.exec(line);
+    if (item) {
+      flush();
+      const kind = /\d/.test(item[2]) ? 'ol' : 'ul';
+      if (!list || (list.localName !== kind && !item[1])) { list = node(kind, ''); if (kind === 'ol') list.start = parseInt(item[2], 10); box.append(list); }
+      const li = node('li', ''); if (item[1].length > 1) li.className = 'deep'; inline(li, item[3]); list.append(li);
+      continue;
+    }
+    if (!line.trim()) { flush(); if (!/^\s*([-*+]|\d{1,4}[.)])\s/.test(lines[n + 1] ?? '') && !/^\s{2,}\S/.test(lines[n + 1] ?? '')) list = null; continue; }
+    if (list && /^\s{2,}/.test(line)) { const li = list.lastElementChild; li.append(document.createElement('br')); inline(li, line.trim()); continue; }
+    list = null;
+    part.push(line.replace(/^>\s?/, ''));
+  }
+  flush();
+  return box;
+}
+function bubble(m) {
+  const box = node('div', '', 'said by-' + (['you', 'ai', 'other', 'steps'].includes(m.who) ? m.who : 'ai'));
+  const many = Number.isSafeInteger(m.count) ? m.count : 0;
+  if (m.who === 'steps') { box.append(node('span', many === 1 ? '1 step' : many + ' steps'), node('small', m.text || '')); return box; }
+  if (m.who === 'other') { const more = node('details', ''); more.append(node('summary', 'Message from another AI'), node('p', m.text.replace(/^\[TX\]\s*/, ''))); box.append(more); return box; }
+  if (many) box.append(node('small', many === 1 ? '1 picture' : many + ' pictures'));
+  if (m.who === 'you') { if (m.text) box.append(node('p', m.text)); } else box.append(words(m.text));
+  return box;
+}
+function drawChat() {
+  const next = chat.map(m => JSON.stringify(m));
+  let same = 0;
+  while (same < drawn.length && same < next.length && drawn[same] === next[same]) same++;
+  const box = $('chat');
+  while (box.children.length > same) box.lastElementChild.remove(); // What stays keeps its selection and open parts.
+  for (const m of chat.slice(same)) box.append(bubble(m));
+  if (!chat.length) box.append(node('p', 'Nothing said yet.', 'empty'));
+  drawn = chat.length ? next : ['empty'];
+}
+/** Never in the way: when it fails, the screen is still there and says what is wrong. */
+async function readChat() {
+  if (readingChat || !selected || !state || paused || chat === null || Date.now() < cooldown) return;
+  readingChat = true;
+  const id = selected;
+  const generation = epoch;
+  nextChat = Date.now() + 2000;
+  try {
+    const result = await api('/api/chat?id=' + encodeURIComponent(id) + '&seen=' + encodeURIComponent(chatRev));
+    if (id !== selected || generation !== epoch) return;
+    const got = result.chat;
+    if (!got) { chat = null; }
+    else if (got.rev !== chatRev || !chat) {
+      if (!Array.isArray(got.messages) || got.messages.some(m => typeof m?.text !== 'string')) throw new Error('Invalid chat');
+      chat = got.messages; chatRev = got.rev; drawChat();
+    }
+    controls();
+  } catch (error) { if (id === selected && error.status === 404) { chat = null; controls(); } }
+  finally { readingChat = false; if (id !== selected) nextChat = 0; }
+}
 async function readScreen() {
   if (readingScreen || !selected || !state || paused || Date.now() < cooldown) return;
   readingScreen = true;
@@ -230,8 +396,8 @@ async function readScreen() {
     if (result.id !== id || !Number.isSafeInteger(result.screen) || typeof result.text !== 'string') throw new Error('Invalid screen');
     shown = result;
     const screen = $('screen');
-    if (screen.textContent !== result.text) screen.textContent = result.text;
-    if (follow) screen.scrollTop = screen.scrollHeight;
+    const words = chat ? result.text : narrow(result.text);
+    if (screen.textContent !== words) screen.textContent = words;
     $('ai-state').textContent = labels[result.status] || 'Unknown';
     if (stateHealthy && !paused) recovered();
     controls();
@@ -240,7 +406,7 @@ async function readScreen() {
       if (document.activeElement === document.body || document.activeElement === target) {
         if (!target.disabled && !target.closest('[hidden]')) target.focus();
         else if (!$('send-form').hidden) $('prompt').focus();
-        else $('screen').focus();
+        else pane().focus();
       }
       pendingFocus = null;
     }
@@ -256,13 +422,16 @@ function openAI(id) {
   selected = id;
   shown = null;
   follow = true;
+  forgetChat();
   $('screen').textContent = 'Loading screen…';
   $('prompt').value = drafts.get(id) || '';
   $('latest').hidden = true;
   nextScreen = 0;
+  grow();
   renderState();
   $('ai-title').focus();
   void readScreen();
+  void readChat();
 }
 function back() {
   pendingFocus = null;
@@ -302,7 +471,7 @@ async function write(kind, key) {
     if (result.state === 'sent' || result.state === 'pasted') {
       if (kind === 'send') {
         drafts.delete(id);
-        if (selected === id) $('prompt').value = '';
+        if (selected === id) { $('prompt').value = ''; grow(); follow = true; nextChat = 0; }
       }
       actionNotice(id, result.state === 'pasted' ? 'It is in the prompt on the PC, not sent.' : 'Sent to the PC.', generation === epoch);
     } else { actionNotice(id, result.why || 'TX refused this request. Check the AI screen.', generation === epoch); }
@@ -320,16 +489,18 @@ async function write(kind, key) {
   }
 }
 $('send-form').addEventListener('submit', event=>{event.preventDefault(); void write('send');});
-$('prompt').addEventListener('input', controls);
+$('prompt').addEventListener('input', ()=>{grow(); controls();});
 for (const button of $('keys').querySelectorAll('button')) button.addEventListener('click', ()=>void write('key', button.dataset.key));
 $('back').addEventListener('click', back);
 $('checked').addEventListener('click', ()=>{ if (connected && shown && !busy) { uncertain.delete(selected); actionNotices.delete(selected); notice(''); controls(); focusHome(); } });
-$('screen').addEventListener('scroll', ()=>{
-  const screen = $('screen');
-  follow = screen.scrollHeight - screen.clientHeight - screen.scrollTop < 24;
+for (const id of ['chat', 'screen']) $(id).addEventListener('scroll', ()=>{
+  const p = $(id);
+  if (p !== pane()) return;
+  follow = p.scrollHeight - p.clientHeight - p.scrollTop < 24;
   $('latest').hidden = follow;
 });
-$('latest').addEventListener('click', ()=>{follow = true; $('screen').scrollTop = $('screen').scrollHeight; $('latest').hidden = true; $('screen').focus();});
+$('latest').addEventListener('click', ()=>{follow = true; toEnd(); $('latest').hidden = true; pane().focus();});
+$('swap').addEventListener('click', ()=>{rawScreen = !rawScreen; follow = true; $('latest').hidden = true; if (shown) $('screen').textContent = shown.text; controls(); toEnd();});
 $('retry').addEventListener('click', ()=>{
   if (Date.now() < cooldown) return;
   if (ticket) { void waitPair(); return; }
@@ -396,8 +567,21 @@ setInterval(()=>{
   if (paused) return;
   if (now >= nextState) void readState();
   if (state && selected && now >= nextScreen && !busy) void readScreen();
+  if (state && selected && now >= nextChat) void readChat();
   controls();
 }, 250);
 document.addEventListener('visibilitychange', ()=>{if (!document.hidden) {nextState = 0; nextScreen = 0; nextPair = 0;}});
+// iPhones lay their keyboard over the page. Only then the page takes the height that is left.
+if (window.visualViewport) {
+  const fit = () => {
+    const v = window.visualViewport;
+    if (innerHeight - v.height > 80 && v.scale === 1) { document.body.style.height = v.height + 'px'; scrollTo(0, 0); }
+    else document.body.removeAttribute('style');
+    if (selected && follow) toEnd();
+  };
+  window.visualViewport.addEventListener('resize', fit);
+}
+// An iPhone keeps the pairing of a Home Screen app apart from Safari, so it is better to know this before pairing.
+$('home-hint').hidden = !/iPhone|iPad/.test(navigator.userAgent) || navigator.standalone === true;
 notice('Connecting to the PC…', true);
 void readState();

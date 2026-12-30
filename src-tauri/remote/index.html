@@ -2,19 +2,28 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#0c0c0e">
   <title>TX · Your PC's AIs</title>
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="TX">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="apple-touch-icon" href="/icon.png">
+  <link rel="icon" href="/icon.png">
   <link rel="stylesheet" href="/app.css">
+  <script src="/marks.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
 <body>
-  <header><strong>TX</strong><span id="place">Your PC's AIs</span><span id="permission"></span></header>
+  <header id="top"><strong>TX</strong><span id="place">Your PC's AIs</span><span id="permission"></span></header>
   <main>
     <div id="notice" role="status" aria-live="polite" aria-atomic="true"></div>
     <button id="retry" type="button" hidden>Check connection</button>
     <section id="pair" aria-labelledby="pair-title" hidden>
       <h1 id="pair-title" tabindex="-1">Connect to your PC</h1>
       <p>Open remote access in TX on your PC to get a code.</p>
+      <p id="home-hint" hidden>For a full screen: tap Share, then <b>Add to Home Screen</b>, open TX from there and connect in it.</p>
       <form id="pair-form">
         <label for="code">Pairing code</label>
         <input id="code" name="code" required minlength="8" maxlength="24" autocomplete="off" autocapitalize="characters" spellcheck="false">
@@ -22,7 +31,7 @@
         <input id="device" name="device" required maxlength="40" placeholder="My phone" autocomplete="off">
         <button class="primary" type="submit">Ask to connect</button>
       </form>
-      <div id="pair-wait" hidden><p>Waiting for you to approve this device on the PC.</p><button id="pair-cancel" type="button">Use another code</button></div>
+      <div id="pair-wait" hidden><p>Waiting for you to approve this device on the PC.</p><p>TX asks there whether it is you. Choose <b>Look only</b> or <b>May type</b> within two minutes.</p><button id="pair-cancel" type="button">Use another code</button></div>
     </section>
     <section id="list" aria-labelledby="list-title" hidden>
       <h1 id="list-title" tabindex="-1">Your AIs</h1>
@@ -30,9 +39,13 @@
       <div id="projects"></div>
     </section>
     <section id="detail" aria-labelledby="ai-title" hidden>
-      <div class="ai-heading"><button id="back" type="button">All AIs</button><div><h1 id="ai-title" tabindex="-1"></h1><p id="ai-state"></p></div></div>
-      <pre id="screen" tabindex="0" aria-label="AI screen text"></pre>
-      <button id="latest" type="button" hidden>Go to latest text</button>
+      <div class="ai-heading"><button id="back" type="button" aria-label="All AIs">‹</button><span id="ai-mark"></span><div class="ai-words"><h1 id="ai-title" tabindex="-1"></h1><p id="ai-state"></p></div><button id="swap" type="button" hidden>Screen</button></div>
+      <div id="stage">
+        <div id="chat" tabindex="0" role="log" aria-label="Conversation" aria-live="off" hidden></div>
+        <pre id="screen" tabindex="0" aria-label="AI screen text"></pre>
+        <button id="latest" type="button" aria-label="Go to latest text" hidden>↓</button>
+      </div>
+      <pre id="question" tabindex="0" aria-label="What the AI asks" hidden></pre>
       <fieldset id="keys" hidden><legend>Answer on the PC</legend><div class="keys">
         <button type="button" data-key="1">1</button><button type="button" data-key="2">2</button><button type="button" data-key="3">3</button>
         <button type="button" data-key="Enter">Enter</button><button type="button" data-key="Esc">Esc</button>
@@ -42,7 +55,7 @@
         <button type="button" data-key="7">7</button><button type="button" data-key="8">8</button><button type="button" data-key="9">9</button>
         <button type="button" data-key="y">y</button><button type="button" data-key="n">n</button>
       </div></details></fieldset>
-      <form id="send-form" hidden><label for="prompt">Prompt</label><div class="composer"><textarea id="prompt" rows="2" maxlength="60000" placeholder="Ask this AI…"></textarea><button id="send" class="primary" type="submit">Send</button></div></form>
+      <form id="send-form" hidden><label for="prompt" class="unseen">Prompt</label><div class="composer"><textarea id="prompt" rows="1" maxlength="60000" placeholder="Message this AI…"></textarea><button id="send" class="primary" type="submit" aria-label="Send">↑</button></div></form>
       <p id="look-note" hidden>Look only. Typing is allowed only from the PC.</p>
       <div id="uncertain" hidden><p>The result is unclear. Check the AI's screen before trying again. Nothing will be sent again by itself.</p><button id="checked" type="button">I checked the screen</button></div>
     </section>

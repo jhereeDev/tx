@@ -13,6 +13,8 @@ pub struct Config { pub workspace: PathBuf, pub session: u64, pub peers: Vec<Acc
 impl Config { pub fn at(&self)->&Path{self.folder.as_deref().unwrap_or(&self.workspace)} }
 pub fn config(base:&Path,id:u64)->Option<Config>{serde_json::from_slice(&fs::read(session_dir(base,id).join("session.json")).ok()?).ok()}
 pub fn conversation(base:&Path,id:u64)->Option<String>{current_conversation(&session_dir(base,id),&config(base,id)?).map(|c|c.id)}
+/// The file Claude or Grok named for its conversation.
+pub(crate) fn transcript(base:&Path,id:u64)->Option<PathBuf>{read_conversation(&session_dir(base,id))?.transcript}
 /// True while this process supervises that AI terminal.
 pub fn owns(id:u64)->bool{OWNED.lock().is_ok_and(|owned|owned.iter().any(|(owner,_,_)|*owner==id))}
 /// True while any TX window supervises that terminal, or its programs were not confirmed stopped.
@@ -30,6 +32,8 @@ fn read_conversation(directory:&Path)->Option<Conversation>{
     let text=settings::read_recovery(&directory.join("conversation")).ok()?.text;
     serde_json::from_str::<Conversation>(&text).ok().filter(|c|conversation_ok(&c.id))
 }
+#[cfg(test)]
+pub fn remember_file(directory:&Path,id:&str,file:&Path){write_conversation(directory,&Conversation{id:id.into(),transcript:Some(file.into())}).unwrap();}
 #[cfg(test)]
 pub fn remember(directory:&Path,id:&str){write_conversation(directory,&Conversation{id:id.into(),transcript:None}).unwrap();}
 fn write_conversation(directory:&Path,value:&Conversation)->Result<(),String>{
