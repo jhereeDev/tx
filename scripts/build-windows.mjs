@@ -2,6 +2,7 @@
 // Builds the Windows installer from one exact commit, in a clone of its own that it checks before and after.
 // Your working folder is not used, so an edit that was not committed, or an old copy, cannot end up in a release.
 // It checks the source. Installed packages, compiled parts from earlier builds and the tools stay outside that.
+import {updateManifest} from './update-manifest.mjs';
 import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {copyFileSync,existsSync,lstatSync,mkdirSync,readFileSync,readdirSync,realpathSync,rmSync,statSync,writeFileSync} from 'node:fs';
@@ -47,6 +48,9 @@ if(!helperStamp)fail('the helper was not built from one exact commit.',again);
 const say=text=>{if(!given.json)console.log(text);};
 // Git for Windows brings a link.exe that hides the one of Microsoft.
 const env={...process.env};
+const signedUpdate=!given.testApp&&!!env.TAURI_SIGNING_PRIVATE_KEY;
+// Test apps never produce update artifacts, even in a release-signing shell.
+if(given.testApp){delete env.TAURI_SIGNING_PRIVATE_KEY;delete env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD;}
 // Some terminals, those of TX among them, do not pass these on. Without them Windows' build tools find nothing.
 const drive=env.SystemDrive??'C:';
 for(const [name,value] of Object.entries({SystemDrive:drive,ProgramFiles:`${drive}\\Program Files`,'ProgramFiles(x86)':`${drive}\\Program Files (x86)`,ProgramW6432:`${drive}\\Program Files`,ProgramData:`${drive}\\ProgramData`}))if(!Object.keys(env).some(k=>k.toUpperCase()===name.toUpperCase()))env[name]=value;
@@ -125,6 +129,7 @@ const tauri=join(tree,'node_modules','@tauri-apps','cli','tauri.js'),mode=given.
 rmSync(join(tree,'dist'),{recursive:true,force:true});rmSync(join(target,'lean-ide.exe'),{force:true});
 if(!given.testApp)rmSync(bundles,{recursive:true,force:true});
 if(given.testApp){const config=join(work,'test-app.json');writeFileSync(config,JSON.stringify({identifier:given.testApp}));node(tauri,'build','--debug','--no-bundle','--config',config,'--','--locked');}
+else if(signedUpdate){const config=join(work,'signed-update.json');writeFileSync(config,JSON.stringify({bundle:{createUpdaterArtifacts:true}}));node(tauri,'build','--bundles','nsis','--config',config,'--','--locked');}
 else node(tauri,'build','--bundles','nsis','--','--locked');
 exact('after the build');
 const program=join(target,'lean-ide.exe');
@@ -135,6 +140,13 @@ const out=resolve(given.out??join(work,'out',commit.slice(0,12)+(given.testApp?'
 const files=[[helper,'lean-ide-bridge']];
 if(given.testApp)files.push([program,'lean-ide.exe']);
 else{const made=readdirSync(bundles).filter(f=>f.endsWith('-setup.exe'));if(made.length!==1||!made[0].includes(version))fail(`expected one installer of ${version}, found: ${made.join(', ')||'none'}.`);files.push([join(bundles,made[0]),made[0]]);}
+if(signedUpdate){
+ const installer=files.find(([,name])=>name.endsWith('-setup.exe'));
+ const signature=installer[0]+'.sig';if(!existsSync(signature))fail('Tauri did not produce the update signature.');
+ let manifest;try{manifest=updateManifest({version,filename:installer[1],signature:readFileSync(signature,'utf8'),notes:env.TX_UPDATE_NOTES??''});}catch(e){fail(e.message);}
+ const metadata=join(work,'update.json');writeFileSync(metadata,JSON.stringify(manifest,null,2)+'\n');
+ files.push([signature,installer[1]+'.sig'],[metadata,'update.json']);
+}
 for(const [from,name] of files)copyFileSync(from,join(out,name));
 const results=files.map(([,name])=>({name,bytes:statSync(join(out,name)).size,sha256:sha(join(out,name))}));
 writeFileSync(join(out,'SHA256SUMS.txt'),results.map(f=>`${f.sha256}  ${f.name}\n`).join(''));

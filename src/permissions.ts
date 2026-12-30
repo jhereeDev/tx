@@ -2,7 +2,7 @@
 export type Access='normal'|'bypass'|'custom';
 const FLAGS:Record<string,string[]>={claude:['--dangerously-skip-permissions'],codex:['--yolo','--dangerously-bypass-approvals-and-sandbox'],grok:['--always-approve','--yolo','--dangerously-skip-permissions']};
 /** Anything else that changes what an AI may do. TX does not explain or rewrite these. */
-const OTHER=/^(?:--permission-mode|--permission-prompts|--allow-dangerously-skip-permissions|--sandbox|--ask-for-approval|--full-auto|-s|-a|--allow|--deny|--allowed-?tools|--disallowed-?tools|--settings)(?:=|$)|(?:ask_for_approval|approval_policy|sandbox_mode|permission_mode|default_permissions)\s*=/i;
+const OTHER=/^(?:--permission-mode|--permission-prompts|--allow-dangerously-skip-permissions|--sandbox|--ask-for-approval|--full-auto|--approve-for-me|--not-so-yolo|-s|-a|--allow|--deny|--allowed-?tools|--disallowed-?tools|--settings)(?:=|$)|(?:ask_for_approval|approval_policy|sandbox_mode|permission_mode|default_permissions)\s*=/i;
 /** Words after `--` are text for the CLI, not options. */
 const options=(args:string[])=>{const end=args.indexOf('--');return end<0?args.length:end;};
 export const hasAccess=(command:string)=>command in FLAGS;

@@ -2,6 +2,19 @@
 
 TX (formerly AX) is an experimental preview, not a production assurance claim.
 
+## TX 1.11.0
+
+Claude and Codex as a chat, set-up without a terminal, Asks first that really asks, notifications with a click, a closed message box at a usage limit, small windows, and the AIs of a second PC.
+
+- Browser tests with mocked IPC and Rust tests run on GitHub for Linux and Windows with every pull request.
+- In the native Windows app with a stand-in Claude: live text, a permission question, a file card, a picture, Stop, and switching to the terminal and back. In a debug build each line stood in the chat 1 to 4 ms after it was written.
+- With the real Codex: the question whether to trust a folder, the list of `/model`, and a permission question. Set to Asks first, it asked before it wrote a file, and the file was there only after the click on Yes.
+- With the real Claude: the question whether to trust a folder, an answer, and the list of `/model`. It starts in the mode that asks; a real question before an edit was not seen.
+- Another AI reviewed the code several times. What it found was fixed, except one point left on purpose: a message sent just before a usage limit still goes out.
+- Live text needs Claude Code 2.1.358 or newer. Codex shows whole messages.
+- No chat for Grok and for projects in WSL.
+- Not tested: the AIs of a second PC with two real PCs, the whole set-up on a Windows without any AI, a real usage limit in the chat, an update from one installed version to the next, and what was listed for TX 1.10.0.
+
 ## TX 1.10.0
 
 News as cards, documents as articles, one AI that leads the others, and prompts from the phone that count like typed ones.

@@ -14,9 +14,20 @@ Ctrl+L pastes the selected code, with its file and line numbers, into an AI term
 
 Choose **Add an AI account** in the command palette (Ctrl+Shift+P), the terminal profile menu, the launch list or Agents. Pick Claude, Codex or Grok, name it, and choose **New sign-in** for another account or **Use my existing login** for the one already on the computer. TX fills in the rest; model, folder, runtime and API providers are under **Advanced**. When a sign-in finishes, TX opens that account.
 
-Each account has one choice, in the **Accounts** list under Agents: **Asks first** or **Works without asking**. TX passes the matching option of that CLI (`--dangerously-skip-permissions`, `--yolo` or `--always-approve`), so you never type it. It counts for new terminals. New accounts start without asking unless you untick that; such panes are marked **Bypass** and edit files and run commands on their own. TX never changes the choice of an account you already have.
+Each account has one choice, in the **Accounts** list under Agents: **Asks first** or **Works without asking**. TX passes the matching option of that CLI (`--dangerously-skip-permissions`, `--yolo` or `--always-approve`), so you never type it. An AI that asks first is started that way too: Claude and Grok with `--permission-mode default`, Codex with `--sandbox read-only --ask-for-approval on-request`. It asks before it edits files or runs commands that can change something; reading can go on without a question, and so can what you allowed in the CLI itself. It counts for new terminals. New accounts start without asking unless you untick that; such panes are marked **Bypass** and edit files and run commands on their own. TX never changes the choice of an account you already have.
 
 **Settings → Terminal profiles** is something else: those terminals use the login already on this computer, not an account. They have the same choice. **Custom** means that other options under **Advanced** decide. Terminals in bypass mode are not offered peer review, but can take part when you switch on **AIs can talk**. Managed chat, workflows and peer reviews never use bypass mode.
+
+## Chat instead of a terminal
+
+Claude and Codex have **Chat** at the top of their pane. It shows the same running session as a conversation: formatted answers, work folded into one line, changed files as cards, pictures, and the AI's questions as buttons. **Terminal** brings the terminal back, and nothing is lost in between. TX remembers the choice for each account. In the command palette, **Show all AIs as a chat** and **Show all AIs as a terminal** set it for all, as does **Settings → Claude and Codex → Open as**. New users start with the chat, or choose during the set-up.
+
+- The message box takes pictures with **+** or by pasting, speech with the microphone, and commands after `/`. Below it stand the model, how long the AI thinks and what it may do without asking; click the first two to change them.
+
+- A message you write while the AI works goes out when it is free. Until then you can take it back.
+- Links open in your browser. Pages, pictures and documents of the project open in TX.
+- What stands there comes from the file the CLI keeps itself. TX sends it nowhere, and your phone and other PC still get the short form without commands and pictures.
+- Not available for Grok and for projects in WSL. They stay a terminal.
 
 ## Reopening where you left off
 
@@ -164,9 +175,13 @@ Without that switch, the message about the limit and **Team** offer **Continue w
 
 **Keep the PC awake while an AI works** in the command palette (Ctrl+Shift+P) stops Windows from going to sleep by itself during work. Closing the lid or choosing Sleep still works. It is off at first, and the screen may still turn off.
 
+## Usage limits in Chat
+
+When an AI has reached its usage limit, its message box in Chat closes and says when it can work again. It opens by itself after the reset, and what you typed stays. **Continue in another AI** takes the work along; **Write anyway** opens the box at once.
+
 ## Notifications
 
-TX sends a Windows notification when an AI needs your answer, or finishes after at least ten seconds, while TX is not in front. Turn it off with **Windows notifications** in the command palette.
+TX sends a Windows notification when an AI needs your answer, or finishes after at least ten seconds, while TX is not in front. It says what the AI works on and in which project, for example “Fix the login page · my-app” and below it “Claude needs your input to continue”. Click it to go to that AI. Turn it off with **Windows notifications** in the command palette.
 
 ## Lazygit
 

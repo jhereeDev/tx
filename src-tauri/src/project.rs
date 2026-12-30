@@ -47,6 +47,18 @@ pub fn apply(ws: &Workspace, given: &Value) -> Result<Vec<String>, String> {
     }
     Ok(added)
 }
+/// A plain new folder for a first conversation. No Git, subprocesses, or global identity changes.
+pub fn create_plain(parent: &str, name: &str) -> Result<PathBuf, String> {
+    let name=name.trim();
+    if name.is_empty() || name.len()>80 || name.starts_with(['.', '-']) || name.ends_with(['.', ' ']) || name.chars().any(|c| c.is_control() || "/\\:*?\"<>|".contains(c)) {
+        return Err("Choose a simple folder name without slashes or special characters.".into());
+    }
+    let parent=fs::canonicalize(parent).map_err(|_|"Choose an existing parent folder.")?;
+    if !parent.is_dir(){return Err("Choose an existing parent folder.".into());}
+    let root=parent.join(name);
+    fs::create_dir(&root).map_err(|_|"Could not create that folder. It may already exist.")?;
+    Ok(root)
+}
 /// A new folder with Git, the brief and a first commit. Returns its path, and what is still missing.
 pub fn create(parent: &str, name: &str, goal: &str) -> Result<(PathBuf, String), String> {
     let name = name.trim();

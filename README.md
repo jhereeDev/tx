@@ -1,18 +1,20 @@
 # TX
 
-Formerly AX. TX 1.10.0 is available as an experimental Windows preview.
+Formerly AX. TX 1.11.0 is available as an experimental Windows preview.
 
 A Windows coding workspace built around real Claude Code, Codex and Grok terminals.
 Edit files, work in Windows or WSL, and prepare a handoff when switching AI accounts.
 
 **Experimental preview.** The Windows installer is unsigned. TX is not affiliated with OpenAI, Anthropic or xAI. Bring your own installed CLIs and accounts.
 
-[Download the Windows preview](https://github.com/jhereeDev/tx/releases/tag/v1.10.0) · [Install](docs/INSTALL.md) · [Terminal workflow](docs/TERMINALS.md) · [Your AIs on another device](docs/REMOTE.md) · [Local AI](docs/LOCAL-AI.md) · [Build from source](docs/DEVELOPMENT.md)
+[Download the Windows preview](https://github.com/jhereeDev/tx/releases/tag/v1.11.0) · [Install](docs/INSTALL.md) · [Terminal workflow](docs/TERMINALS.md) · [Your AIs on another device](docs/REMOTE.md) · [Local AI](docs/LOCAL-AI.md) · [Build from source](docs/DEVELOPMENT.md)
 
 ![Four AI terminals side by side in TX, with a list of what each AI is doing](docs/images/terminals.png)
 
 ## What it does
 
+- **Chat or terminal**: see Claude and Codex as a conversation with pictures, links, file cards and buttons for their questions, or as the real terminal. One click switches, and it stays the same session. [How it works](docs/TERMINALS.md#chat-instead-of-a-terminal).
+- **Set up without a terminal**: TX installs Claude or Codex when you say so, opens the browser to sign in, and lets you pick a folder.
 - Native Windows app using Tauri/Rust, CodeMirror and xterm.js/ConPTY.
 - Windows and WSL project access, editable tabs, guarded saves, Git diffs, search and document previews.
 - One window per project. Open several at once, switch the current one, or close it.
@@ -26,7 +28,7 @@ Edit files, work in Windows or WSL, and prepare a handoff when switching AI acco
 - **AIs by API key**: OpenRouter, OpenAI, Anthropic, Google, xAI, DeepSeek, Mistral, Groq, Together or a service of your own, in a chat beside your files. The service bills each use.
 - Watch a project's GitHub builds and hand a failed one to an AI. Give an AI a key through a private file. Search in a terminal (Ctrl+F). Cover names while you record.
 - Right-click menus as in VS Code, for files, tabs and terminals. Put the terminals at the bottom, left or right.
-- Add several Claude, Codex and Grok accounts in a few clicks. Each has one plain choice: **Asks first** or **Works without asking**. New ones work without asking unless you untick it, so use them on projects you trust.
+- Add several Claude, Codex and Grok accounts in a few clicks. Each has one plain choice: **Asks first**, which makes the AI ask before it changes something ([with the exceptions you allowed](docs/TERMINALS.md#adding-accounts)), or **Works without asking**. New ones work without asking unless you untick it, so use them on projects you trust.
 - **Challenge**: one AI builds, another has to break it with a failing test. TX runs the test itself, and runs the same one again after the fix.
 - **Site preview** beside the code: click an element or take a screenshot, say what should change, and TX puts both in an AI's prompt. Paste or drop pictures on an AI too.
 - **Team**: one board with the goal, tasks, who works on which files, and a warning when two AIs claim the same one. Their questions, limits and results wait for you in one place.
@@ -40,7 +42,8 @@ Edit files, work in Windows or WSL, and prepare a handoff when switching AI acco
 - **Usage**: see what each subscription has used and when it resets. After a reset TX can wake Codex and tell the AI that is waiting for it.
 - **Keep running**: close the window and your AIs carry on. Open TX again to come back to them.
 - **Checkpoints**: see what changed since you last asked an AI, and put single files back.
-- Windows notifications when an AI finishes or needs you.
+- **Update notice**: TX tells you when a new version is out and installs it when you click. Can be switched off.
+- Windows notifications that say what an AI works on, when it finishes or needs you. Click one to go there.
 - Lazygit on F4.
 - Command palette (Ctrl+Shift+P), recent projects (F9) and GPU-drawn terminals with split, grid and full-height views.
 - Separate CLI account profiles and session-local tools for authored handoffs and read-only peer reviews.
@@ -48,6 +51,10 @@ Edit files, work in Windows or WSL, and prepare a handoff when switching AI acco
 - Optional managed chat and isolated multi-step workflows with ordered backup accounts and approval before Apply.
 
 Opening a project starts the terminals it had last time; you can turn that off. TX starts no AI work by itself, with two exceptions. While **AIs can talk** is on, messages between AIs and notices after a usage limit resets can start work without you. A scheduled task that you set up starts at its time, while its project is open. Terminal switching is manual. Automatic quota fallback belongs to managed chat/workflows, not ordinary interactive terminals.
+
+## The AIs of your other PC
+
+Two Windows PCs with TX can show each other's AIs, over your own Tailscale network. You compare six digits once, and each PC decides whether the other may only look or also type. Off until you turn it on. **New in 1.11, and not tried on two real PCs before the release.**
 
 ## Your AIs on another device
 

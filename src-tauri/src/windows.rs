@@ -77,6 +77,19 @@ impl Slot {
     }
 }
 
+/// Hold every other window slot until the installer exits. This also prevents a new
+/// window from opening after the user's close confirmation.
+pub fn for_update(base: &Path, own: usize) -> Result<Vec<File>, String> {
+    let mut locks = Vec::new();
+    for index in 0..MAX_WINDOWS {
+        if index == own { continue; }
+        let lock = open_lock(&base.join("windows").join(format!("{index}.lock")))?;
+        lock.try_lock_exclusive().map_err(|_| "Close the other TX windows, including hidden ones, before updating.".to_string())?;
+        locks.push(lock);
+    }
+    Ok(locks)
+}
+
 /// Accounts used by this window. A shared lock lets several windows use one account, and stops any
 /// of them from editing or deleting it meanwhile. The system drops the locks if a window crashes.
 pub struct AccountUses {
@@ -332,6 +345,20 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(25));
         }
         panic!("window {index} is still locked");
+    }
+    #[test]
+    fn update_waits_for_other_windows_and_releases_slots_on_cancel() {
+        let base=fixture("update-slots");
+        let first=Slot::acquire(&base).unwrap();
+        let second=Slot::acquire(&base).unwrap();
+        assert!(for_update(&base,first.index()).is_err());
+        drop(second);released(&base,1);
+        let locks=for_update(&base,first.index()).unwrap();
+        assert!(Slot::acquire(&base).is_err(),"no window may start during installation");
+        drop(locks);released(&base,1);
+        let next=Slot::acquire(&base).unwrap();
+        assert_eq!(next.index(),1);
+        drop((first,next));fs::remove_dir_all(base).unwrap();
     }
     #[test]
     fn windows_get_separate_storage_and_reuse_a_released_slot() {

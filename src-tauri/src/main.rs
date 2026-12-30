@@ -660,6 +660,34 @@ async fn project_apply(workspace_root: String, git: bool, brief: bool, app: taur
     if remote(&app.state::<AppState>()).is_some() { return remote_change(app, Some(workspace_root), "project_apply", given).await; }
     change(app, Some(workspace_root), move |ws| lean_ide::project::apply(ws, &given)).await
 }
+// Easy setup has no process/URL/environment arguments supplied by the webview.
+#[tauri::command]
+async fn easy_setup_begin(id:String,app:tauri::AppHandle,window:tauri::Webview)->Result<(),String>{
+    if window.label()!="main" || !cfg!(windows){return Err("Easy setup is available in the Windows main window.".into());}
+    tauri::async_runtime::spawn_blocking(move||app.state::<lean_ide::easy_setup::Sessions>().begin(id)).await.map_err(|_|"Could not restart setup.".to_owned())?
+}
+#[tauri::command]
+async fn easy_setup_step(id:String,account_id:String,action:String,confirmed:bool,app:tauri::AppHandle,window:tauri::Webview)->Result<lean_ide::easy_setup::Reply,String>{
+    if window.label()!="main" || !cfg!(windows){return Err("Easy setup is available in the Windows main window.".into());}
+    tauri::async_runtime::spawn_blocking(move||{
+        app.state::<lean_ide::easy_setup::Sessions>().run(&id,|cancel|{
+            let (account,apart)=agent_commands::terminal_account(&app,&account_id,"native")?;
+            lean_ide::agent_cli::separate_logins(&account.provider,&apart)?;
+            lean_ide::easy_setup::run(&account,&action,confirmed,cancel)
+        })
+    }).await.map_err(|_|"Could not finish this setup step.".to_owned())?
+}
+#[tauri::command]
+async fn easy_setup_cancel(id:String,app:tauri::AppHandle,window:tauri::Webview)->Result<(),String>{
+    if window.label()!="main"{return Err("Setup belongs to the main window.".into());}
+    tauri::async_runtime::spawn_blocking(move||app.state::<lean_ide::easy_setup::Sessions>().cancel(Some(&id))).await.map_err(|_|"Could not finish stopping setup.".to_owned())
+}
+#[tauri::command]
+async fn easy_setup_folder(parent:String,name:String,window:tauri::Webview)->Result<String,String>{
+    if window.label()!="main" || !cfg!(windows){return Err("Choose a Windows folder.".into());}
+    tauri::async_runtime::spawn_blocking(move||lean_ide::project::create_plain(&parent,&name).map(|p|dunce::simplified(&p).to_string_lossy().into_owned())).await.map_err(|_|"Could not create the folder.".to_owned())?
+}
+
 /// Make a new project. With a distribution, `parent` is a Linux folder there. Returns what "Open" takes.
 #[tauri::command]
 async fn project_create(distro: Option<String>, parent: String, name: String, goal: String, app: tauri::AppHandle) -> Result<Value, String> {
@@ -724,10 +752,32 @@ async fn checkpoint_restore(workspace_root: String, tree: String, path: String, 
     change(app, Some(workspace_root), move |ws| lean_ide::snapshots::restore(&base, ws, &tree, &path, &expected)).await
 }
 #[tauri::command]
-async fn notify_user(title: String, body: String, app: tauri::AppHandle) -> Result<(), String> {
-    use tauri_plugin_notification::NotificationExt;
+async fn notify_user(title: String, body: String, id: Option<u32>, app: tauri::AppHandle) -> Result<(), String> {
     let short = |text: String| text.chars().filter(|c| !c.is_control()).take(120).collect::<String>();
+    // A click brings this window to the front, and the page then shows the AI it was about.
+    #[cfg(windows)]
+    {
+        use tauri_winrt_notification::Toast;
+        // Windows knows the name of an installed TX only. A build folder borrows another one, as the plugin does.
+        let built = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.ends_with("target/debug") || d.ends_with("target/release"))).unwrap_or(false);
+        let name = if built { Toast::POWERSHELL_APP_ID.to_string() } else { app.config().identifier.clone() };
+        let shown = app.clone();
+        return tauri::async_runtime::spawn_blocking(move || {
+            Toast::new(&name).title(&short(title)).text1(&short(body)).sound(None).on_activated(move |_| {
+                let app = shown.clone();
+                let _ = shown.run_on_main_thread(move || {
+                    if show_window(&app, false) { if let (Some(id), Some(page)) = (id, app.get_webview("main")) { let _ = page.emit("tx-notice", id); } }
+                });
+                Ok(())
+            }).show().map_err(|e| e.to_string())
+        }).await.map_err(|e| e.to_string())?;
+    }
+    #[cfg(not(windows))]
+    {
+    use tauri_plugin_notification::NotificationExt;
+    let _ = id;
     app.notification().builder().title(short(title)).body(short(body)).show().map_err(|e| e.to_string())
+    }
 }
 /// Whether Windows has to stay awake for work in this window.
 #[tauri::command]
@@ -816,11 +866,118 @@ async fn search_workspace(query: String, state: State<'_, AppState>) -> Result<V
 }
 /// The folder of the open project, as its terminals know it.
 fn workspace_of(state: &AppState) -> Option<PathBuf> { std::fs::canonicalize(workspace(state).ok()?.root()).ok() }
+/// Native Machines IPC is kept separate from browser remote access.
+#[derive(Default)]
+struct Machines {
+    coordinator: Mutex<Option<Arc<lean_ide::machines::Coordinator>>>,
+    listener: Mutex<Option<lean_ide::machines_net::Listener>>,
+    turn: Mutex<()>,
+    ended: std::sync::atomic::AtomicU64,
+}
+fn machines_left(app: &tauri::AppHandle) {
+    let Some(state)=app.try_state::<Machines>() else{return};
+    state.ended.fetch_add(1,Ordering::AcqRel);
+    let own=state.coordinator.lock().ok().and_then(|own|own.clone());
+    if let Some(own)=own {own.stop();}
+}
+fn machines_close(app:&tauri::AppHandle)->Result<(),String>{
+    let Some(state)=app.try_state::<Machines>() else{return Ok(())};
+    let _turn=state.turn.lock().map_err(|_|"Machines lock failed".to_string())?;
+    let own=state.coordinator.lock().map_err(|_|"Machines lock failed".to_string())?.clone();
+    if let Some(own)=own {if own.owns_host(){
+        state.listener.lock().map_err(|_|"Machines lock failed".to_string())?.take();
+        lean_ide::machines_transport::Transport::new(&data_dir(app)?).close(&lean_ide::machines_net::run).map_err(|e|e.message)?;
+        own.release_host();
+    }}Ok(())
+}
+#[tauri::command]
+async fn machines(given:Value,window:tauri::Webview,app:tauri::AppHandle)->Result<Value,String> {
+    if window.label()!="main" {return Err("Main window only.".into());}
+    // Invalidate before waiting for network or coordinator work.
+    if given["action"]=="host_off" {machines_left(&app);}
+    if given["action"]=="host_on" || given["action"]=="restore" {app.state::<Machines>().ended.fetch_add(1,Ordering::AcqRel);}
+    let epoch=app.state::<Machines>().ended.load(Ordering::Acquire);
+    tauri::async_runtime::spawn_blocking(move||{
+        use lean_ide::{machines::{envelope,fail},machines_net};
+        envelope((||{
+            let state=app.state::<Machines>();
+            let own={
+                let mut slot=state.coordinator.lock().map_err(|_|fail("internal"))?;
+                if slot.is_none(){
+                    let emit=app.clone();let base=data_dir(&app).map_err(|_|fail("storage"))?;
+                    let reader=app.clone();
+                    let coordinator=lean_ide::machines::Coordinator::with(
+                        Arc::new(lean_ide::machines_store::Store::open(&base)?),Arc::new(lean_ide::machines::SystemClock::default()),
+                        Arc::new(move|event,value|{let _=emit.emit_to("main",event,value);}),
+                        Arc::new(move|project,id,seen|{
+                            let state=reader.state::<AppState>();if remote(&state).is_some(){return None;}
+                            let root=workspace_of(&state)?;if root!=std::fs::canonicalize(project).ok()?{return None;}
+                            lean_ide::terminal_chat::read(&data_dir(&reader).ok()?.join("terminal-sessions"),&root,id,seen).and_then(|chat|serde_json::to_value(chat).ok())
+                        }))?;
+                    *slot=Some(coordinator);
+                }
+                slot.as_ref().unwrap().clone()
+            };
+            let action=given["action"].as_str().unwrap_or("");
+            if action=="view" || action=="restore" {
+                let current=match remote(&app.state::<AppState>()){Some(r)=>Some(r.public.clone()),None=>workspace(&app.state::<AppState>()).ok().map(|w|w.root().to_string_lossy().into_owned())};own.current_project(current.as_deref())?;
+            }
+            if action=="network" {return serde_json::to_value(machines_net::look()?.identity).map_err(|_|fail("internal"));}
+            if ["pair_request","pair_poll","list","session","chat","prompt","answer"].contains(&action) {
+                let network=if ["pair_request","pair_poll","prompt","answer"].contains(&action){machines_net::look()?}else{machines_net::cached()?};
+                if state.ended.load(Ordering::Acquire)!=epoch{return Err(fail("expired"));}
+                return own.client(&given,&network);
+            }
+            let restore=if action=="restore" {
+                let current=match remote(&app.state::<AppState>()){Some(r)=>r.public.clone(),None=>workspace(&app.state::<AppState>()).map_err(|_|fail("not_shared"))?.root().to_string_lossy().into_owned()};
+                if given["project"]!=current{return Err(fail("not_shared"));}
+                let Some(network)=own.remembered_network(&current)? else{return own.view()};Some((current,network))
+            }else{None};
+            if action=="host_on" || restore.is_some() {
+                let _turn=state.turn.lock().map_err(|_|fail("internal"))?;
+                let net=machines_net::look()?;
+                let expected=restore.as_ref().map(|(_,n)|n.0.as_str()).or_else(||given["network_id"].as_str());
+                if expected!=Some(net.identity.id.as_str()) || restore.as_ref().is_some_and(|(_,n)|n.1!=net.identity.owner) || state.ended.load(Ordering::Acquire)!=epoch{return Err(fail("network_changed"));}
+                let folder=match remote(&app.state::<AppState>()){Some(r)=>r.public.clone(),None=>workspace(&app.state::<AppState>()).map_err(|_|fail("not_shared"))?.root().to_string_lossy().into_owned()};
+                let transport=lean_ide::machines_transport::Transport::new(&data_dir(&app).map_err(|_|fail("storage"))?);
+                let result=own.start_host(folder.rsplit(['/', '\\']).find(|s|!s.is_empty()).unwrap_or("TX"),||{
+                    let mut listener=state.listener.lock().map_err(|_|fail("internal"))?;
+                    if listener.is_none(){
+                        transport.close(&machines_net::run)?;
+                        *listener=Some(machines_net::listen(own.clone())?);
+                        transport.open(&machines_net::run)?;
+                    }
+                    let result=own.enable(net.identity)?;
+                    if state.ended.load(Ordering::Acquire)!=epoch{return Err(fail("expired"));}
+                    Ok(result)
+                },||{
+                    state.listener.lock().map_err(|_|fail("internal"))?.take();
+                    transport.close(&machines_net::run)
+                })?;
+                if let Some((project,_))=restore{return own.restore_project(&project,||state.ended.load(Ordering::Acquire)==epoch);}
+                return Ok(result);
+            }
+            if action=="host_off" {
+                let _turn=state.turn.lock().map_err(|_|fail("internal"))?;
+                if state.ended.load(Ordering::Acquire)!=epoch{return own.view();}
+                state.listener.lock().map_err(|_|fail("internal"))?.take();
+                if own.owns_host(){lean_ide::machines_transport::Transport::new(&data_dir(&app).map_err(|_|fail("storage"))?).close(&machines_net::run)?;own.release_host();}
+                return own.local(&given);
+            }
+            if ["project","publish"].contains(&action) {
+                let current=match remote(&app.state::<AppState>()){Some(r)=>r.public.clone(),None=>workspace(&app.state::<AppState>()).map_err(|_|fail("not_shared"))?.root().to_string_lossy().into_owned()};
+                let correct=if action=="project"{given["project"]==current}else{own.owns_project(given["project_id"].as_str().unwrap_or(""),&current)};
+                if !correct || state.ended.load(Ordering::Acquire)!=epoch{return Err(fail("not_shared"));}
+            }
+            own.local_guarded(&given,||state.ended.load(Ordering::Acquire)==epoch)
+        })())
+    }).await.map_err(|_|"Machines request ended.".to_string())
+}
 /// The way in for the user's own phone or laptop, while it is on.
 #[derive(Default)]
 struct RemoteAccess { running: Mutex<Option<(Arc<lean_ide::remote_access::Door>, std::thread::JoinHandle<()>)>>, answers: Arc<Mutex<HashMap<u64, std::sync::mpsc::SyncSender<Value>>>>, /** One switch at a time. */ turn: Mutex<()>, /** Grows when the page or its project ends. What was being switched on then goes off again. */ ended: std::sync::atomic::AtomicU64 }
 /// The project ends here, so its way in ends first, also one that is just being opened.
-fn remote_left(app: &tauri::AppHandle) -> Result<(), String> { app.state::<RemoteAccess>().ended.fetch_add(1, Ordering::AcqRel); remote_close(app) }
+fn remote_left(app: &tauri::AppHandle) -> Result<(), String> { machines_left(app); machines_close(app)?; app.state::<RemoteAccess>().ended.fetch_add(1, Ordering::AcqRel); remote_close(app) }
 /// Waits for a switch that is under way, so that nothing is left on behind it.
 fn remote_close(app: &tauri::AppHandle) -> Result<(), String> { let state = app.state::<RemoteAccess>(); let _turn = state.turn.lock().map_err(|e| e.to_string())?; remote_off(app) }
 /// Nothing is reachable any more when this returns. Says so when Tailscale's own entry could not be removed.
@@ -1092,7 +1249,9 @@ async fn start_terminal(
         let folder=match &copy{None=>None,Some(name)=>match data_dir(&app).and_then(|base|lean_ide::copies::folder(&base,&workspace(&state)?,name)){Ok(at)=>Some(at),Err(e)=>{app.state::<agent_commands::AgentState>().terminals.lock().unwrap().remove(&id);agent_commands::forget_peers(&app.clone(),id);return Err(e);}}};
         let account_ref=account.clone();
         if let Some(account)=account {match agent_commands::native_terminal(&account,&apart,workspace(&state)?.root(),login.unwrap_or(false)){Ok((given,env))=>{args=given;environment=Some(env);},Err(e)=>{app.state::<agent_commands::AgentState>().terminals.lock().unwrap().remove(&id);agent_commands::forget_peers(&app.clone(),id);return Err(e);}}}
+        if profile=="claude" && !login.unwrap_or(false){lean_ide::terminal_live::local_environment(&mut environment);}
         if !login.unwrap_or(false){
+            lean_ide::agent_cli::ask_first(&profile,&mut args);
             let attached=data_dir(&app).and_then(|directory|lean_ide::terminal_bridge::attach_for(&directory.join("terminal-sessions"),id,workspace(&state)?.root(),folder.as_deref(),work.as_deref(),&profile,account_ref.as_ref(),peers,resume,&mut args));
             match attached{
                 Ok(note)=>tools_warning=note.or(tools_warning),
@@ -1439,6 +1598,31 @@ async fn terminal_usage(ids:Vec<u64>,app:tauri::AppHandle)->Result<Value,String>
     if let Some(r)=remote(&state){return r.client.call("terminal_usage",json!({"ids":ids}));}
     lean_ide::terminal_usage::view(&data_dir(&app)?.join("terminal-sessions"),workspace(&state)?.root(),&ids,lean_ide::terminal_talk::now())}).await.map_err(|e|e.to_string())?
 }
+/// Rich transcript data is available only to this project's main window, never to remote clients.
+#[tauri::command]
+async fn terminal_conversation(id:u64,seen:String,app:tauri::AppHandle,window:tauri::Webview)->Result<Option<lean_ide::terminal_conversation::Conversation>,String>{
+    if window.label()!="main"{return Err("Main window only.".into());}
+    tauri::async_runtime::spawn_blocking(move||{
+        let state=app.state::<AppState>();
+        if remote(&state).is_some(){return Ok(None);}
+        let ws=workspace(&state)?; let root=ws.root().to_path_buf();
+        let answer=lean_ide::terminal_conversation::read(&data_dir(&app)?.join("terminal-sessions"),&root,id,&seen);
+        if remote(&state).is_some() || workspace(&state)?.root()!=root{return Ok(None);}
+        Ok(answer)
+    }).await.map_err(|_|"Could not read this conversation.".to_string())?
+}
+#[tauri::command]
+async fn terminal_picture(id:u64,key:String,app:tauri::AppHandle,window:tauri::Webview)->Result<tauri::ipc::Response,String>{
+    if window.label()!="main"{return Err("Main window only.".into());}
+    tauri::async_runtime::spawn_blocking(move||{
+        let state=app.state::<AppState>();
+        if remote(&state).is_some(){return Err("Chat pictures are not available in WSL yet.".into());}
+        let ws=workspace(&state)?;let root=ws.root().to_path_buf();
+        let bytes=lean_ide::terminal_conversation::picture(&data_dir(&app)?.join("terminal-sessions"),&root,id,&key).ok_or("This picture is no longer available.")?;
+        if remote(&state).is_some() || workspace(&state)?.root()!=root{return Err("Another project is open now.".into());}
+        Ok(tauri::ipc::Response::new(bytes))
+    }).await.map_err(|_|"Could not read this picture.".to_string())?
+}
 /// How full the chats are, and the handoff to a fresh session.
 #[tauri::command]
 async fn terminal_fresh(given:Value,app:tauri::AppHandle,window:tauri::Webview)->Result<Value,String>{
@@ -1485,7 +1669,21 @@ async fn archive_user_file(
 }
 
 /// Detach at once, so terminals of a reloaded page are unaffected, then stop on a worker.
+#[tauri::command]
+async fn updates(app: tauri::AppHandle, window: tauri::Webview, state: State<'_, lean_ide::updates::desktop::Updates>, action: String) -> Result<Value,String> {
+    if window.label() != "main" { return Err("Main window only.".into()); }
+    lean_ide::updates::desktop::action(app,state,action,cleanup).await
+}
+
 fn cleanup(app: &tauri::AppHandle) {
+    if let Some(setup)=app.try_state::<lean_ide::easy_setup::Sessions>(){setup.cancel(None);}
+    machines_left(app);
+    let (machine_app,(sender,closed))=(app.clone(),std::sync::mpsc::sync_channel(1));
+    std::thread::spawn(move||{
+        let _=machines_close(&machine_app);
+        let _=sender.send(());
+    });
+    let _=closed.recv_timeout(std::time::Duration::from_secs(4));
     // Whatever ends this page also closes the way in from other devices.
     // TX waits a moment for Tailscale, because after the last window nobody is left to finish it.
     if let Some(state) = app.try_state::<RemoteAccess>() {
@@ -1542,10 +1740,19 @@ fn main() {
         if base.is_some_and(|base| windows::last_hidden(&base).is_some_and(|w| windows::front(&base, &w))) { return; }
     }
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(lean_ide::updates::desktop::Updates::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             let base = app.path().app_data_dir()?;
+            let live=app.handle().clone();
+            lean_ide::terminal_live::install(Arc::new(move|project,event|{
+                let state=live.state::<AppState>();
+                if !state.cleaning.load(Ordering::Acquire) && remote(&state).is_none() && workspace(&state).is_ok_and(|ws|ws.root()==project) {
+                    let _=live.emit_to("main","conversation-live",event);
+                }
+            }));
             let slot = if std::env::args().any(|a| a == "--recover") {
                 Slot::recover(&base)
             } else if requested_folder(std::env::args()).is_some_and(|p| !p.is_empty()) {
@@ -1556,6 +1763,7 @@ fn main() {
             // A crash may have left the way in open in Tailscale. This window holds that number now.
             app.manage(slot);
             app.manage(RemoteAccess::default());
+            app.manage(Machines::default());
             // It has its turn before the page can switch anything on.
             let (own, (sender, begun)) = (app.handle().clone(), std::sync::mpsc::sync_channel(1));
             std::thread::spawn(move || {
@@ -1572,10 +1780,11 @@ fn main() {
         })
         .manage(Startup(Mutex::new(requested_folder(std::env::args()))))
         .manage(AppState::default())
+        .manage(lean_ide::easy_setup::Sessions::default())
         .manage(agent_commands::AgentState::default())
         .manage(agent_commands::chat::ChatState::default())
         .invoke_handler(tauri::generate_handler![
-            autostart_state, autostart_set,
+            updates, autostart_state, autostart_set,
             agent_commands::agent_accounts_list,
             agent_commands::agent_accounts_save,
             agent_commands::agent_accounts_delete,
@@ -1607,6 +1816,7 @@ fn main() {
             library,
             open_link,
             remote_access,
+            machines,
             git_stage,
             git_branch,
             git_compare,
@@ -1650,12 +1860,15 @@ fn main() {
             asks,
             terminal_board,
             terminal_usage,
+            terminal_conversation,
+            terminal_picture,
             terminal_fresh,
             challenge,
             project_look,
             copies,
             project_apply,
             project_create,
+            easy_setup_begin, easy_setup_step, easy_setup_cancel, easy_setup_folder,
             read_recovery,
             write_recovery
         ])

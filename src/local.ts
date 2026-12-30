@@ -39,11 +39,11 @@ export function createLocal(hooks:Hooks){
  // --- Hold a key and talk ---
  const badge=document.createElement('div');badge.id='local-voice';badge.setAttribute('role','status');badge.hidden=true;document.body.append(badge);
  const show=(state:''|'listening'|'writing',text='')=>{badge.hidden=!state;badge.dataset.state=state;badge.textContent=text;};
- let take:{stop:(use:boolean)=>void}|undefined,writing=false;
- function talk(){
+ let take:{id:number;stop:(use:boolean)=>void}|undefined,writing=false;
+ function talk(clicked=false){
   if(take||writing)return;const to=hooks.active();if(!to?.running||!to.term){hooks.notice('Click the terminal you want to talk to first.',true);return;}
   let over=false,use=false,recorder:MediaRecorder|undefined,stream:MediaStream|undefined,timer=0;const parts:Blob[]=[];
-  const mine={stop:(keep:boolean)=>{if(over)return;over=true;use=keep;clearTimeout(timer);if(take===mine)take=undefined;if(recorder?.state==='recording')recorder.stop();else{stream?.getTracks().forEach(t=>t.stop());show('');}}};take=mine;
+  const mine={id:to.id,stop:(keep:boolean)=>{if(over)return;over=true;use=keep;clearTimeout(timer);if(take===mine)take=undefined;if(recorder?.state==='recording')recorder.stop();else{stream?.getTracks().forEach(t=>t.stop());show('');}}};take=mine;
   void (async()=>{const from=performance.now();
    try{stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true}});}
    catch(e){mine.stop(false);hooks.notice((e as Error)?.name==='NotAllowedError'?'Windows or TX does not allow the microphone. Allow it in Windows Settings, Privacy, Microphone.':'No microphone was found.',true);return;}
@@ -51,7 +51,7 @@ export function createLocal(hooks:Hooks){
    if(over){stream.getTracks().forEach(t=>t.stop());if(performance.now()-from>700)hooks.notice(`The microphone is ready. Hold ${keyName(talkKey())} and talk.`);return;}
    recorder=new MediaRecorder(stream);recorder.ondataavailable=e=>{if(e.data.size)parts.push(e.data);};
    recorder.onstop=()=>{stream?.getTracks().forEach(t=>t.stop());if(!use){show('');return;}void write(to,new Blob(parts,{type:recorder!.mimeType}));};
-   recorder.start();show('listening',`Listening for ${to.displayName??to.profile.label}. Let go of ${keyName(talkKey())} to write it, Esc to cancel`);timer=window.setTimeout(()=>mine.stop(true),LONGEST*1000);
+   recorder.start();show('listening',`Listening for ${to.displayName??to.profile.label}. ${clicked?'Click the microphone again':`Let go of ${keyName(talkKey())}`} to write it, Esc to cancel`);timer=window.setTimeout(()=>mine.stop(true),LONGEST*1000);
   })();
  }
  async function write(to:Item,blob:Blob){
@@ -124,5 +124,5 @@ export function createLocal(hooks:Hooks){
     return false;}}],onClose:()=>{turn++;closed=true;removeEventListener('focus',back);void save().catch(e=>hooks.notice(plain(e),true)).finally(()=>{program.destroy();speech.destroy();dialog.destroy();});}});
   job.p.onchange=()=>void fill();dialog.open(input.t);await fill();
  }
- return {open,talking:()=>!!take||writing};
+ return {open,talking:()=>!!take||writing,/** With a click instead of the key: once to begin, once more to write it. */click:()=>{if(take)take.stop(true);else talk(true);},listening:()=>take?.id};
 }
