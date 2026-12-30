@@ -5,10 +5,11 @@ use serde_json::{json, Value};
 use std::{path::PathBuf, sync::{atomic::{AtomicU64, Ordering}, Arc, Mutex, OnceLock}};
 
 type Moment = Box<dyn FnMut(&Coordinator) + Send>;
-struct Desk { base: PathBuf, host: Arc<Coordinator>, written: Arc<Mutex<Vec<String>>>, before: Arc<Mutex<Option<Moment>>> }
+struct Desk { base: PathBuf, host: Arc<Coordinator>, written: Arc<Mutex<Vec<String>>>, before: Arc<Mutex<Option<Moment>>>, /** As the other machine knew it last. */ mark: Mutex<String> }
 fn network() -> Network { Network { host: "host.tail.test".into(), owner: "me@test.invalid".into(), name: "test".into(), id: "network".into() } }
 fn place() -> PathBuf { static N: AtomicU64 = AtomicU64::new(0); std::env::temp_dir().join(format!("tx-misuse-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed))) }
-fn epoch() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() / 600 }
+/// Every start of the host and every ten minutes have a mark of their own, which comes with the list of AIs.
+fn mark(host: &Coordinator, key: &str) -> Option<String> { host.receive(&json!({"action": "list"}), key).ok()?["ais"][0]["request_epoch"].as_str().map(str::to_owned) }
 impl Desk {
     fn new() -> Self { let base = place(); let _ = std::fs::remove_dir_all(&base); Self::at(base) }
     fn at(base: PathBuf) -> Self {
@@ -26,7 +27,7 @@ impl Desk {
         };
         let host = Coordinator::with(Arc::new(Store::open(&base).unwrap()), Arc::new(SystemClock::default()), Arc::new(emit), Arc::new(|_, _, _| Some(json!({"rev": "1", "messages": []})))).unwrap();
         assert!(me.set(host.clone()).is_ok()); host.enable(network()).unwrap();
-        Self { base, host, written, before }
+        Self { base, host, written, before, mark: Mutex::default() }
     }
     fn local(&self, v: Value) -> Value { self.host.local(&v).unwrap() }
     fn project(&self, name: &str, shared: bool) -> String {
@@ -44,8 +45,9 @@ impl Desk {
         self.local(json!({"action": "pair_decide", "ticket": ask["ticket"], "allow": true, "grants": grants})); key
     }
     fn session(&self, key: &str) -> String { self.host.receive(&json!({"action": "list"}), key).unwrap()["ais"][0]["id"].as_str().unwrap().to_owned() }
+    fn id(&self, key: &str, id: &str) -> String { if let Some(now) = mark(&self.host, key) { *self.mark.lock().unwrap() = now; } format!("{}:{id}", self.mark.lock().unwrap()) }
     fn send(&self, key: &str, session: &str, id: &str, text: &str) -> Result<String, String> {
-        self.host.receive(&json!({"action": "prompt", "session_id": session, "request_id": format!("{}:{id}", epoch()), "text": text}), key).map(|v| v["state"].as_str().unwrap().to_owned()).map_err(|e| e.code)
+        self.host.receive(&json!({"action": "prompt", "session_id": session, "request_id": self.id(key, id), "text": text}), key).map(|v| v["state"].as_str().unwrap().to_owned()).map_err(|e| e.code)
     }
     fn then(&self, act: impl FnMut(&Coordinator) + Send + 'static) { *self.before.lock().unwrap() = Some(Box::new(act)); }
     fn written(&self) -> Vec<String> { self.written.lock().unwrap().clone() }
@@ -85,7 +87,7 @@ fn another_project_and_an_old_terminal_stay_out_of_reach() {
 fn who_may_only_look_writes_nothing() {
     let d = Desk::new(); let p = d.project("shop", true); d.publish(&p, 4, "ready", 1); let key = d.pair("laptop", &[(&p, "view")]); let s = d.session(&key);
     no(d.send(&key, &s, "a", "x"), "denied"); d.publish(&p, 4, "waiting", 2);
-    let answer = json!({"action": "answer", "session_id": s, "request_id": format!("{}:b", epoch()), "screen": 2, "key": "1"}); assert_eq!(d.host.receive(&answer, &key).unwrap_err().code, "denied");
+    let answer = json!({"action": "answer", "session_id": s, "request_id": d.id(&key, "b"), "screen": 2, "key": "1"}); assert_eq!(d.host.receive(&answer, &key).unwrap_err().code, "denied");
     for local in ["revoke", "publish", "project", "pair_code", "pair_decide", "still", "complete", "host_off", "start"] { assert!(d.host.receive(&json!({"action": local, "peer_id": "laptop", "session_id": s, "allow": true}), &key).is_err(), "{local}"); }
     assert!(d.written().is_empty());
 }
@@ -110,12 +112,12 @@ fn one_request_writes_once_and_cannot_change_its_words() {
     no(d.send(&key, &s, "a", "something else"), "conflict"); assert_eq!(d.written(), ["once"]);
     // The number belongs to the machine that made it.
     assert_eq!(d.send(&other, &s, "a", "mine").unwrap(), "sent"); assert_eq!(d.written(), ["once", "mine"]);
-    let old = json!({"action": "prompt", "session_id": s, "request_id": format!("{}:z", epoch() - 5), "text": "old"}); assert_eq!(d.host.receive(&old, &key).unwrap_err().code, "expired"); assert_eq!(d.written().len(), 2);
+    let old = json!({"action": "prompt", "session_id": s, "request_id": "0123456789:z", "text": "old"}); assert!(d.host.receive(&old, &key).is_err()); assert_eq!(d.written().len(), 2);
 }
 #[test]
 fn an_answer_is_only_for_the_question_that_was_seen() {
     let d = Desk::new(); let p = d.project("shop", true); d.publish(&p, 4, "waiting", 7); let key = d.pair("laptop", &[(&p, "control")]); let s = d.session(&key);
-    let answer = |id: &str, screen: u64, k: &str| d.host.receive(&json!({"action": "answer", "session_id": s, "request_id": format!("{}:{id}", epoch()), "screen": screen, "key": k}), &key);
+    let answer = |id: &str, screen: u64, k: &str| d.host.receive(&json!({"action": "answer", "session_id": s, "request_id": d.id(&key, id), "screen": screen, "key": k}), &key);
     assert_eq!(answer("a", 6, "1").unwrap_err().code, "stale_screen"); assert!(answer("b", 7, "rm -rf").is_err());
     // Another question comes up between the yes and the key.
     let project = p.clone();
@@ -128,7 +130,9 @@ fn an_answer_is_only_for_the_question_that_was_seen() {
 #[test]
 fn after_a_restart_nothing_from_before_is_written() {
     let d = Desk::new(); let p = d.project("shop", true); d.publish(&p, 4, "ready", 1); let key = d.pair("laptop", &[(&p, "control")]); let s = d.session(&key); assert_eq!(d.send(&key, &s, "a", "before").unwrap(), "sent");
-    let base = d.base.clone(); d.host.stop(); d.host.release_host();
-    let again = Desk::at(base); assert!(again.send(&key, &s, "a", "before").is_err());
-    let p = again.project("shop", true); again.publish(&p, 4, "ready", 1); no(again.send(&key, &s, "a", "before"), "expired"); assert!(again.written().is_empty());
+    let (base, before) = (d.base.clone(), d.id(&key, "a")); d.host.stop(); d.host.release_host();
+    let again = Desk::at(base); let p = again.project("shop", true); again.publish(&p, 4, "ready", 1); let now = again.session(&key);
+    // The same words, for the old terminal and for the one that is there now.
+    for session in [&s, &now] { assert!(again.host.receive(&json!({"action": "prompt", "session_id": session, "request_id": before, "text": "before"}), &key).is_err()); }
+    assert!(again.written().is_empty()); assert_eq!(again.send(&key, &now, "a", "after").unwrap(), "sent");
 }

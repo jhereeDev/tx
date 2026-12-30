@@ -189,7 +189,8 @@ fn two_ordinary_controllers_read_the_same_published_session() {
     publish();
     let latest = host.receive(&json!({"action":"list"}), &first).unwrap();
     assert_eq!(latest["ais"][0]["id"], session);
-    assert_eq!(latest["ais"][0]["request_epoch"], clock.unix_seconds()/600);
+    // The start of the host, then the time.
+    assert!(latest["ais"][0]["request_epoch"].as_str().unwrap().ends_with(&format!(".{}", clock.unix_seconds()/600)));
     no_input(&events);
 }
 
