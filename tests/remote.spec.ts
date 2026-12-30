@@ -77,6 +77,16 @@ test('a prompt from the phone counts like one typed here, once, and an answer ke
  const order=await page.evaluate(()=>(window as any).calls.map((c:any)=>c.c==='terminal_write'&&c.a.data.includes('hello')?'text':c.c==='checkpoints'&&JSON.stringify(c.a).includes('Before you asked')?'checkpoint':'').filter(Boolean));expect(order).toEqual(['checkpoint','text']);
  await say(page,0,'\x1b[2J\x1b[HDo you want to proceed?\r\n❯ 1. Yes\r\n  2. No\r\n');await page.waitForTimeout(1500);const screen=(await did(page,'publish')).at(-1).screens[id].screen;expect(await ask(page,{kind:'key',id:String(id),key:'1',screen,device:'d1'})).toMatchObject({state:'sent'});await page.waitForTimeout(500);expect(await points(page)).toHaveLength(1);
 });
+test('a prompt from the phone cancels a task that still waits for that AI',async({page})=>{
+ await ready(page);await show(page);await page.locator('#remote-start').click();await page.locator('#remote-close').click();
+ await page.evaluate(()=>{(window as any).firstScreen='\x1b[?2004hLoading';});await page.keyboard.press('Control+Shift+P');await page.locator('#palette-input').fill('One task, several AIs');await page.keyboard.press('Enter');
+ const d=page.locator('#race-dialog');await d.getByRole('textbox',{name:'Task'}).fill('Fix the coupon rounding');for(const n of ['Claude One','Claude Two'])await d.getByRole('checkbox',{name:n}).check();await d.locator('#race-start').click();
+ await expect.poll(async()=>(await calls(page,'start_terminal')).length).toBe(4);const id=(await calls(page,'start_terminal'))[2].id;await page.waitForTimeout(1500);
+ // Its message box is free for the first time, and the phone is there first.
+ await say(page,2,'\x1b[?2004h\x1b[2J\x1b[H❯ ');expect(await ask(page,{kind:'send',id:String(id),text:'hello from the phone',device:'d1'})).toMatchObject({state:'sent'});
+ await say(page,2,'\x1b[2J\x1b[H✻ Thinking…\r\n');await page.waitForTimeout(1500);await say(page,2,'\x1b[2J\x1b[H❯ ');await page.waitForTimeout(3500);
+ const text=await typed(page,id);expect(text).toContain('hello from the phone');expect(text).not.toContain('coupon');
+});
 test('no Enter follows a text that did not arrive whole',async({page})=>{
  await ready(page);await show(page);await page.locator('#remote-start').click();await page.locator('#remote-close').click();const [id]=(await calls(page,'start_terminal')).map((a:any)=>a.id);await page.waitForTimeout(2200);
  await page.evaluate(()=>{const w=window as any,t=w.__TAURI_INTERNALS__,old=t.invoke;w.tried=[];t.invoke=async(c:string,a:any)=>{if(c==='terminal_write'){w.tried.push(a.data);if(a.data.includes('hello'))throw Error('gone');}return old(c,a);};});
