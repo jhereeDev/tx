@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+  <title>TX · Your PC's AIs</title>
+  <link rel="stylesheet" href="/app.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header><strong>TX</strong><span id="place">Your PC's AIs</span><span id="permission"></span></header>
+  <main>
+    <div id="notice" role="status" aria-live="polite" aria-atomic="true"></div>
+    <button id="retry" type="button" hidden>Check connection</button>
+    <section id="pair" aria-labelledby="pair-title" hidden>
+      <h1 id="pair-title" tabindex="-1">Connect to your PC</h1>
+      <p>Open remote access in TX on your PC to get a code.</p>
+      <form id="pair-form">
+        <label for="code">Pairing code</label>
+        <input id="code" name="code" required minlength="8" maxlength="24" autocomplete="off" autocapitalize="characters" spellcheck="false">
+        <label for="device">Device name</label>
+        <input id="device" name="device" required maxlength="40" placeholder="My phone" autocomplete="off">
+        <button class="primary" type="submit">Ask to connect</button>
+      </form>
+      <div id="pair-wait" hidden><p>Waiting for you to approve this device on the PC.</p><button id="pair-cancel" type="button">Use another code</button></div>
+    </section>
+    <section id="list" aria-labelledby="list-title" hidden>
+      <h1 id="list-title" tabindex="-1">Your AIs</h1>
+      <p id="list-note">AIs that need you appear first.</p>
+      <div id="projects"></div>
+    </section>
+    <section id="detail" aria-labelledby="ai-title" hidden>
+      <div class="ai-heading"><button id="back" type="button">All AIs</button><div><h1 id="ai-title" tabindex="-1"></h1><p id="ai-state"></p></div></div>
+      <pre id="screen" tabindex="0" aria-label="AI screen text"></pre>
+      <button id="latest" type="button" hidden>Go to latest text</button>
+      <fieldset id="keys" hidden><legend>Answer on the PC</legend><div class="keys">
+        <button type="button" data-key="1">1</button><button type="button" data-key="2">2</button><button type="button" data-key="3">3</button>
+        <button type="button" data-key="Enter">Enter</button><button type="button" data-key="Esc">Esc</button>
+        <button type="button" data-key="up" aria-label="Up arrow">↑</button><button type="button" data-key="down" aria-label="Down arrow">↓</button>
+      </div><details><summary>More answers</summary><div class="keys">
+        <button type="button" data-key="4">4</button><button type="button" data-key="5">5</button><button type="button" data-key="6">6</button>
+        <button type="button" data-key="7">7</button><button type="button" data-key="8">8</button><button type="button" data-key="9">9</button>
+        <button type="button" data-key="y">y</button><button type="button" data-key="n">n</button>
+      </div></details></fieldset>
+      <form id="send-form" hidden><label for="prompt">Prompt</label><div class="composer"><textarea id="prompt" rows="2" maxlength="60000" placeholder="Ask this AI…"></textarea><button id="send" class="primary" type="submit">Send</button></div></form>
+      <p id="look-note" hidden>Look only. Typing is allowed only from the PC.</p>
+      <div id="uncertain" hidden><p>The result is unclear. Check the AI's screen before trying again. Nothing will be sent again by itself.</p><button id="checked" type="button">I checked the screen</button></div>
+    </section>
+  </main>
+  <noscript>Turn on JavaScript to connect to TX.</noscript>
+</body>
+</html>

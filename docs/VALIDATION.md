@@ -2,6 +2,19 @@
 
 TX (formerly AX) is an experimental preview, not a production assurance claim.
 
+## TX 1.9.0
+
+Projects of one folder as a bar, dragging, the PC's AIs on another device over Tailscale, local AI with speech, AIs by API key, tasks when TX starts, news through Grok, starting with Windows, and a window with what is new.
+
+- Browser tests with mocked IPC and Rust tests run on GitHub for Linux and Windows with every pull request. The page for other devices has tests of its own at 360 and 1440 pixels.
+- In the native Windows app: the bar with a folder of 13 projects, also after closing and restoring; the same account in two projects; a terminal that went on printing out of sight; speech to text and the three local skills with real models on one PC with an NVIDIA card; What's new after an update; the list of models of OpenRouter; and that remote access stays closed in a network with devices of others.
+- The author uses the bar and speech to text in the installed app.
+- Another AI reviewed the remote access, the API keys and the start with Windows by reading the code, several times. What it found was fixed, with tests. This is no guarantee that nothing is left.
+- One real run showed that Grok accepts the restrictions of a web task and gives its answer in the expected form.
+- **Remote access was not tried with a real phone, laptop or Tailscale connection.** Its rules are tested with made-up requests.
+- Not tested: a real API key, starting with Windows after a real restart, a scheduled run of the news task, speech on a PC without an NVIDIA card in the app, a folder with projects in WSL in the native app, and Windows display scaling.
+- The packages of the Windows app have no known advisory that applies to it. Two advisories concern D-Bus notifications in a Linux desktop build, which TX does not ship.
+
 ## TX 1.8.0
 
 One AI plans the work and TX hands out the steps, a fresh session before a Claude chat is full, usage limits of Grok and between the AIs, copy on select, and a new look. It contains what was prepared as 1.7.1, which had no release of its own.

@@ -1310,6 +1310,8 @@ pub mod helper {
         copy: Option<String>,
         #[serde(default)]
         at: Option<String>,
+        #[serde(default)]
+        work: Option<String>,
     }
     #[derive(Deserialize)]
     struct InputArgs {
@@ -1787,11 +1789,11 @@ pub mod helper {
                 let workspace=self.open_workspace(&Value::Null)?;
                 let distro=std::env::var("WSL_DISTRO_NAME").unwrap_or_default();
                 let peers=a.peers.into_iter().filter(|p|p.runtime==format!("wsl:{distro}")).take(8).collect();
-                match crate::terminal_bridge::linux_base().and_then(|base|crate::terminal_bridge::attach(&base,a.id,workspace.root(),copy.as_deref(),&profile,account_ref.as_ref(),peers,a.resume,&mut launch_args)) {
+                match crate::terminal_bridge::linux_base().and_then(|base|crate::terminal_bridge::attach_for(&base,a.id,workspace.root(),copy.as_deref(),a.work.as_deref(),&profile,account_ref.as_ref(),peers,a.resume,&mut launch_args)) {
                     Ok(note)=>tools_warning=note,
                     // Starting anyway would open an unrelated new conversation.
                     Err(error) if a.resume.is_some()=>return Err(format!("The conversation could not be reopened: {error}")),
-                    Err(error) if copy.is_some()=>return Err(error),
+                    Err(error) if copy.is_some()||a.work.is_some()=>return Err(error),
                     Err(error)=>tools_warning=Some(format!("TX checkpoint tools unavailable: {error}")),
                 }
             }

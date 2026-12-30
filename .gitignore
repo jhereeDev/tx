@@ -22,6 +22,9 @@ playwright-report/
 !/docs/TERMINALS.md
 !/docs/VALIDATION.md
 !/docs/FEATURES.md
+!/docs/LOCAL-AI.md
+!/docs/REMOTE.md
+!/docs/images/
 /scripts/*
 !/scripts/build-wsl-helper.sh
 !/scripts/build-windows.mjs

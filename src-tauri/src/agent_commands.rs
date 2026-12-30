@@ -94,6 +94,11 @@ pub async fn agent_accounts_save(mut account:Account,revision:u64,app:tauri::App
 #[tauri::command]
 pub async fn agent_accounts_delete(id:String,revision:u64,app:tauri::AppHandle,window:tauri::Webview)->Result<AccountList,String>{main_only(&window)?;tauri::async_runtime::spawn_blocking(move||{let state=app.state::<AppState>();let _switch=state.switch.lock().unwrap();if active(&app)||app.state::<AgentState>().peer_refs.lock().unwrap().values().any(|ids|ids.contains(&id))||app.state::<AgentState>().terminals.lock().unwrap().values().any(|v|v==&id){return Err("Stop account sessions before deleting an account.".into());}let _change=with_uses(&app,|uses|uses.change(&id))?;core(&app)?.registry.delete(&id,revision)}).await.map_err(|e|e.to_string())?}
 #[tauri::command]
+/// The models of a service, for a key that was just typed or is already stored for this account.
+pub async fn agent_models(account:lean_ide::agent_accounts::Account,secret:Option<String>,app:tauri::AppHandle,window:tauri::Webview)->Result<Vec<String>,String>{main_only(&window)?;tauri::async_runtime::spawn_blocking(move||{
+ let key=match secret.filter(|s|!s.is_empty()){Some(key)=>key,None=>core(&app)?.registry.secret_for(&account)?.ok_or("Enter the API key first.")?};
+ lean_ide::agent_api::models(&account,&key)}).await.map_err(|e|e.to_string())?}
+#[tauri::command]
 pub async fn agent_secret_put(id:String,secret:String,app:tauri::AppHandle,window:tauri::Webview)->Result<(),String>{main_only(&window)?;tauri::async_runtime::spawn_blocking(move||core(&app)?.registry.put_secret(&id,&secret)).await.map_err(|e|e.to_string())?}
 #[tauri::command]
 pub async fn agent_runs_list(app:tauri::AppHandle,window:tauri::Webview)->Result<Vec<Run>,String>{main_only(&window)?;tauri::async_runtime::spawn_blocking(move||Ok(core(&app)?.engine.summaries())).await.map_err(|e|e.to_string())?}

@@ -34,4 +34,10 @@ pub mod challenge;
 pub mod images;
 pub mod project;
 pub mod secrets;
+pub mod local_ai;
+pub mod remote_access;
 pub mod copies;
+
+pub mod autostart;
+
+pub mod grok_read;

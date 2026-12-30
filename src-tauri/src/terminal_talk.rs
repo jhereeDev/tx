@@ -27,7 +27,7 @@ const OFF: &str = "The user has not switched on \"AIs can talk\" for this projec
 #[derive(Default, Serialize, Deserialize)]
 struct Room { /** Terminals whose work moves to a fresh session, and until when nothing is given to them. */ #[serde(default)] holds: Vec<(u64, u64)>, on: bool, workspace: PathBuf, members: Vec<Member>, messages: Vec<Message>, next: u64, counts: BTreeMap<u64, u32>, /** Every terminal this room has seen. The position is its address, so an address is never reused. */ known: Vec<(u64, String)> }
 #[derive(Clone, Serialize, Deserialize)]
-struct Member { id: u64, provider: String, status: String, #[serde(default)] exchange: Option<u64>, /** Its subscription is used up until then. */ #[serde(default)] limited: Option<u64>, /** The percent used of its fullest limit, when that resets, and when its CLI said so. `None`: not known. */ #[serde(default)] used: Option<(f64, u64, u64)>, /** Changes with every Enter of the user there. */ #[serde(default)] input: u64 }
+struct Member { #[serde(default)] windows: Vec<Window>, #[serde(default)] pay: Option<String>, id: u64, provider: String, status: String, #[serde(default)] exchange: Option<u64>, /** Its subscription is used up until then. */ #[serde(default)] limited: Option<u64>, /** The percent used of its fullest limit, when that resets, and when its CLI said so. `None`: not known. */ #[serde(default)] used: Option<(f64, u64, u64)>, /** Changes with every Enter of the user there. */ #[serde(default)] input: u64 }
 #[derive(Clone, Serialize, Deserialize)]
 struct Message { id: u64, exchange: u64, number: u32, from: u64, from_name: String, to: u64, to_name: String, text: String, at: u64, state: State, #[serde(default)] note: String,
     /** The receiver's `input` when a notice was written, or when another AI's message was delivered. */ #[serde(default)] input: u64,
@@ -277,7 +277,12 @@ pub fn sync(base: &Path, workspace: &Path, given: Sync) -> Result<Value, String>
     let view = with(&path, |room| {
         update(room, &workspace, given.on, seen);
         room.limits(&limits);
-        for m in &mut room.members { m.used = known.iter().find(|k| k.id == m.id).and_then(|k| fullest(&k.windows, now())).map(|w| (w.used, w.resets, w.at)); }
+        for m in &mut room.members {
+            let k = known.iter().find(|k| k.id == m.id);
+            m.windows = k.map_or_else(Vec::new, |k| k.windows.clone());
+            m.pay = k.and_then(|k| crate::terminal_usage::pay_notice(&k.login));
+            m.used = fullest(&m.windows, now()).map(|w| (w.used, w.resets, w.at));
+        }
         if let Some(typed) = given.typed { room.typed(&typed.ids, typed.done); }
         let taken = given.take.and_then(|id| room.type_in(id)).map(|(ids, text)| json!({"ids": ids, "text": text}));
         let mut view = view(room);
@@ -313,7 +318,7 @@ fn update(room: &mut Room, workspace: &Path, on: Option<bool>, seen: Vec<(Seen, 
             let exchange = if seen.entered { room.next += 1; Some(room.next) } else { room.members.iter().find(|m| m.id == seen.id).and_then(|m| m.exchange) };
             let (limited, input) = room.members.iter().find(|m| m.id == seen.id).map_or((None, 0), |m| (m.limited, m.input));
             let input = if seen.entered { room.next } else { input };
-            members.push(Member { id: seen.id, provider, status: seen.status, exchange, limited, used: None, input });
+            members.push(Member { windows: vec![], pay: None, id: seen.id, provider, status: seen.status, exchange, limited, used: None, input });
         }
         room.members = members;
         // What is held belongs to work that goes on elsewhere in a moment.
@@ -400,18 +405,28 @@ fn queue(config: &Config, thread: &str, text: &str) -> Result<std::process::Chil
 }
 
 pub fn tools() -> Vec<Value> { vec![
-    json!({"name":"list_ais","description":"List the other AIs open in this TX project window, and how much of its fullest usage limit each has used (null means unknown, not zero). Call it before you give another AI work. Works only while the user has switched on \"AIs can talk\".","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}),
+    json!({"name":"list_ais","description":"List you and the other AIs open in this TX project window, with each usage window and its reset time (null means unknown, not zero). Look again before every new assignment, including your own. Works only while the user has switched on \"AIs can talk\".","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}),
     json!({"name":"message_ai","description":"Send a message to another open AI. `to` is its id from list_ais, such as ai-2. Use it for example to share a finding, ask a question or agree who edits which files. It sees only what you write. Its reply arrives by itself as a new message. An exchange ends after six messages in total, so make each one count. Never send secrets.","inputSchema":{"type":"object","properties":{"to":{"type":"string"},"message":{"type":"string"}},"required":["to","message"],"additionalProperties":false}}),
     json!({"name":"read_messages","description":"Read messages from other AIs that have not reached you yet. Usually unnecessary, because they arrive by themselves.","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}),
 ] }
+fn ai_row(room: &Room, m: &Member, at: u64) -> Value {
+    let limited = m.limited.filter(|t| *t > at);
+    let usage = crate::terminal_usage::tool_usage(&m.windows, at).or_else(|| {
+        // A room written by an earlier TX has only the fullest reading.
+        m.used.filter(|u| u.1 > at).map(|(used, resets, reported)| json!({"percent_used": used.round(), "resets_in_minutes": (resets-at).div_ceil(60), "reported_minutes_ago": at.saturating_sub(reported)/60, "windows": []}))
+    });
+    json!({"id": room.address(m.id), "name": room.name(m.id), "provider": m.provider, "status": if limited.is_some() { "usage limit reached" } else { &m.status }, "limit_resets_in_minutes": limited.map(|t| (t-at).div_ceil(60)), "usage": usage, "pay_as_you_go": m.pay})
+}
 /// Runs in the tool process of one terminal, which is therefore the sender.
 pub fn call(config: &Config, name: &str, args: &Value) -> Result<String, String> {
     let path = config.room.as_ref().ok_or(OFF)?;
     let me = config.session;
     with(path, |room| match name {
-        "list_ais" => { room.member(me)?; Ok(json!(room.members.iter().filter(|m| m.id != me).map(|m| json!({"id": room.address(m.id), "name": room.name(m.id), "provider": m.provider, "status": if m.limited.is_some() { "usage limit reached" } else { &m.status }, "limit_resets_in_minutes": m.limited.map(|t| t.saturating_sub(now()).div_ceil(60)),
-            // The window may have been asleep since it wrote this.
-            "usage": m.used.filter(|u| u.1 > now()).map(|(used, resets, at)| json!({"percent_used": used.round(), "resets_in_minutes": (resets - now()).div_ceil(60), "reported_minutes_ago": now().saturating_sub(at) / 60}))})).collect::<Vec<_>>()).to_string()) }
+        "list_ais" => {
+            let you = room.member(me)?;
+            let at = now();
+            Ok(json!({"you": ai_row(room, you, at), "ais": room.members.iter().filter(|m| m.id != me).map(|m| ai_row(room, m, at)).collect::<Vec<_>>()} ).to_string())
+        }
         "message_ai" => room.send(me, args["to"].as_str().ok_or("Give the id of the AI to message.")?, args["message"].as_str().ok_or("Write a message.")?),
         _ => { room.member(me)?; Ok(room.take(me, State::Delivered).map_or("No new messages.".into(), |(_, text)| text)) }
     })?.ok_or(OFF)?
@@ -557,13 +572,38 @@ mod tests {
         assert!(fullest(&[w(300, 99.0, t)], t).is_none() && fullest(&[], t).is_none());
         on(&path, vec![seen(1, "A", "ready", false), seen(2, "B", "ready", false), seen(3, "C", "ready", false), seen(4, "D", "ready", false)]);
         with(&path, |r| { r.members[1].used = Some((71.6, t + 6000, t - 600)); r.members[2].used = Some((95.0, t - 1, t - 9000)); }).unwrap();
-        let list: Value = serde_json::from_str(&call(&config(&path, 1), "list_ais", &json!({})).unwrap()).unwrap();
+        let response: Value = serde_json::from_str(&call(&config(&path, 1), "list_ais", &json!({})).unwrap()).unwrap();
+        assert_eq!(response["you"]["id"], "ai-1");
+        let list = &response["ais"];
         assert_eq!(list[0]["usage"]["percent_used"], 72.0);
         assert_eq!(list[0]["usage"]["reported_minutes_ago"], 10);
         assert!((99..=100).contains(&list[0]["usage"]["resets_in_minutes"].as_u64().unwrap()));
         for unknown in [&list[1], &list[2]] { assert!(unknown.as_object().unwrap().contains_key("usage") && unknown["usage"].is_null()); }
         drop(owner);
         fs::remove_dir_all(base).unwrap();
+    }
+    #[test]
+    fn list_includes_your_separate_windows_and_paid_notice() {
+        let (base, path, owner) = fixture("own-usage");
+        let t = now();
+        on(&path, vec![seen(1, "A", "working", false), seen(2, "B", "ready", false)]);
+        with(&path, |r| {
+            r.members[0].windows = vec![Window { minutes: 300, used: 100.0, resets: t+3600, at: t-60, extra: false }, Window { minutes: 10080, used: 73.0, resets: t+86400, at: t-60, extra: false }];
+            r.members[0].limited = Some(t+3600);
+            r.members[1].pay = Some("Pay-as-you-go is on; further work has a price.".into());
+            r.members[1].limited = Some(t-1);
+        }).unwrap();
+        let v: Value = serde_json::from_str(&call(&config(&path,1), "list_ais", &json!({})).unwrap()).unwrap();
+        assert_eq!(v["you"]["status"], "usage limit reached");
+        assert_eq!(v["you"]["usage"]["percent_used"],100.0);
+        assert_eq!(v["you"]["usage"]["windows"][0]["hours"],5.0);
+        assert_eq!(v["you"]["usage"]["windows"][1]["hours"],168.0);
+        assert_eq!(v["you"]["usage"]["windows"][1]["percent_used"],73.0);
+        assert_eq!(v["ais"].as_array().unwrap().len(),1);
+        assert_eq!(v["ais"][0]["status"],"ready");
+        assert!(v["ais"][0]["usage"].is_null());
+        assert!(v["ais"][0]["pay_as_you_go"].as_str().unwrap().contains("on"));
+        drop(owner); fs::remove_dir_all(base).unwrap();
     }
     #[test]
     fn a_notice_about_a_lost_task_outlives_a_new_prompt() {
@@ -605,7 +645,7 @@ mod tests {
         assert!(send(&path, 1, "B").unwrap_err().contains("not switched on"));
         let all = || vec![seen(1, "A", "ready", false), seen(2, "B", "ready", false), seen(3, "B", "ready", false)];
         on(&path, all());
-        assert_eq!(call(&config(&path, 2), "list_ais", &json!({})).unwrap().matches("\"name\"").count(), 2);
+        assert_eq!(call(&config(&path, 2), "list_ais", &json!({})).unwrap().matches("\"name\"").count(), 3);
         // Equal names need the address, and nobody can write to itself or to a stranger.
         send(&path, 1, "ai-3").unwrap();
         assert!(send(&path, 1, "B").is_err() && send(&path, 1, "A").is_err() && send(&path, 1, "Z").is_err() && send(&path, 9, "A").is_err());

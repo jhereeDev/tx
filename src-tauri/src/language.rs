@@ -284,13 +284,13 @@ fn runnable(path: &Path) -> bool {
 
 /// Kills every process assigned to it when terminated or closed.
 #[cfg(windows)]
-struct Job(windows_sys::Win32::Foundation::HANDLE);
+pub(crate) struct Job(windows_sys::Win32::Foundation::HANDLE);
 // SAFETY: a job handle may be used from any thread.
 #[cfg(windows)]
 unsafe impl Send for Job {}
 #[cfg(windows)]
 impl Job {
-    fn new() -> Result<Self, String> {
+    pub(crate) fn new() -> Result<Self, String> {
         use windows_sys::Win32::System::JobObjects::*;
         // SAFETY: plain Win32 calls with a correctly sized, initialized structure.
         unsafe {
@@ -313,13 +313,13 @@ impl Job {
             Ok(job)
         }
     }
-    fn assign(&self, child: &Child) -> Result<(), String> {
+    pub(crate) fn assign(&self, child: &Child) -> Result<(), String> {
         use std::os::windows::io::AsRawHandle;
         use windows_sys::Win32::System::JobObjects::AssignProcessToJobObject;
         // SAFETY: both handles are open for the duration of the call.
         if unsafe { AssignProcessToJobObject(self.0, child.as_raw_handle()) } == 0 {
             let error = std::io::Error::last_os_error();
-            return Err(format!("Cannot supervise the language server: {error}"));
+            return Err(format!("Cannot supervise the program: {error}"));
         }
         Ok(())
     }

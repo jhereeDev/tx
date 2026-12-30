@@ -191,7 +191,7 @@ test('an AI copies what was just selected, and nothing else without a click',asy
  await mark();await output(page,'\x1b]52;c;?\x07');await output(page,ask('größe = 1'));await expect.poll(()=>get(page,'copied')).toEqual(['größe = 1']);
  // One selection, one copy. Then what was not marked: another line, a part of it, more than it, and a line break in it.
  await output(page,ask('größe = 1'));
- for(const other of ['other line','größe','größe = 1other','größe\n= 1']){await mark();await output(page,ask(other));}
+ for(const other of ['größe= 1','grö ße = 1','other line','größe','größe = 1other','größe\n= 1']){await mark();await output(page,ask(other));}
  await mark(4.5);await output(page,ask('größe = 1'));
  await page.waitForTimeout(150);expect(await get(page,'copied')).toEqual(['größe = 1']);
  // A line break at the end would run it where it is pasted, so it never comes along.

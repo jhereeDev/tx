@@ -1,3 +1,4 @@
+import {createWhatsNew} from './whats-new';
 import {bindContextMenu,openContextMenu,contextMenuOpen,type ContextEntry} from './context-menu';
 import { invoke, Channel, isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
@@ -10,6 +11,8 @@ import {createFresh} from './fresh';
 import {createFinished} from './finished';
 import {createRecovery} from './recovery';
 import {createAiList} from './ai-list';
+import {createGroups} from './groups';
+import {createRemote} from './remote';
 import {createPlan} from './plan';
 import {aiIcon} from './ai-icons';
 import {uiIcon,iconButton} from './ui-icons';
@@ -38,6 +41,7 @@ import {createSetup,newProject,setTalksHere,talksHere} from './setup';
 import {createCopies} from './copies';
 import {createRace} from './race';
 import {createSecrets} from './secrets';
+import {createLocal} from './local';
 import {createBuilds} from './builds';
 import {createRecording} from './recording';
 import {createSite,quoted,siteAddress} from './site';
@@ -52,17 +56,17 @@ type Lifecycle = { kind: 'closed'; exit_code: number } | { kind: 'error'; messag
 const desktop = isTauri();
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 $('app').innerHTML = `
-<header class="topbar"><span class="app-name"><img src="${txIcon}" alt="" width="22" height="22">TX</span><button id="new-project">New Project…</button><button id="open-workspace">Open Folder…</button><button id="open-wsl">Open WSL…</button><button id="save-file" disabled>Save</button><button id="quick-open" disabled>Go to File… <kbd>Ctrl P</kbd></button><button id="web-preview-open">Site preview</button><button id="settings-open" title="Settings JSON">⚙ Settings</button><button id="workspace-name" class="workspace-crumb">No folder open</button><button id="toggle-sidebar" title="Toggle explorer (Ctrl+B)" aria-label="Toggle explorer">Explorer</button><button id="toggle-terminal" title="Toggle terminal (Ctrl+J)" aria-label="Toggle terminal">Terminal</button></header>
+<header class="topbar"><span class="app-name"><img src="${txIcon}" alt="TX" width="22" height="22"></span><button id="new-project">New Project…</button><button id="open-workspace">Open Folder…</button><button id="open-wsl">Open WSL…</button><button id="save-file" disabled>Save</button><button id="quick-open" disabled>Go to File… <kbd>Ctrl P</kbd></button><button id="web-preview-open">Site preview</button><button id="settings-open" title="Settings JSON">⚙ Settings</button><button id="workspace-name" class="workspace-crumb">No folder open</button><button id="toggle-sidebar" title="Toggle explorer (Ctrl+B)" aria-label="Toggle explorer">Explorer</button><button id="toggle-terminal" title="Toggle terminal (Ctrl+J)" aria-label="Toggle terminal">Terminal</button></header>
 <div id="wsl-connection" role="alert" hidden><span id="wsl-connection-message"></span> <button id="wsl-reconnect">Reconnect</button></div>
 <div id="save-warnings" role="alert" hidden></div>
-<main class="layout" id="layout"><aside class="sidebar" id="sidebar"><div id="ai-list" class="ai-list" aria-label="AIs" hidden></div><div class="section-head"><span>EXPLORER</span><button id="open-folder" title="Open folder" aria-label="Open folder">…</button></div><div class="sidebar-tabs"><button id="files-tab" class="selected">Files</button><button id="changes-tab">Changes <span id="change-count">0</span></button><button id="refresh" title="Refresh explorer" aria-label="Refresh workspace">↻</button></div><div class="explorer-actions"><button id="new-file" title="New file">+ File</button><button id="new-folder" title="New folder">+ Folder</button><button id="search-workspace" title="Search project (Ctrl+Shift+F)">⌕ Search</button></div><div id="since-bar" class="since-bar" hidden></div><div id="directory-path" class="directory-path"></div><div id="file-list" class="file-list"><p class="aside-note">No folder open.</p></div></aside>
+<div class="with-rail"><nav id="group-rail" class="rail" aria-label="Projects" hidden></nav><main class="layout" id="layout"><aside class="sidebar" id="sidebar"><div id="group-head" class="group-head" hidden></div><div id="ai-list" class="ai-list" aria-label="AIs" hidden></div><div class="section-head"><span>EXPLORER</span><button id="open-folder" title="Open folder" aria-label="Open folder">…</button></div><div class="sidebar-tabs"><button id="files-tab" class="selected">Files</button><button id="changes-tab">Changes <span id="change-count">0</span></button><button id="refresh" title="Refresh explorer" aria-label="Refresh workspace">↻</button></div><div class="explorer-actions"><button id="new-file" title="New file">+ File</button><button id="new-folder" title="New folder">+ Folder</button><button id="search-workspace" title="Search project (Ctrl+Shift+F)">⌕ Search</button></div><div id="since-bar" class="since-bar" hidden></div><div id="directory-path" class="directory-path"></div><div id="file-list" class="file-list"><p class="aside-note">No folder open.</p></div></aside>
 <div id="sidebar-resize" class="splitter vertical" role="separator" tabindex="0" aria-label="Resize explorer" aria-orientation="vertical"></div>
 <section class="workbench"><section class="source-panel"><div id="editor-tabs" class="editor-tabs" role="tablist" aria-label="Open files"></div><div class="source-bar"><span id="source-title">Editor</span><span id="file-mode"></span><button id="language-enable" title="Start configured language server">Language</button><button id="send-context" disabled>Send context</button><button id="compare-file" disabled>Compare</button><button id="save-as" disabled>Save As…</button><button id="copy-file" disabled title="Copy the active buffer">Copy my version</button><button id="reload-file" disabled title="Reload the active file from disk">Reload</button><button id="viewer-only" disabled>Viewer only</button><button id="preview-file" disabled title="Toggle rendered preview">Preview</button></div>
 <div id="review-bar" hidden><span id="review-stats"></span><span id="review-position"></span><span class="spacer"></span><button id="review-previous" title="Previous change (Shift+F3)">Previous</button><button id="review-next" title="Next change (F3)">Next</button><button id="review-open">Open file</button><button id="review-stage">Accept</button><button id="review-revert">Revert…</button></div>
-<div id="welcome"><div class="welcome-main"><img class="welcome-logo" src="${txIcon}" alt="" width="44" height="44"><h1>TX</h1><p id="welcome-text">Your AI terminals and your code, side by side.</p><div class="welcome-actions"><button id="welcome-open" class="primary">Open a workspace</button><button id="welcome-new">New project</button><button id="welcome-launch" hidden>Launch AIs <kbd>F10</kbd></button></div></div><div id="project-setup" hidden></div><div id="welcome-recent"></div><dl class="shortcuts"><dt>Command palette</dt><dd><kbd>Ctrl Shift P</kbd></dd><dt>Go to file</dt><dd><kbd>Ctrl P</kbd></dd><dt>Send selection to an AI</dt><dd><kbd>Ctrl L</kbd></dd><dt>Projects</dt><dd><kbd>F9</kbd></dd></dl></div>
+<div id="welcome"><div class="welcome-main"><h1><img class="welcome-logo" src="${txIcon}" alt="TX" width="56" height="56"></h1><p id="welcome-text">Your AI terminals and your code, side by side.</p><div class="welcome-actions"><button id="welcome-open" class="primary">Open a workspace</button><button id="welcome-new">New project</button><button id="welcome-launch" hidden>Launch AIs <kbd>F10</kbd></button></div></div><div id="project-setup" hidden></div><div id="welcome-recent"></div><dl class="shortcuts"><dt>Command palette</dt><dd><kbd>Ctrl Shift P</kbd></dd><dt>Go to file</dt><dd><kbd>Ctrl P</kbd></dd><dt>Send selection to an AI</dt><dd><kbd>Ctrl L</kbd></dd><dt>Projects</dt><dd><kbd>F9</kbd></dd></dl></div>
 <div id="editor-surface" hidden><div id="source"></div><section id="preview-pane" hidden><div class="preview-label">STATIC PREVIEW · scripts and external assets disabled</div><iframe id="preview-frame" title="File preview" sandbox="" referrerpolicy="no-referrer"></iframe></section></div></section>
 <div id="terminal-resize" class="splitter horizontal" role="separator" tabindex="0" aria-label="Resize terminal" aria-orientation="horizontal"></div>
-<section class="terminal-panel" id="terminal-panel"><div class="terminal-toolbar"><div class="terminal-heading"><strong>TERMINAL</strong><span id="session-state">Stopped</span></div><div class="terminal-actions"><label class="sr-only" for="profile">Terminal profile</label><select id="profile"><option value="powershell">PowerShell</option><option value="cmd">Command Prompt</option><option value="claude">Claude Code</option><option value="codex">Codex</option></select><button id="start-terminal" disabled title="New terminal">Start session</button><button id="copies-open">Separate copies…</button><button id="grid-terminal">Grid</button><button id="split-terminal" title="Split terminals side by side">◫</button><button id="stack-terminal" title="Split terminals vertically">⊟</button><button id="stop-terminal" disabled>Stop</button><button id="challenge-open">Challenge</button><button id="talk-toggle" aria-pressed="false">AIs can talk</button><button id="talk-log" hidden>Messages</button><button id="terminal-handoff" title="Checkpoints and switching AI">Switch AI</button><button id="insert-handoff" hidden>Insert handoff</button><button id="maximize-terminals" aria-label="Maximize terminals" title="Maximize terminals" aria-pressed="false">⛶</button><button id="hide-terminal" title="Hide terminal (session keeps running)" aria-label="Hide terminal">×</button></div></div><div id="terminal-tabs" class="terminal-tabs" role="tablist" aria-label="Terminal sessions"></div><div class="terminal-body"><div id="terminal"></div><div id="terminal-empty"><span>Select a shell or agent, then start a session.</span></div></div><div class="terminal-foot"><span id="session-detail">No active session</span><span id="terminal-profile-detail">Profiles configured in Settings</span></div></section></section></main>
+<section class="terminal-panel" id="terminal-panel"><div class="terminal-toolbar"><div class="terminal-heading"><strong>TERMINAL</strong><span id="session-state">Stopped</span></div><div class="terminal-actions"><label class="sr-only" for="profile">Terminal profile</label><select id="profile"><option value="powershell">PowerShell</option><option value="cmd">Command Prompt</option><option value="claude">Claude Code</option><option value="codex">Codex</option></select><button id="start-terminal" disabled title="New terminal">Start session</button><button id="copies-open">Separate copies…</button><button id="grid-terminal">Grid</button><button id="split-terminal" title="Split terminals side by side">◫</button><button id="stack-terminal" title="Split terminals vertically">⊟</button><button id="stop-terminal" disabled>Stop</button><button id="challenge-open">Challenge</button><button id="talk-toggle" aria-pressed="false">AIs can talk</button><button id="talk-log" hidden>Messages</button><button id="terminal-handoff" title="Checkpoints and switching AI">Switch AI</button><button id="insert-handoff" hidden>Insert handoff</button><button id="maximize-terminals" aria-label="Maximize terminals" title="Maximize terminals" aria-pressed="false">⛶</button><button id="hide-terminal" title="Hide terminal (session keeps running)" aria-label="Hide terminal">×</button></div></div><div id="terminal-tabs" class="terminal-tabs" role="tablist" aria-label="Terminal sessions"></div><div class="terminal-body"><div id="terminal"></div><div id="terminal-empty"><span>Select a shell or agent, then start a session.</span></div></div><div class="terminal-foot"><span id="session-detail">No active session</span><span id="terminal-profile-detail">Profiles configured in Settings</span></div></section></section></main></div>
 <footer class="statusbar"><button id="status-project" title="Projects (F9)">TX</button><button id="status-branch" title="Git changes (F7)" hidden></button><span id="runtime-status">Local</span><span id="notice" role="status">${desktop ? 'Open a folder to begin.' : 'Browser preview — open the desktop app for files and terminal.'}</span><button id="status-team" hidden></button><button id="status-usage" hidden></button><span id="status-ai"></span><button id="status-finished" hidden></button><span id="cursor-position"></span><span id="render-time" hidden></span><span class="status-keys"><button data-key="F4">F4 Lazygit</button><button data-key="F6">F6 Zoom</button><button data-key="F7">F7 Review</button><button data-key="F8">F8 Next AI</button><button data-key="F9">F9 Projects</button><button data-key="F10">F10 Launch AIs</button></span><time id="status-clock"></time></footer>
 <dialog id="wsl-dialog"><h2>Open a WSL project</h2><label>Distribution <select id="wsl-distro"></select></label><label>Linux folder <input id="wsl-path" value="/home/" placeholder="/home/you/project" spellcheck="false"></label><p>Files, Git and agent processes run inside this distribution.</p><p id="wsl-error" role="alert"></p><div class="dialog-actions"><button id="wsl-cancel">Cancel</button><button id="wsl-open" class="primary">Open project</button></div></dialog>
 <dialog id="search-dialog"><input id="search-input" aria-label="Search project" placeholder="Search file contents…"><button id="search-run">Search</button><p id="search-status"></p><div id="search-results"></div></dialog>
@@ -264,7 +268,7 @@ async function leaveProject(next?: string): Promise<'here'|'window'|false> {
   for (const text of [...running.map(t => `${t.profile.label} will stop`), ...unsaved.map(t => `${t.path} has unsaved changes`)]) { const li = document.createElement('li'); li.textContent = text; body.append(li); }
   return new Promise(resolve => {
     let answer: 'here'|'window'|false = false;
-    const stop = async () => { await terminals.dispose(); if (terminals.count()) throw Error('A terminal could not be stopped cleanly. Check it before leaving this project.'); answer = 'here'; };
+    const stop = async () => { await terminals.dispose(); if (terminals.total()) throw Error('A terminal could not be stopped cleanly. Check it before leaving this project.'); answer = 'here'; };
     const verb = next ? 'open here' : 'close';
     const dialog = createDialog({ id: 'leave-dialog', title: next ? `Open ${projectName(next)}` : `Close ${projectName(root)}?`, description: next ? `${projectName(root)} is still in use. A new window keeps it running.` : 'Your files stay on disk.', body,
       actions: [{ id: 'leave-cancel', label: 'Cancel', cancel: true },
@@ -310,7 +314,7 @@ async function chooseWorkspace(selected?: string, here = false) {
     if (!place) return;
     if (place === 'window') { switching = false; await newWindow(chosen); return true; }
     if(languageClient)await disableLanguage();
-    resume.leave(); race.leave(); await talk.leave(); await challenge.leave(); await asks.leave(); const left = await secrets.forget(); if (left) notice(left, true);
+    resume.leave(); race.leave(); await talk.leave(); await challenge.leave(); await asks.leave(); await remote.leave(); const left = await secrets.forget(); if (left) notice(left, true);
     const opened = await invoke<string>('open_workspace', { path: chosen });
     if(root!==opened)agents?.workspaceChanged();
     sessionReady = ''; openedNow = true; root = opened; wslDisconnected = false; $('wsl-connection').hidden = true; renderProfiles(appSettings.get()); forgetView(); showProject(); rememberProject(root);
@@ -318,7 +322,7 @@ async function chooseWorkspace(selected?: string, here = false) {
     if (talksHere(root)) talkSoon = true;
     return true;
   } catch (e) { if (selected && recentProjects().some(p => p.path === selected) && /not found|no longer|does not exist|cannot find/i.test(String(e))) forgetProject(selected); notice(e, true); return false; }
-  finally { switching = false; asks.stay(); $('source').inert = false; buttons(); renderWelcome(); if (openedNow) { void reopenTerminals(); void board.refresh(); void asks.refresh(); void plan.refresh(); } if (talkSoon) { talkSoon = false; void talk.follow(); } }
+  finally { switching = false; asks.stay(); $('source').inert = false; buttons(); renderWelcome(); if (openedNow) { void reopenTerminals(); void board.refresh(); void asks.refresh(); void plan.refresh(); } if (talkSoon) { talkSoon = false; void talk.follow(); } whatsNew.check(); }
 }
 let talkSoon = false;
 async function closeProject() {
@@ -330,7 +334,7 @@ async function closeProject() {
     $('source').inert = true;
     if (!(await leaveProject())) return;
     if (languageClient) await disableLanguage();
-    resume.leave(); race.leave(); await talk.leave(); await challenge.leave(); await asks.leave(); const left = await secrets.forget(); if (left) notice(left, true);
+    resume.leave(); race.leave(); await talk.leave(); await challenge.leave(); await asks.leave(); await remote.leave(); const left = await secrets.forget(); if (left) notice(left, true);
     await invoke('close_workspace');
     // Nothing unsaved is left here, so the next start must not offer this project's old snapshot.
     sessionReady = ''; root = ''; watchGeneration++; watchAvailable = false; wslDisconnected = false; $('wsl-connection').hidden = true;
@@ -344,7 +348,8 @@ async function closeProject() {
 let announced = '';
 function showProject() {
   // Lets other windows find this one instead of opening the project twice.
-  if (announced !== root) { announced = root; void invoke('announce_project', { path: root }).catch(() => {}); talk?.paint(); challenge?.changed(); if (site?.shown()) void site.close(); }
+  // Opening, restoring and closing all come through here, so what belongs to a project starts here.
+  if (announced !== root) { announced = root; queueMicrotask(()=>{void asks.refresh();}); groups.open(); void invoke('announce_project', { path: root }).catch(() => {}); talk?.paint(); challenge?.changed(); if (site?.shown()) void site.close(); }
   const crumb = $('workspace-name'), name = root ? projectName(root) : 'No folder open';
   crumb.replaceChildren(uiIcon('folder')); const strong = document.createElement('strong'); strong.textContent = name; crumb.append(strong);
   if (root) { const place = document.createElement('span'); place.textContent = projectPlace(root); crumb.append(place); }
@@ -626,7 +631,7 @@ const appSettings = createSettings(value=>{
 $('vim-mode').onclick=()=>void appSettings.setVimMode(!appSettings.get().editor?.vimMode).catch(e=>notice(e,true));
 let continuity:ReturnType<typeof createTerminalContinuity>|undefined;
 const terminals=createTerminals($('terminal'),$('terminal-tabs'),{
- onNewTerminal:()=>start(),canStart:()=>!!root&&!switching&&!closing&&!wslDisconnected,
+ moved:()=>aiList.paint(),work:()=>groups.shown(),reveal:work=>groups.show(work),onNewTerminal:()=>start(),canStart:()=>!!root&&!switching&&!closing&&!wslDisconnected,
  onToggleMaximized:()=>{layout.toggleTerminalMaximized();fitTerminal();},isMaximized:()=>$('terminal-panel').parentElement!.classList.contains('terminal-maximized'),
  panel:()=>layout.panel(),onMovePanel:placePanel,onAlignPanel:alignment=>{unmaximize();layout.alignPanel(alignment);},onHidePanel:()=>$('hide-terminal').click(),
  canSplitAccount:item=>splitAccountProfiles(item).length>0,onSplitAccount:item=>splitAccount(item),
@@ -789,7 +794,7 @@ async function keepRunning() {
   const ais = aiSessions().length;
   away = true;
   try {
-    await invoke('hide_window', { label: `TX · ${projectName(root)}${ais ? ` · ${ais} ${ais === 1 ? 'AI' : 'AIs'}` : ''}` });
+    await invoke('hide_window', { label: `TX · ${projectName(root)}${ais ? ` · ${ais} ${ais === 1 ? 'AI' : 'AIs'}` : ''}${remote.on() ? ' · open to your devices' : ''}` });
     if (!localStorage.getItem('ax.background.v1') && !recording.on()) { localStorage.setItem('ax.background.v1', 'shown'); void invoke('notify_user', { title: `${projectName(root)} keeps running`, body: 'Open TX again, or click its icon near the clock, to come back.' }).catch(() => {}); }
   } catch (e) { away = false; notice(e, true); }
 }
@@ -809,6 +814,7 @@ if (desktop) {
             if (discardOnClose) await recovery.discard().catch(e => notice(`Draft cleanup failed: ${e}`, true));
             else await recovery.flush().catch(e => { if (dirty()) throw e; notice(`Draft recovery failed: ${e}`, true); });
           }
+          await remote.leave();
           const left = await secrets.forget();
           // With the window gone nobody would learn of it.
           if (left && !await confirmDiscard(`${left} A secret may still be on this PC.`, 'Close anyway', 'Secret files are left')) throw Error('TX stays open. Try “Delete all secret files” in the secret dialog, then close again.');
@@ -923,7 +929,7 @@ async function pasteEntry(folder:string,openedRoot:string){
 async function openInTerminal(folder:string){
  const shells=availableProfiles(appSettings.get()).filter(p=>!p.accountId&&!isAiCommand(p.command)),chosen=$<HTMLSelectElement>('profile').value;
  const profile=shells.find(p=>p.id===chosen)??shells[0];if(!profile){notice('Add a shell profile in Settings first.',true);return;}
- layout.toggleTerminal(true);await terminals.spawn(folder?inPlace(profile,{at:folder}):profile);
+ layout.toggleTerminal(true);await terminals.spawn(folder?inPlace(profile,{at:folder,work:groups.shown()}):profile);
 }
 /** The shortcuts VS Code has on a file or folder. */
 function fileKey(entry:Entry,event:KeyboardEvent):boolean{
@@ -1061,15 +1067,27 @@ $('language-enable').onclick = async () => {
   catch (e) { notice(e, true); }
   finally { languageBusy = false;if(languageRestartPending){languageRestartPending=false;void restartLanguage();} }
 };
+type Autostart={available:boolean;enabled:boolean;other:string|null;atStart:boolean;value:string|null};
+let autostart:Autostart|undefined;
+const whatsNew=createWhatsNew(()=>!switching&&!closing&&!recoveryUndecided);
+const startLabel=()=>`Start TX with Windows: ${autostart?.other?'another path (click to replace)':autostart?.enabled?'on':'off'}`;
+async function readAutostart(){autostart=await invoke<Autostart>('autostart_state').catch(()=>undefined);}
+async function toggleAutostart(){
+ if(!autostart?.available)return;
+ const shown=autostart;
+ autostart=await invoke<Autostart>('autostart_set',{on:!shown.enabled,expected:shown.value});
+ notice(autostart.enabled?'TX will start with Windows.':'TX will not start with Windows.');
+}
 async function initialize() {
-  if(!desktop){recovery.enable();return;}
+  if(!desktop){recovery.enable();whatsNew.start();return;}
   switching = true; buttons();
   await connectionReady; if(closing)return;
   await appSettings.load(); if(closing)return;
   const asked = await invoke<string | null>('startup_folder').catch(() => null);
+  await readAutostart();
   void invoke<number>('abandoned_drafts').then(count => { if (count > 0) toasts.show({ text: count === 1 ? 'A closed window still has unsaved drafts.' : `${count} closed windows still have unsaved drafts.`, tone: 'attention', action: { label: 'Recover', run: () => void invoke('open_window', { recover: true }).catch(e => notice(e, true)) } }); }).catch(() => {});
   const loaded = await recovery.load(); if(closing)return;
-  const finish = () => {if(closing)return;recoveryUndecided=false;recovery.enable();switching=false;buttons();showProject();renderWelcome();if(root)rememberProject(root);else if(asked)void chooseWorkspace(asked,true);};
+  const finish = () => {if(closing)return;recoveryUndecided=false;recovery.enable();switching=false;buttons();showProject();renderWelcome();if(root)rememberProject(root);else if(asked)void chooseWorkspace(asked,true);else if(autostart?.atStart&&loaded.kind==='none'){const last=recentProjects()[0];if(last)void chooseWorkspace(last.path,true);}whatsNew.start();};
   if(loaded.kind==='none'){finish();return;}
   // A window opened for a specific project does not ask about an older one, unless drafts would be lost.
   if(typeof asked==='string'&&loaded.kind==='valid'&&!loaded.value.tabs.some(t=>t.dirty)){finish();return;}
@@ -1109,10 +1127,10 @@ async function initialize() {
       if(saved.active)source.activate(saved.active);
       dialog.close();finish();await refresh();void startWatch();recovery.schedule();
       notice('Workspace restored. Unsaved drafts were kept.');void reopenTerminals();void setup.load();void talk.follow();
-    }catch(e){$('restore-error').textContent=`${e}. Your previous recovery file is untouched. Start fresh preserves it in a backup.`;}
+    }catch(e){$('restore-error').textContent=`${e}. Your previous recovery file is untouched. Start fresh preserves it in a backup.`;if(!dialog.open)dialog.showModal();}
     finally{setBusy(false);}
   };
-  dialog.showModal();
+  if(autostart?.atStart&&saved&&!saved.tabs.some(t=>t.dirty)){ $('restore-yes').click(); }else dialog.showModal();
 }
 void initialize();
 
@@ -1200,14 +1218,14 @@ function rememberTerminals(){
  if(!root||sessionReady!==root||switching||closing)return;
  const open=terminals.sessions().filter(t=>!t.profile.login&&t.profile.command!=='lazygit'&&t.workspace===root).map(t=>{
   // A terminal that never started still points at the one that held its conversation.
-  const source=t.launched?t.id:t.resumed;return{source:source??t.id,profile:t.profile.id,used:source!==undefined&&!!t.used,...(t.profile.copy?{copy:t.profile.copy}:{}),...(t.profile.at?{at:t.profile.at}:{}),...(t.cleanupConfirmed===false?{unclean:true}:{})};
+  const source=t.launched?t.id:t.resumed;return{source:source??t.id,profile:t.profile.id,used:source!==undefined&&!!t.used,...(t.profile.copy?{copy:t.profile.copy}:{}),...(t.profile.at?{at:t.profile.at}:{}),...(t.profile.work?{work:t.profile.work}:{}),...(t.cleanupConfirmed===false?{unclean:true}:{})};
  });
  saveSession(root,terminals.split(),[...open,...notReopened.filter(k=>!open.some(t=>sameTerminal(t,k)))],$('terminal-panel').parentElement!.classList.contains('terminal-maximized'));
 }
-function inPlace(p:import('./settings').Profile,{copy,at}:{copy?:string;at?:string}){return copy?{...p,copy,label:`${p.label} · ${copy}`}:at?{...p,at,label:`${p.label} · ${at.split('/').pop()}`}:p;}
+function inPlace(p:import('./settings').Profile,{copy,at,work=''}:{copy?:string;at?:string;work?:string}){return copy?{...p,copy,work,label:`${p.label} · ${copy}`}:at?{...p,at,work,label:`${p.label} · ${at.split('/').pop()}`}:{...p,work};}
 async function reopenTerminals(){
  const project=root,saved=reopens()?loadSession(project):undefined;
- notReopened=[];if(!saved||launching||terminals.count()){notReopened=saved?.terminals??[];sessionReady=project;return;}
+ notReopened=[];if(!saved||launching||terminals.total()){notReopened=saved?.terminals??[];sessionReady=project;return;}
  launching=true;launchButton.disabled=true;let opened=0;const skipped:string[]=[];notReopened=[...saved.terminals];
  try{
   await loadAccountProfiles();const profiles=availableProfiles(appSettings.get());layout.toggleTerminal(true);if(saved.maximized)layout.toggleTerminalMaximized(true);
@@ -1216,11 +1234,11 @@ async function reopenTerminals(){
    const profile=profiles.find(p=>p.id===t.profile);
    if(!profile){skipped.push('an account or profile that is not available');continue;}
    if(t.unclean){skipped.push(`${profile.label}, whose last process may still be running`);continue;}
-   if(terminals.count()>=appSettings.get().terminal.maxSessions){skipped.push(`${profile.label}, because the terminal limit is reached`);continue;}
+   if(terminals.room(t.work??'')<=0){skipped.push(`${profile.label}, because the terminal limit is reached`);continue;}
    const item=await terminals.spawn(inPlace(profile,t),t.used?t.source:undefined);if(!item){skipped.push(profile.label);continue;}
    // From here the terminal itself is saved, and keeps the way back even when its start failed.
    notReopened=notReopened.filter(k=>k!==t);if(item.running)opened++;
-   if(terminals.count()>1)terminals.arrange(saved.split);
+   if(terminals.total()>1)terminals.arrange(saved.split);
   }
  }finally{launching=false;launchButton.disabled=false;if(root===project){sessionReady=project;rememberTerminals();}}
  const left=[...notReopened];
@@ -1263,19 +1281,19 @@ async function launchAis(){
   if(closing||root&&projectsOpened===before)return;
  }
  if(!root){notice('Open a project first, then launch your AIs.',true);palette.open('Projects');return;}
- if(launching||switching||closing)return;const openedRoot=root;launching=true;launchButton.disabled=true;
+ if(launching||switching||closing)return;const openedRoot=root,/* The user may look at another project meanwhile. */work=groups.shown();launching=true;launchButton.disabled=true;
  try{
   await loadAccountProfiles();if(root!==openedRoot||switching||closing)return;const wanted=launchSet(availableProfiles(appSettings.get()));
   if(!wanted.length){notice('Add an AI account for this project in Agents first.',true);return;}
-  const open=terminals.sessions().filter(t=>t.running||t.starting),missing=wanted.filter(p=>!open.some(t=>!t.profile.copy&&t.profile.id===p.id||!t.profile.copy&&!!p.accountId&&t.profile.accountId===p.accountId));
+  const open=terminals.sessions().filter(t=>(t.running||t.starting)&&(t.profile.work??'')===work),missing=wanted.filter(p=>!open.some(t=>!t.profile.copy&&t.profile.id===p.id||!t.profile.copy&&!!p.accountId&&t.profile.accountId===p.accountId));
   layout.toggleTerminal(true);
   if(!missing.length){notice('Your AIs are already open.');terminals.arrange(terminals.count()>2?'grid':terminals.count()>1?'columns':'none');return;}
-  const room=appSettings.get().terminal.maxSessions-terminals.count();
+  const room=terminals.room(work);
   if(missing.length>room)notice(`Only ${Math.max(0,room)} more terminals fit. Raise the limit in Settings or close one.`,true);
   layout.toggleTerminalMaximized(true);let started=0;
   for(const profile of missing.slice(0,Math.max(0,room))){
-   if(root!==openedRoot||switching||closing)break;const item=await terminals.spawn(profile);if(item?.running)started++;
-   terminals.arrange(terminals.count()>2?'grid':terminals.count()>1?'columns':'none');
+   if(root!==openedRoot||switching||closing)break;const item=await terminals.spawn({...profile,work});if(item?.running)started++;
+   const there=appSettings.get().terminal.maxSessions-terminals.room(work);terminals.arrange(there>2?'grid':there>1?'columns':'none');
   }
   if(started)notice(`${started} AI ${started===1?'terminal is':'terminals are'} ready.`);
  }finally{launching=false;launchButton.disabled=false;}
@@ -1301,9 +1319,17 @@ const setup=createSetup($('project-setup'),{project:()=>root,ais:()=>launchSet(a
 const copies=createCopies({project:()=>root,notice,sessions:()=>terminals.sessions(),refresh:()=>void refresh(),ready:()=>!switching&&!closing&&!dirty()&&!saves.size,
  ais:aiProfiles,open:async(profile,copy)=>{await openInCopy(profile,copy);}});
 async function aiProfiles(){await loadAccountProfiles();const all=availableProfiles(appSettings.get()).filter(isAi),own=all.filter(p=>p.accountId);return own.length?own:all;}
-async function openInCopy(profile:import('./settings').Profile,copy:string){layout.toggleTerminal(true);const item=await terminals.spawn(inPlace(profile,{copy}));if(item)terminals.arrange(terminals.count()>2?'grid':terminals.count()>1?'columns':'none');return item;}
+async function openInCopy(profile:import('./settings').Profile,copy:string){layout.toggleTerminal(true);const item=await terminals.spawn(inPlace(profile,{copy,work:groups.shown()}));if(item)terminals.arrange(terminals.count()>2?'grid':terminals.count()>1?'columns':'none');return item;}
 const builds=createBuilds({project:()=>root,sessions:aiSessions,active:()=>terminals.active()?.id,send:sendTo,notice,
  tell:(text,open)=>{toasts.show({text,tone:'attention',action:{label:'Give it to an AI…',run:open}});if(desktop&&notifies()&&(away||!document.hasFocus()))void invoke('notify_user',{title:`GitHub · ${projectName(root)}`,body:text}).catch(()=>{});}});
+/** What each local skill starts with: the open changes, the open code or the last output. */
+async function forLocal(skill:string){
+ if(skill==='commit'&&root){const files=latestChanges.slice(0,30),all=(await Promise.all(files.map(c=>invoke<string>('git_diff',{path:c.path}).catch(()=>'')))).map((d,i)=>d||`New or unreadable file: ${files[i].path}`);return all.length?{text:all.join('\n'),from:`${files.length} changed ${files.length===1?'file':'files'}${latestChanges.length>files.length?` of ${latestChanges.length}`:''}`}:undefined;}
+ if(skill==='document'){const chosen=editor?.selected();if(chosen)return{text:`${chosen.path}\n${chosen.text}`,from:'your selection'};const open=editor?.snapshot();return open?{text:`${open.path}\n${open.text}`,from:open.path}:undefined;}
+ if(skill==='summary'){const item=terminals.active();return item?{text:terminals.snapshot(item.id).slice(-15000),from:item.displayName??item.profile.label}:undefined;}
+ return;
+}
+const local=createLocal({active:()=>terminals.active(),send:sendTo,notice,given:forLocal,names:()=>['TypeScript','npm','GitHub',...new Set([...(editor?.tabs()??[]).map(t=>t.path),...latestChanges.map(c=>c.path)].map(p=>p.split('/').pop()!))].slice(0,40)});
 const secrets=createSecrets({project:()=>root,sessions:aiSessions,active:()=>terminals.active()?.id,send:sendTo,notice});
 const race=createRace({project:()=>root,notice,sessions:()=>terminals.sessions(),room:()=>appSettings.get().terminal.maxSessions-terminals.count(),ais:aiProfiles,open:openInCopy,copies:()=>copies.show(),
  ready:()=>!root?'Open a project first.':switching||closing?'Wait until the project is ready.':wslDisconnected?'WSL is disconnected. Reconnect first.':dirty()||saves.size?'Save your files first.':undefined,
@@ -1347,7 +1373,7 @@ const fresh=createFresh({sessions:()=>terminals.sessions(),can:()=>!!root&&!swit
  tell:(text,tone,id,action)=>{toasts.show({text,tone,action:action??{label:'Show',run:()=>{layout.toggleTerminal(true);terminals.focus(id);}}});if(desktop&&notifies()&&(away||!document.hasFocus()))void invoke('notify_user',{title:`AI chat · ${projectName(root)}`,body:text}).catch(()=>{});}});
 const finishedAis=createFinished($<HTMLButtonElement>('status-finished'),{sessions:aiSessions,seen:item=>!away&&document.hasFocus()&&!!item.host.offsetParent,show:id=>{layout.toggleTerminal(true);terminals.focus(id);}});
 const asks=createAsks({project:()=>root,sessions:aiSessions,usage:label=>usage.of(label),notice,send:sendTo,changed:()=>board?.paint(),
- accounts:async()=>{await loadAccountProfiles();return accountProfiles.filter(p=>p.accountId&&['claude','codex'].includes(p.command));},
+ accounts:async()=>{await loadAccountProfiles();return accountProfiles.filter(p=>p.accountId&&['claude','codex','grok'].includes(p.command));},
  tell:(text,attention)=>{toasts.show({text,tone:attention?'attention':'done',action:{label:'Show',run:()=>board.show()}});if(desktop&&notifies()&&(away||!document.hasFocus()))void invoke('notify_user',{title:`Team · ${projectName(root)}`,body:text}).catch(()=>{});}});
 const board=createBoard($<HTMLButtonElement>('status-team'),{project:()=>root,unseen:()=>away||document.hidden,sessions:aiSessions,limits:()=>usage.limits(),results:()=>asks.results(),openResult:id=>void asks.plans(id),ask:()=>void asks.show(),plans:()=>void asks.plans(),changes:()=>latestChanges.map(c=>c.path),notice,send:sendTo,
  focus:id=>{layout.toggleTerminal(true);terminals.focus(id);},goOn:id=>continuity?.continueFrom(id),later:{cut:ids=>resume.cut(ids),planned:id=>resume.planned(id),all:()=>resume.all(),plan:goOnLater,cancel:id=>resume.cancel(id)},
@@ -1355,7 +1381,16 @@ const board=createBoard($<HTMLButtonElement>('status-team'),{project:()=>root,un
 const plan=createPlan({project:()=>root,sessions:aiSessions,idle:id=>terminals.idle(id),limited:id=>usage.limits().find(l=>l.ids.includes(id))?.until,send:(id,text,wanted,still)=>terminals.deliver(id,text,'A step of the plan',wanted,still),
  focus:id=>{layout.toggleTerminal(true);terminals.focus(id);},changed:()=>aiList.paint(),notice,
  tell:text=>{toasts.show({text,tone:'attention',action:{label:'Show',run:()=>plan.show()}});if(desktop&&notifies()&&(away||!document.hasFocus()))void invoke('notify_user',{title:`Plan · ${projectName(root)}`,body:text}).catch(()=>{});}});
-const aiList=createAiList($('ai-list'),{plan:()=>plan.label(),openPlan:()=>plan.show(),sessions:()=>terminals.sessions().filter(t=>isAiCommand(t.profile.command)&&!t.profile.login),active:()=>terminals.active()?.id,show:id=>{layout.toggleTerminal(true);terminals.focus(id);}});
+/** What a project of this workspace is doing. An AI that waits for the user counts most. */
+const groupState=(work:string)=>{const all=terminals.sessions().filter(t=>(t.running||t.starting)&&(t.profile.work??'')===work),ais=all.filter(t=>isAiCommand(t.profile.command));return ais.some(t=>t.status==='waiting')?'waiting':ais.some(t=>t.status==='working')?'working':ais.some(t=>t.host.dataset.finished!==undefined)?'finished':all.length?'open':'';};
+const groups=createGroups($('group-rail'),$('group-head'),{root:()=>root,state:groupState,notice,start:()=>{layout.toggleTerminal(true);profileTrigger.click();},
+ folders:async path=>(await invoke<{entries:Entry[]}>('list_directory',{path})).entries.filter(e=>e.directory).map(e=>e.path.replaceAll('\\','/')),
+ changed:()=>{terminals.regroup();aiList.paint();terminals.active()?.term?.focus();}});
+setInterval(()=>groups.tick(),1000);
+const remoteBadge=document.createElement('button');remoteBadge.id='remote-badge';remoteBadge.hidden=true;document.querySelector('.statusbar')!.append(remoteBadge);
+const remote=createRemote(remoteBadge,{project:()=>root,ais:()=>aiSessions().filter(t=>!t.profile.login),screen:id=>terminals.snapshot(id),notice,
+ deliver:(id,text,wanted,still)=>terminals.deliver(id,text,'A prompt from your other device',wanted,still),press:(id,key,same,wanted,still)=>terminals.press(id,key,same,wanted,still),attention:(text,run)=>toasts.show({text,tone:'attention',action:{label:'Look',run}})});
+const aiList=createAiList($('ai-list'),{parts:id=>fresh.count(id),handoffs:id=>fresh.parts(id),openHandoff:(id,part)=>void fresh.show(id,part),plan:()=>plan.label(),openPlan:()=>plan.show(),sessions:()=>terminals.sessions().filter(t=>isAiCommand(t.profile.command)&&!t.profile.login&&(t.profile.work??'')===groups.shown()),active:()=>terminals.active()?.id,move:(id,target,place)=>terminals.move(id,target,place),show:id=>{layout.toggleTerminal(true);terminals.focus(id);}});
 const workingSince=new Map<number,number>();
 function paintAiStatus(){
  aiList.paint(); resume.tick();race.tick();if(desktop&&root&&!switching)void builds.check();board.paint();keepAwake();
@@ -1408,7 +1443,8 @@ $('source').addEventListener('scroll',()=>{selectionButton.hidden=true;},true);$
 
 function commands():Command[]{
  const click=(id:string)=>()=>$(id).click(),off=(id:string,why:string)=>($(id) as HTMLButtonElement).disabled?why:false,noProject=root?false:'Open a project first';
- const list:Command[]=[];
+ const list:Command[]=[{id:'whats-new',label:"What's new in TX",group:'TX',icon:'info',run:()=>whatsNew.show()}];
+ if(autostart?.available)list.push({id:'autostart',label:startLabel(),detail:autostart.other??'Open your last workspace when Windows starts',group:'TX',icon:'reopen',run:toggleAutostart});
  if(pendingText)for(const t of aiSessions())list.push({id:'send-'+t.id,label:t.profile.label,detail:{waiting:'Needs you',working:'Working',ready:'Ready',unknown:'Unknown',starting:'',exited:''}[t.status],group:'Send to',icon:'send',run:()=>sendTo(t.id,pendingText)});
  list.push(
   {id:'launch',label:'Launch all AIs',group:'AI',icon:'launch',keys:'F10',disabled:noProject,run:launchAis},
@@ -1421,6 +1457,8 @@ function commands():Command[]{
   {id:'team',label:'Team board and inbox',detail:'Who works on what, and what waits for you',group:'AI',icon:'team',disabled:noProject,run:()=>board.show()},
   {id:'recording',label:`Recording mode: ${recording.on()?'on':'off'}`,detail:'Covers account, project and branch names. Not terminals, files or dialogs',group:'View',icon:'hidden',run:()=>{const next=!recording.on();recording.set(next);if(!next)notice('Names are shown again.');}},
   {id:'builds',label:`Watch the GitHub builds of this project: ${builds.on()?'on':'off'}`,detail:'Offers a failed build to an AI. Needs the GitHub CLI',group:'AI',icon:'builds',disabled:noProject,run:()=>builds.toggle()},
+  {id:'remote',label:'Your AIs on your phone or laptop…',detail:'Through your own Tailscale network',group:'AI',icon:'send',disabled:noProject,run:()=>void remote.show()},
+  {id:'local-ai',label:'Local AI…',detail:'Tidy dictation, draft documentation, summarize output. On this PC. Also the key to talk',group:'AI',icon:'ask',run:()=>void local.open()},
   {id:'secret',label:'Give an AI a secret…',detail:'A key in a private file instead of in the prompt',group:'AI',icon:'secret',disabled:noProject,run:()=>secrets.show()},
   {id:'race',label:'One task, several AIs…',detail:'Each works in its own copy. You compare and bring in one',group:'AI',icon:'race',disabled:noProject,run:()=>race.show()},
   {id:'race-compare',label:'Compare what several AIs did…',detail:'Their changes side by side',group:'AI',icon:'compare',disabled:noProject,run:()=>race.compare()},
@@ -1464,6 +1502,7 @@ function commands():Command[]{
  return list;
 }
 const palette=createPalette(commands,notice);
+$('command-palette').addEventListener('toggle',()=>{if(($('command-palette') as HTMLDialogElement).open)void readAutostart().then(()=>{for(const el of document.querySelectorAll<HTMLElement>('.palette-text'))if(el.textContent?.startsWith('Start TX with Windows:')){el.textContent=startLabel();const detail=el.parentElement?.querySelector('small');if(detail)detail.textContent=autostart?.other??'Open your last workspace when Windows starts';}});});
 $('command-palette').addEventListener('close',()=>{queueMicrotask(()=>setTimeout(()=>{pendingText='';}));});
 function zoomTerminal(){if(!terminals.count()){notice('No terminal is open.');return;}layout.toggleTerminal(true);if(terminals.count()===1)$('maximize-terminals').click();else terminals.zoom();}
 function reviewChanges(){if(!root)return;layout.toggleTerminalMaximized(false);layout.toggleSidebar(true);$('changes-tab').click();const first=latestChanges[0];if(first&&!editor?.tabs().some(t=>t.diff))void showFile(first.path,true);}

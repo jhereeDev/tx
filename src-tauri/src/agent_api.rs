@@ -75,6 +75,26 @@ fn endpoint(a: &Account) -> Result<url::Url, String> {
     u.set_path(&path);
     Ok(u)
 }
+/// The names of the models this key can use, so that nobody has to know them. The key goes only to the address that the
+/// account uses anyway, never on to another one.
+pub fn models(account: &Account, key: &str) -> Result<Vec<String>, String> {
+    if key.is_empty() || key.len() > 16384 || key.chars().any(char::is_control) { return Err("Enter the API key first.".into()); }
+    let anthropic = account.provider == "anthropic";
+    let mut url = endpoint(account)?;
+    let path = url.path().trim_end_matches(if anthropic { "messages" } else { "chat/completions" }).trim_end_matches('/').to_owned();
+    url.set_path(&format!("{path}/models"));
+    if anthropic { url.set_query(Some("limit=1000")); }
+    let client = reqwest::blocking::Client::builder().redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_secs(20)).connect_timeout(Duration::from_secs(10)).build().map_err(|_| "Cannot initialize API client")?;
+    let request = client.get(url);
+    let response = if anthropic { request.header("x-api-key", key).header("anthropic-version", "2023-06-01") } else { request.bearer_auth(key) }.send().map_err(|_| "The service did not answer. Check the address and your connection.")?;
+    match response.status().as_u16() { 200 => {} 401 | 403 => return Err("The service does not accept this key.".into()), 429 => return Err("The service says: too many requests. Try again later.".into()), code => return Err(format!("The service gives no list of models ({code}). Type the name of the model yourself.")) }
+    let mut body = Vec::new();
+    response.take(8 * 1024 * 1024).read_to_end(&mut body).map_err(|_| "The list of models could not be read.")?;
+    let list: Value = serde_json::from_slice(&body).map_err(|_| "The list of models could not be read.")?;
+    let mut names: Vec<String> = list["data"].as_array().ok_or("The list of models could not be read.")?.iter().filter_map(|m| m["id"].as_str()).map(|n| n.strip_prefix("models/").unwrap_or(n).to_owned()).filter(|n| !n.is_empty() && n.len() <= 256 && !n.chars().any(char::is_control)).take(3000).collect();
+    names.sort_unstable(); names.dedup();
+    Ok(names)
+}
 fn definitions(write: bool, anthropic: bool) -> Vec<Value> {
     let mut entries = vec![
         (
@@ -281,7 +301,8 @@ fn run_inner(
     let anthropic = account.provider == "anthropic";
     let client = reqwest::blocking::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(30))
+        // Some models think for a while before they answer.
+        .timeout(Duration::from_secs(120))
         .connect_timeout(Duration::from_secs(10))
         .build()
         .map_err(|_| "Cannot initialize API client")?;
@@ -871,5 +892,20 @@ mod tests {
         assert_eq!(result.output, "usage_limit_reached AX_REVIEW_FAIL");
         server.join().unwrap();
         std::fs::remove_dir_all(path).unwrap();
+    }
+    #[test]
+    fn the_list_of_models_goes_with_the_key_to_one_address_only() {
+        use std::io::Write;
+        let serve = |status: &'static str, extra: &'static str, body: &'static str| {
+            let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap(); let at = format!("http://{}/v1", server.local_addr().unwrap());
+            (at, std::thread::spawn(move || { let (mut s, _) = server.accept().unwrap(); let (mut all, mut part) = (vec![], [0; 2048]); while !all.windows(4).any(|w| w == b"\r\n\r\n") { let n = s.read(&mut part).unwrap(); all.extend_from_slice(&part[..n]); } write!(s, "HTTP/1.1 {status}\r\n{extra}content-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap(); String::from_utf8(all).unwrap().to_lowercase() }))
+        };
+        let account = |provider: &str, at: &str| -> Account { serde_json::from_value(json!({"id": "a", "name": "A", "provider": provider, "model": "", "authMode": "api-key", "runtime": "native", "endpoint": at})).unwrap() };
+        let (at, asked) = serve("200 OK", "", r#"{"data":[{"id":"models/zeta"},{"id":"alpha"},{"id":"alpha"},{"id":"bad\nname"},{}]}"#);
+        assert_eq!(models(&account("openai-compatible", &at), "sk-1").unwrap(), ["alpha", "zeta"]); let asked = asked.join().unwrap(); assert!(asked.starts_with("get /v1/models http") && asked.contains("authorization: bearer sk-1"));
+        let (at, asked) = serve("200 OK", "", r#"{"data":[{"id":"c"}]}"#); assert_eq!(models(&account("anthropic", &at), "sk-2").unwrap(), ["c"]); let asked = asked.join().unwrap(); assert!(asked.starts_with("get /v1/models?limit=1000 ") && asked.contains("x-api-key: sk-2") && !asked.contains("bearer"));
+        let (at, _) = serve("302 Found", "location: http://127.0.0.1:1/steal\r\n", ""); assert!(models(&account("openai-compatible", &at), "sk-3").unwrap_err().contains("302"));
+        let (at, _) = serve("401 Unauthorized", "", "sk-4 is wrong"); let e = models(&account("openai-compatible", &at), "sk-4").unwrap_err(); assert!(e.contains("does not accept") && !e.contains("sk-4"));
+        assert!(models(&account("openai-compatible", "http://example.com/v1"), "sk-5").is_err(), "never without encryption"); assert!(models(&account("openai-compatible", &at), "").is_err());
     }
 }

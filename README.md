@@ -1,13 +1,15 @@
 # TX
 
-Formerly AX. TX 1.8.0 is available as an experimental Windows preview.
+Formerly AX. TX 1.9.0 is available as an experimental Windows preview.
 
 A Windows coding workspace built around real Claude Code, Codex and Grok terminals.
 Edit files, work in Windows or WSL, and prepare a handoff when switching AI accounts.
 
 **Experimental preview.** The Windows installer is unsigned. TX is not affiliated with OpenAI, Anthropic or xAI. Bring your own installed CLIs and accounts.
 
-[Download the Windows preview](https://github.com/jhereeDev/tx/releases/tag/v1.8.0) · [Install](docs/INSTALL.md) · [Terminal workflow](docs/TERMINALS.md) · [Build from source](docs/DEVELOPMENT.md)
+[Download the Windows preview](https://github.com/jhereeDev/tx/releases/tag/v1.9.0) · [Install](docs/INSTALL.md) · [Terminal workflow](docs/TERMINALS.md) · [Your AIs on another device](docs/REMOTE.md) · [Local AI](docs/LOCAL-AI.md) · [Build from source](docs/DEVELOPMENT.md)
+
+![Four AI terminals side by side in TX, with a list of what each AI is doing](docs/images/terminals.png)
 
 ## What it does
 
@@ -18,6 +20,10 @@ Edit files, work in Windows or WSL, and prepare a handoff when switching AI acco
 - Send selected code to an AI (Ctrl+L), then review its changes side by side and accept or revert each file.
 - Reopen a project with the same terminals and the same AI conversations.
 - Give one task to several AIs, each in its own copy, then compare and bring one in.
+- **Many projects in one window**: open a folder that has a `projects` folder in it, and each project gets an icon with its own AIs. Click to swap; the others go on working. Each AI is told which project it is for.
+- **Your AIs on your phone or laptop**, through your own Tailscale network. Off until you switch it on, and every device needs your yes. [How it works](docs/REMOTE.md).
+- **Talk to your AIs** and use small AIs on your own PC to tidy dictation, draft documentation and summarize output. [Set it up](docs/LOCAL-AI.md).
+- **AIs by API key**: OpenRouter, OpenAI, Anthropic, Google, xAI, DeepSeek, Mistral, Groq, Together or a service of your own, in a chat beside your files. The service bills each use.
 - Watch a project's GitHub builds and hand a failed one to an AI. Give an AI a key through a private file. Search in a terminal (Ctrl+F). Cover names while you record.
 - Right-click menus as in VS Code, for files, tabs and terminals. Put the terminals at the bottom, left or right.
 - Add several Claude, Codex and Grok accounts in a few clicks. Each has one plain choice: **Asks first** or **Works without asking**. New ones work without asking unless you untick it, so use them on projects you trust.
@@ -25,7 +31,7 @@ Edit files, work in Windows or WSL, and prepare a handoff when switching AI acco
 - **Site preview** beside the code: click an element or take a screenshot, say what should change, and TX puts both in an AI's prompt. Paste or drop pictures on an AI too.
 - **Team**: one board with the goal, tasks, who works on which files, and a warning when two AIs claim the same one. Their questions, limits and results wait for you in one place.
 - **Ask several AIs** the same question and read the answers side by side.
-- **Scheduled tasks**: an AI looks at the project at a planned time and reports. It can only read.
+- **Scheduled tasks**: an AI looks at the project at a planned time, or when TX starts, and reports. It can only read. Ready-made: open pull requests, and news about people and companies you choose, found by Grok.
 - **Separate copies**: give an AI its own branch and folder, look at its work, then bring it in.
 - **New project** sets up Git and one brief that Claude and Codex both read. An existing project shows what is ready.
 - **AIs can talk**: let the open AI terminals message each other, with a visible log and a limit. Grok reads its messages at the end of its next answer.
@@ -40,6 +46,28 @@ Edit files, work in Windows or WSL, and prepare a handoff when switching AI acco
 - Optional managed chat and isolated multi-step workflows with ordered backup accounts and approval before Apply.
 
 Opening a project starts the terminals it had last time; you can turn that off. TX starts no AI work by itself, with two exceptions. While **AIs can talk** is on, messages between AIs and notices after a usage limit resets can start work without you. A scheduled task that you set up starts at its time, while its project is open. Terminal switching is manual. Automatic quota fallback belongs to managed chat/workflows, not ordinary interactive terminals.
+
+## Your AIs on another device
+
+Look at the AIs of a TX window, and answer them, in the browser of your own phone or laptop. It works through your personal [Tailscale](https://tailscale.com) network, not over the public internet, and it is off until you turn it on.
+
+Whoever can type to an AI that works without asking can run commands on your PC. TX therefore refuses networks with devices of other people, such as a company's, and you choose for each device: **Look only** or **May type**. This has not been tried with a real phone or laptop yet. Read [the step-by-step guide](docs/REMOTE.md) first.
+
+## Local AI
+
+Hold a key and talk instead of typing, or let a small model on your own PC tidy dictated text and draft documentation and summaries. Optional; you install the programs yourself. See [the step-by-step guide](docs/LOCAL-AI.md).
+
+## Screenshots
+
+These show a made-up shop project with example text in the terminals.
+
+**Plan.** One AI proposes the steps, you approve them, and TX hands each one to an AI and its reviewer.
+
+![The Plan view with steps to do, in work and done](docs/images/plan.png)
+
+**Review.** Look at what an AI changed, then accept or revert each file.
+
+![A file's changes against the last commit, with Accept and Revert](docs/images/review.png)
 
 ## Quick start
 

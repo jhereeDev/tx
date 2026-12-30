@@ -13,7 +13,13 @@ use std::{
 
 const WINDOW: usize = 64 * 1024;
 /// Terminals that may be starting or running at once.
+/// The most the user can set, for one project.
 pub const MAX_SESSIONS: usize = 8;
+/// For all projects of a workspace together.
+#[cfg(not(test))]
+const MAX_RUNNING: usize = 32;
+#[cfg(test)]
+const MAX_RUNNING: usize = MAX_SESSIONS;
 /// The only launchable profiles. Anything else is refused, whatever the settings say.
 /// An AI always works in the project itself or in a copy, because its conversation belongs to that folder.
 pub const SHELL_ONLY: &str = "Only a shell can start in another folder.";
@@ -474,9 +480,9 @@ impl Sessions {
             if slots.contains_key(&id) {
                 return Err("This terminal is already running or starting.".into());
             }
-            if slots.len() >= MAX_SESSIONS {
+            if slots.len() >= MAX_RUNNING {
                 return Err(format!(
-                    "At most {MAX_SESSIONS} terminals can run at once. Stop one first."
+                    "At most {MAX_RUNNING} terminals can run at once. Stop one first."
                 ));
             }
             slots.insert(id, slot.clone());

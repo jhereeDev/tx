@@ -549,9 +549,22 @@ impl Registry {
             Ok(())
         }
     }
+    /// The key of an account, only if the account still leads to the same place. Both are read under one lock, so no
+    /// other window can change one of them in between.
+    pub fn secret_for(&self, wanted: &Account) -> Result<Option<String>, String> {
+        check_id(&wanted.id)?;
+        let _guard = self.guard()?;
+        let same = self.read()?.accounts.iter().any(|a| a.id == wanted.id && a.provider == wanted.provider && a.endpoint == wanted.endpoint && a.auth_mode == wanted.auth_mode);
+        if !same { return Err("The address of this account changed. Enter the API key again.".into()); }
+        self.secret_unlocked(&wanted.id)
+    }
     pub fn get_secret(&self, id: &str) -> Result<Option<String>, String> {
         check_id(id)?;
         let _guard = self.guard()?;
+        self.secret_unlocked(id)
+    }
+    /// The caller holds the lock.
+    fn secret_unlocked(&self, id: &str) -> Result<Option<String>, String> {
         if !self
             .read()?
             .accounts
@@ -887,6 +900,9 @@ mod tests {
                 .unwrap()
                 .contains("test-secret")
         );
+        let known = r.list().unwrap().accounts[0].account.clone();
+        assert_eq!(r.secret_for(&known).unwrap().as_deref(), Some("test-secret-not-a-real-key"));
+        for change in [|a: &mut Account| a.endpoint = Some("https://other.example/v1".into()), |a: &mut Account| a.provider = "openai-compatible-x".into(), |a: &mut Account| a.id = "unknown".into()] { let mut other = known.clone(); change(&mut other); assert!(r.secret_for(&other).is_err()); }
         assert!(r.put_secret("../escape", "value").is_err());
         r.delete_secret("personal").unwrap();
         assert!(r.get_secret("personal").unwrap().is_none());

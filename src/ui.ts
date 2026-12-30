@@ -26,7 +26,7 @@ export function createDialog(options:DialogOptions){
 export function attachSuggestions(input:HTMLInputElement,values:readonly string[]){
  if(input.type==='password')throw Error('Suggestions are not permitted for secret inputs.');
  const previous=input.getAttribute('list');const list=document.createElement('datalist');list.id=`ax-suggestions-${++serial}`;input.setAttribute('list',list.id);document.body.append(list);
- const update=(items:readonly string[])=>{list.replaceChildren();for(const value of [...new Set(items)].filter(v=>v.length>0&&v.length<=1024&&!/[\x00-\x1f]/.test(v)).slice(0,100)){const option=document.createElement('option');option.value=value;list.append(option);}};update(values);
+ const update=(items:readonly string[])=>{list.replaceChildren();for(const value of [...new Set(items)].filter(v=>v.length>0&&v.length<=1024&&!/[\x00-\x1f]/.test(v)).slice(0,1000)){const option=document.createElement('option');option.value=value;list.append(option);}};update(values);
  return {update,destroy(){if(input.getAttribute('list')===list.id){if(previous===null)input.removeAttribute('list');else input.setAttribute('list',previous);}list.remove();}};
 }
 export function labelledInput(label:string,options:{id?:string;value?:string;placeholder?:string;type?:'text'|'password';suggestions?:readonly string[]}={}){
