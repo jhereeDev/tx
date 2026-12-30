@@ -1,12 +1,13 @@
 import {invoke} from '@tauri-apps/api/core';
 import {open as choose} from '@tauri-apps/plugin-dialog';
+import {article} from './reader';
 import {createDialog,labelledInput} from './ui';
 import type {Item} from './terminals';
 import {isKey,keyName,readKey,refuseKey,setTalkKey,talkKey,unfinished} from './talk-key';
 /** An experiment: small AIs on this PC. They get text and give text. The user reads it and decides what happens with it. */
 type Setup={model:string;whisper:string;speech:string};
 type View={running:boolean;models:string[];skills:{id:string;name:string;input:string;most:number}[];folder:string;hears:boolean;setup:Setup};
-type Hooks={active:()=>Item|undefined;send:(id:number,text:string,then:string)=>Promise<boolean>;notice:(message:unknown,error?:boolean)=>void;/** Text of the project that suits a skill, and where it is from. */given:(skill:string)=>Promise<{text:string;from:string}|undefined>;/** Names from the project, so that speech writes them right. */names:()=>string[]};
+type Hooks={active:()=>Item|undefined;send:(id:number,text:string,then:string)=>Promise<boolean>;notice:(message:unknown,error?:boolean)=>void;/** Text of the project that suits a skill, and where it is from. */given:(skill:string)=>Promise<{text:string;from:string}|undefined>;/** Keeps a document for reading later. */keep:(text:string,from:string)=>Promise<unknown>;read:()=>void;/** Names from the project, so that speech writes them right. */names:()=>string[]};
 const RATE=16000,LONGEST=120;
 const call=<T>(given:object)=>invoke<T>('local_ai',{given});
 /** Ollama also lists models that run on its own servers. Text for those would leave this PC. */
@@ -78,6 +79,11 @@ export function createLocal(hooks:Hooks){
   // The chosen model stays chosen while Ollama is off, or closing this window would forget it.
   const offer=()=>{const at=view.setup.model,models=here(view.models),away=!at||models.includes(at)||/[:-]cloud$/.test(at)?[]:[[at,view.running?`${at} (not in Ollama)`:at]];which.p.replaceChildren(...[['',view.running?'Choose a model':'Ollama is not running'],...away,...models.map(m=>[m,m])].map(([v,t])=>new Option(t,v,false,v===at)));};offer();
   const input=box('Text','local-input',7),output=box('Result','local-output',7),state=document.createElement('p');state.className='local-state';state.setAttribute('role','status');
+  // Documents are read as articles. The text below is what is copied, and can still be changed.
+  const paper=document.createElement('section'),shown=document.createElement('div'),swap=document.createElement('button'),library=document.createElement('button'),tools=document.createElement('div');let reading=true;
+  paper.id='local-article';paper.setAttribute('aria-label','Result');tools.className='team-actions';for(const [b,text] of [[swap,''],[library,'All documents']] as const){b.type='button';b.className='ax-button ax-button-secondary';b.textContent=text;}tools.append(swap,library);swap.id='local-edit';
+  const long=()=>['document','summary'].includes(job.p.value),paper_=()=>{const on=long()&&!!output.t.value.trim();tools.hidden=!on;paper.hidden=!on||!reading;output.f.hidden=on&&reading;swap.textContent=reading?'Edit text':'Read';shown.replaceChildren(...(paper.hidden?[]:[article(output.t.value,e=>dialog.setError(plain(e)))]));};
+  paper.append(shown);swap.onclick=()=>{reading=!reading;paper_();};library.onclick=()=>{dialog.close();hooks.read();};
   const more=document.createElement('details'),summary=document.createElement('summary'),program=labelledInput('Speech program (whisper-cli.exe)',{id:'local-whisper',value:view.setup.whisper}),speech=labelledInput('Speech model (.bin)',{id:'local-speech',value:view.setup.speech}),own=document.createElement('p'),talk=document.createElement('div'),change=document.createElement('button'),why=document.createElement('p');
   const title=()=>{summary.textContent=view.hears?`Speech is ready: hold ${keyName(talkKey())} in a terminal and talk`:'Set up speech';change.textContent=keyName(talkKey());change.setAttribute('aria-label',`Talk key: ${keyName(talkKey())}. Change it`);};title();
   // Choosing the key: the next key pressed is it, Escape keeps the old one.
@@ -94,9 +100,9 @@ export function createLocal(hooks:Hooks){
   todo.append(Object.assign(document.createElement('strong'),{textContent:'Still to do'}),items,look,Object.assign(document.createElement('p'),{className:'local-state',textContent:'TX downloads nothing itself. Step by step: docs/LOCAL-AI.md in the TX repository on GitHub.'}));
   const paint=()=>{const list=steps(view);todo.hidden=!list.length;items.replaceChildren(...list.map(s=>{const li=document.createElement('li');li.dataset.done=String(s.done);li.textContent=`${s.done?'✓':'○'} ${s.text}`;if(s.done)li.className='local-state';return li;}));title();};
   more.open=!view.hears;
-  top.append(job.f,which.f);body.append(todo,top,input.f,output.f,state,more);
+  top.append(job.f,which.f);body.append(todo,top,input.f,paper,output.f,tools,state,more);
   let turn=0;const skill=()=>view.skills.find(s=>s.id===job.p.value)!;
-  const fill=async()=>{const now=++turn,s=skill();input.s.textContent=`Text: ${s.input}`;output.t.value='';state.textContent='';const g=await hooks.given(s.id).catch(()=>undefined);if(now!==turn)return;input.t.value=g?.text??'';if(g)state.textContent=`Filled in from ${g.from}. Change it as you like.`;};
+  const fill=async()=>{const now=++turn,s=skill();input.s.textContent=`Text: ${s.input}`;output.t.value='';state.textContent='';paper_();const g=await hooks.given(s.id).catch(()=>undefined);if(now!==turn)return;input.t.value=g?.text??'';if(g)state.textContent=`Filled in from ${g.from}. Change it as you like.`;};
   // One at a time: a field saves when it is left, and Run and Close save too.
   let saving:Promise<unknown>=Promise.resolve();const save=()=>{const now=saving.then(store);saving=now.catch(()=>{});return now;};
   const store=async()=>{const next={model:which.p.value,whisper:program.input.value.trim(),speech:speech.input.value.trim()};if(JSON.stringify(next)===JSON.stringify(view.setup))return;await call({action:'setup',setup:next});view.setup=next;};
@@ -114,7 +120,7 @@ export function createLocal(hooks:Hooks){
    {id:'local-run',label:'Run',variant:'primary' as const,run:async():Promise<void|false>=>{
     await save();if(!input.t.value.trim()&&!which.p.value){hooks.notice('Saved.');return false;}
     state.textContent='Working…';const from=performance.now();
-    try{const {text}=await call<{text:string}>({action:'run',skill:job.p.value,input:input.t.value});output.t.value=text;state.textContent=`${which.p.value}, ${((performance.now()-from)/1000).toFixed(1)} seconds`;}catch(e){state.textContent='';throw Error(plain(e));}
+    try{const {text}=await call<{text:string}>({action:'run',skill:job.p.value,input:input.t.value});output.t.value=text;reading=true;paper_();state.textContent=`${which.p.value}, ${((performance.now()-from)/1000).toFixed(1)} seconds`;if(long()&&text.trim())await hooks.keep(text,skill().name).then(()=>{state.textContent+=' · kept under Reading, Documents';},e=>{state.textContent+=` · not kept: ${plain(e)}`;});}catch(e){state.textContent='';throw Error(plain(e));}
     return false;}}],onClose:()=>{turn++;closed=true;removeEventListener('focus',back);void save().catch(e=>hooks.notice(plain(e),true)).finally(()=>{program.destroy();speech.destroy();dialog.destroy();});}});
   job.p.onchange=()=>void fill();dialog.open(input.t);await fill();
  }

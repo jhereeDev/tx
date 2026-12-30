@@ -897,6 +897,22 @@ async fn remote_access(given: Value, window: tauri::Webview, app: tauri::AppHand
         }
     }).await.map_err(|e| e.to_string())?
 }
+/// What the user keeps to read. On the Windows side, also for a project in WSL.
+#[tauri::command]
+async fn library(project: String, given: Value, window: tauri::Webview, app: tauri::AppHandle) -> Result<Value, String> {
+    if window.label() != "main" { return Err("Main window only.".into()); }
+    tauri::async_runtime::spawn_blocking(move || {
+        let open = match remote(&app.state::<AppState>()) { Some(r) => r.public.clone(), None => workspace(&app.state::<AppState>())?.root().to_string_lossy().into_owned() };
+        if open != project { return Err("Another project is open now.".into()); }
+        lean_ide::library::change(&data_dir(&app)?, &project, &given)
+    }).await.map_err(|e| e.to_string())?
+}
+/// A web page the user clicked, in their own browser.
+#[tauri::command]
+fn open_link(url: String, window: tauri::Webview) -> Result<(), String> {
+    if window.label() != "main" { return Err("Main window only.".into()); }
+    lean_ide::library::open(&url)
+}
 /// Small AIs on this PC. Always on the Windows side, also for a project in WSL.
 #[tauri::command]
 async fn local_ai(given: Value, window: tauri::Webview, app: tauri::AppHandle) -> Result<Value, String> {
@@ -1588,6 +1604,8 @@ fn main() {
             git_changes,
             git_diff,
             local_ai,
+            library,
+            open_link,
             remote_access,
             git_stage,
             git_branch,

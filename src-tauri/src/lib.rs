@@ -35,6 +35,7 @@ pub mod challenge;
 pub mod images;
 pub mod project;
 pub mod secrets;
+pub mod library;
 pub mod local_ai;
 pub mod remote_access;
 pub mod copies;

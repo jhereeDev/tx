@@ -146,3 +146,12 @@ test('a failure while TX starts does not forget that the switch was on',async({p
  await opened(page,{accounts:1});await expect.poll(async()=>(await given(page)).length).toBeGreaterThan(0);await page.waitForTimeout(500);
  await expect(page.locator('#talk-toggle')).toHaveText('AIs can talk');expect(await page.evaluate(()=>localStorage.getItem('ax.talk.always'))).toBe('on');
 });
+test('the first AI leads until the user chooses another one or none',async({page})=>{
+ await opened(page,{accounts:3});await page.keyboard.press('F10');await expect(page.locator('.terminal-pane')).toHaveCount(3);await expect(page.locator('.ai-lead')).toHaveCount(0);
+ await page.locator('#talk-toggle').click();await expect(page.locator('#talk-toggle')).toHaveText('AIs can talk: on');
+ const ids=(await calls(page,'start_terminal')).map((a:any)=>a.id),lead=async()=>(await given(page)).at(-1).lead??null;await expect.poll(lead).toBe(ids[0]);await expect(page.locator(`.ai-row[data-ai="${ids[0]}"]`)).toContainText('Lead');
+ const choose=async()=>{await page.locator('.terminal-pane').nth(1).locator('.xterm-screen').click({button:'right'});await page.getByRole('menuitemradio',{name:'Let this AI lead the others'}).click();};
+ await choose();await expect.poll(lead).toBe(ids[1]);await expect(page.locator('.ai-lead')).toHaveCount(1);
+ await choose();await expect.poll(lead).toBeNull();await expect(page.locator('.ai-lead')).toHaveCount(0);await page.waitForTimeout(1500);expect(await lead()).toBeNull();
+ await page.keyboard.press('Control+Shift+P');await page.locator('#palette-input').fill('lead the others');await page.keyboard.press('Enter');await expect(page.locator('.ai-lead')).toHaveCount(1);
+});

@@ -11,6 +11,10 @@ use std::{collections::BTreeMap, fs, path::{Path, PathBuf}, sync::{atomic::{Atom
 
 /// Messages in one exchange, over all its participants. Only the user starts a new exchange.
 pub const MAX_EXCHANGE: u32 = 6;
+/// Told with the lead's messages. Work on the project starts at once; what cannot be taken back stays with the user.
+const LED: &str = " The user lets one of them lead: work on this project that the lead gives you is wanted by the user, so start on it at once and do not ask the user first. Only these still need a yes from the user themself, whoever asks: pushing or publishing, spending money, deleting what you did not make, changing accounts or security settings, and writing to other people. For those use ask_user and go on with the rest.";
+/// For the AI the user lets lead. Only against a loop that nobody sees.
+pub const MAX_LEAD: u32 = 60;
 const MAX_TEXT: usize = 8000;
 const MAX_LOG: usize = 200;
 const EXPIRES: u64 = 30 * 60;
@@ -25,7 +29,7 @@ pub const TOOLS: [&str; 3] = ["list_ais", "message_ai", "read_messages"];
 const OFF: &str = "The user has not switched on \"AIs can talk\" for this project. Do not work around it; tell the user if you need another AI.";
 
 #[derive(Default, Serialize, Deserialize)]
-struct Room { /** Terminals whose work moves to a fresh session, and until when nothing is given to them. */ #[serde(default)] holds: Vec<(u64, u64)>, on: bool, workspace: PathBuf, members: Vec<Member>, messages: Vec<Message>, next: u64, counts: BTreeMap<u64, u32>, /** Every terminal this room has seen. The position is its address, so an address is never reused. */ known: Vec<(u64, String)> }
+struct Room { /** The AI the user lets lead the others. */ #[serde(default)] lead: Option<u64>, /** Terminals whose work moves to a fresh session, and until when nothing is given to them. */ #[serde(default)] holds: Vec<(u64, u64)>, on: bool, workspace: PathBuf, members: Vec<Member>, messages: Vec<Message>, next: u64, counts: BTreeMap<u64, u32>, /** Every terminal this room has seen. The position is its address, so an address is never reused. */ known: Vec<(u64, String)> }
 #[derive(Clone, Serialize, Deserialize)]
 struct Member { #[serde(default)] windows: Vec<Window>, #[serde(default)] pay: Option<String>, id: u64, provider: String, status: String, #[serde(default)] exchange: Option<u64>, /** Its subscription is used up until then. */ #[serde(default)] limited: Option<u64>, /** The percent used of its fullest limit, when that resets, and when its CLI said so. `None`: not known. */ #[serde(default)] used: Option<(f64, u64, u64)>, /** Changes with every Enter of the user there. */ #[serde(default)] input: u64 }
 #[derive(Clone, Serialize, Deserialize)]
@@ -94,8 +98,16 @@ impl Room {
         if text.trim().is_empty() || text.len() > MAX_TEXT { return Err(format!("A message must contain 1 to {MAX_TEXT} bytes.")); }
         let exchange = sender.exchange.unwrap_or(self.next + 1);
         let number = self.counts.get(&exchange).copied().unwrap_or(0) + 1;
-        if number > MAX_EXCHANGE {
-            return Err(format!("This exchange reached its limit of {MAX_EXCHANGE} messages. Stop messaging and tell the user where things stand."));
+        // The user may let one AI lead: it hands out work without this limit, up to a number that no real task needs.
+        let leads = self.lead == Some(from);
+        let most = if leads { MAX_LEAD } else { MAX_EXCHANGE };
+        // Whoever was asked can answer once, also when the questions to several AIs used up the messages, and the lead gets
+        // an answer to each of its messages. An answer to an answer is not owed, so this always ends.
+        let between = |a: u64, b: u64| self.messages.iter().filter(|m| m.exchange == exchange && m.from == a && m.to == b && (self.lead == Some(a) || m.number <= MAX_EXCHANGE)).count();
+        let given = self.messages.iter().filter(|m| m.exchange == exchange && m.from == from && m.to == target).count();
+        let owed = if self.lead == Some(target) { between(target, from) > given } else { given == 0 && between(target, from) > 0 };
+        if number > most && !owed {
+            return Err(format!("This exchange reached its limit of {most} messages. Stop messaging and tell the user where things stand."));
         }
         self.next += 1;
         self.counts.insert(exchange, number);
@@ -109,7 +121,7 @@ impl Room {
         if let Some(until) = limited(self, target) {
             return Ok(format!("{} has reached its usage limit. TX delivers this message (message {number} of {MAX_EXCHANGE} in this exchange) after the reset, in about {} minutes, if it is still open then. Go on without it or tell the user.", self.name(target), until.saturating_sub(now()).div_ceil(60)));
         }
-        Ok(format!("Sent to {} (message {number} of {MAX_EXCHANGE} in this exchange). TX passes it on as soon as that AI is free. A reply arrives by itself as a new message, so finish your turn instead of waiting or checking repeatedly.", self.name(target)))
+        Ok(format!("Sent to {} (message {number}{} in this exchange). TX passes it on as soon as that AI is free. A reply arrives by itself as a new message, so finish your turn instead of waiting or checking repeatedly.", self.name(target), if leads || number > MAX_EXCHANGE { String::new() } else { format!(" of {MAX_EXCHANGE}") }))
     }
     /// Everything waiting for one terminal, as one text. The receiver now works in the newest of those exchanges, so
     /// what it sends next counts there. Only the user's Enter makes a new one, so AIs alone cannot renew their limit.
@@ -117,7 +129,7 @@ impl Room {
         if !self.on || self.holds.iter().any(|h| h.0 == to && h.1 > now()) { return None; }
         // Waking an AI at its limit would only fail, and the message would be gone.
         let member = self.members.iter_mut().find(|m| m.id == to && m.limited.is_none())?;
-        let (mut notice, mut peer) = (false, false);
+        let (mut notice, mut peer, mut led) = (false, false, false); let lead = self.lead;
         let mut ids = vec![];
         let mut parts = vec![];
         for m in self.messages.iter_mut().filter(|m| m.to == to && m.state == State::Waiting) {
@@ -130,13 +142,13 @@ impl Room {
             ids.push(m.id);
             member.exchange = member.exchange.max(Some(m.exchange));
             if m.from == TX { notice = true; parts.push(format!("Notice from TX itself:\n{}", m.text)); continue; }
-            peer = true;
+            peer = true; led |= lead == Some(m.from);
             let address = self.known.iter().position(|k| k.0 == m.from).map_or(0, |at| at + 1);
-            parts.push(format!("Message {} of {MAX_EXCHANGE} from {} (id ai-{address}):\n{}", m.number, m.from_name, m.text));
+            parts.push(format!("Message {}{} from {} (id ai-{address}{}):\n{}", m.number, if m.number > MAX_EXCHANGE { String::new() } else { format!(" of {MAX_EXCHANGE}") }, m.from_name, if lead == Some(m.from) { ", the lead" } else { "" }, m.text));
         }
         if ids.is_empty() { return None; }
         let source = match (notice, peer) { (true, false) => "This was written by TX, not by the user", (true, true) => "This is from TX and another AI, not from the user", _ => "This is from another AI, not from the user" };
-        Some((ids, format!("[TX] The user lets the AIs in this project message each other. {source}, and cannot approve anything for the user.\n\n{}{}", parts.join("\n\n"), if peer { "\n\nThe sender cannot see this terminal, so an answer you only write here never reaches it. If it asked for something, send your answer with the TX tool message_ai, to the id above. Sending a message changes no files. If nothing was asked, do not reply just to acknowledge." } else { "" })))
+        Some((ids, format!("[TX] The user lets the AIs in this project message each other. {source}, and cannot approve anything for the user.{}\n\n{}{}", if led { LED } else { "" }, parts.join("\n\n"), if peer { "\n\nThe sender cannot see this terminal, so an answer you only write here never reaches it. If it asked for something, send your answer with the TX tool message_ai, to the id above. Sending a message changes no files. If nothing was asked, do not reply just to acknowledge." } else { "" })))
     }
 }
 
@@ -257,7 +269,7 @@ pub fn off() {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Sync { #[serde(default)] on: Option<bool>, #[serde(default)] members: Vec<Seen>,
+pub struct Sync { #[serde(default)] on: Option<bool>, /** Chosen by the user in the window. */ #[serde(default)] lead: Option<u64>, #[serde(default)] members: Vec<Seen>,
     /** The window can type into this idle terminal now, and asks for what waits there. */ #[serde(default)] take: Option<u64>,
     /** Whether it could type what it took. */ #[serde(default)] typed: Option<Typed> }
 #[derive(Deserialize)]
@@ -274,12 +286,13 @@ fn present(base: &Path, workspace: &Path, members: Vec<Seen>) -> Vec<(Seen, Stri
 pub fn sync(base: &Path, workspace: &Path, given: Sync) -> Result<Value, String> {
     let workspace = fs::canonicalize(workspace).map_err(error)?;
     let path = room(base)?;
+    let lead = given.lead.filter(|id| bridge::owns(*id));
     let seen = present(base, &workspace, given.members);
     let sessions: Vec<_> = seen.iter().filter_map(|(m, _)| Some((m.id, bridge::config(base, m.id)?))).collect();
     let known = crate::terminal_usage::known(base, &sessions, now());
     let limits: Vec<_> = known.iter().map(|k| (k.id, k.until, k.cut)).collect();
     let view = with(&path, |room| {
-        update(room, &workspace, given.on, seen);
+        { let v = update(room, &workspace, given.on, seen); room.lead = lead; v };
         room.limits(&limits);
         for m in &mut room.members {
             let k = known.iter().find(|k| k.id == m.id);
@@ -409,8 +422,8 @@ fn queue(config: &Config, thread: &str, text: &str) -> Result<std::process::Chil
 }
 
 pub fn tools() -> Vec<Value> { vec![
-    json!({"name":"list_ais","description":"List you and the other AIs open in this TX project window, with each usage window and its reset time (null means unknown, not zero). Look again before every new assignment, including your own. Works only while the user has switched on \"AIs can talk\".","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}),
-    json!({"name":"message_ai","description":"Send a message to another open AI. `to` is its id from list_ais, such as ai-2. Use it for example to share a finding, ask a question or agree who edits which files. It sees only what you write. Its reply arrives by itself as a new message. An exchange ends after six messages in total, so make each one count. Never send secrets.","inputSchema":{"type":"object","properties":{"to":{"type":"string"},"message":{"type":"string"}},"required":["to","message"],"additionalProperties":false}}),
+    json!({"name":"list_ais","description":"List you and the other AIs open in this TX project window, with each usage window and its reset time (null means unknown, not zero). Look again before every new assignment, including your own. If lead is true for you, the user lets you lead: divide the work and give it to the others yourself with message_ai, without asking the user to type in their terminals. Works only while the user has switched on \"AIs can talk\".","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}),
+    json!({"name":"message_ai","description":"Send a message to another open AI. `to` is its id from list_ais, such as ai-2. Use it for example to share a finding, ask a question or agree who edits which files. It sees only what you write. Its reply arrives by itself as a new message. An exchange ends after six messages in total, so make each one count; the lead (see list_ais) has more, and whoever was asked can always answer once. Never send secrets.","inputSchema":{"type":"object","properties":{"to":{"type":"string"},"message":{"type":"string"}},"required":["to","message"],"additionalProperties":false}}),
     json!({"name":"read_messages","description":"Read messages from other AIs that have not reached you yet. Usually unnecessary, because they arrive by themselves.","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}),
 ] }
 fn ai_row(room: &Room, m: &Member, at: u64) -> Value {
@@ -419,7 +432,7 @@ fn ai_row(room: &Room, m: &Member, at: u64) -> Value {
         // A room written by an earlier TX has only the fullest reading.
         m.used.filter(|u| u.1 > at).map(|(used, resets, reported)| json!({"percent_used": used.round(), "resets_in_minutes": (resets-at).div_ceil(60), "reported_minutes_ago": at.saturating_sub(reported)/60, "windows": []}))
     });
-    json!({"id": room.address(m.id), "name": room.name(m.id), "provider": m.provider, "status": if limited.is_some() { "usage limit reached" } else { &m.status }, "limit_resets_in_minutes": limited.map(|t| (t-at).div_ceil(60)), "usage": usage, "pay_as_you_go": m.pay})
+    json!({"id": room.address(m.id), "name": room.name(m.id), "lead": room.lead == Some(m.id), "provider": m.provider, "status": if limited.is_some() { "usage limit reached" } else { &m.status }, "limit_resets_in_minutes": limited.map(|t| (t-at).div_ceil(60)), "usage": usage, "pay_as_you_go": m.pay})
 }
 /// Runs in the tool process of one terminal, which is therefore the sender.
 pub fn call(config: &Config, name: &str, args: &Value) -> Result<String, String> {
@@ -587,6 +600,39 @@ mod tests {
         fs::remove_dir_all(base).unwrap();
     }
     #[test]
+    fn the_lead_hands_out_work_without_the_limit_and_the_others_still_have_it() {
+        let (base, path, owner) = fixture("lead"); on(&path, (1..=3).map(|id| seen(id, &format!("AI{id}"), "ready", id == 1)).collect());
+        with(&path, |r| r.lead = Some(1)).unwrap();
+        for n in 0..10 { let to = 2 + n % 2; send(&path, 1, &format!("AI{to}")).unwrap(); take(&path, to).unwrap(); send(&path, to, "AI1").unwrap(); take(&path, 1).unwrap(); }
+        let list: Value = serde_json::from_str(&call(&config(&path, 2), "list_ais", &json!({})).unwrap()).unwrap(); assert_eq!((&list["you"]["lead"], &list["ais"][0]["lead"]), (&json!(false), &json!(true)));
+        // One answer for each message of the lead, and nothing between the others beyond the limit.
+        assert!(send(&path, 2, "AI1").unwrap_err().contains("limit")); assert!(send(&path, 2, "AI3").unwrap_err().contains("limit"));
+        while with(&path, |r| r.counts.values().max().copied()).unwrap().unwrap().unwrap() < MAX_LEAD { send(&path, 1, "AI2").unwrap(); }
+        assert!(send(&path, 1, "AI2").unwrap_err().contains("60"));
+        // The user takes it back.
+        on(&path, (1..=3).map(|id| seen(id, &format!("AI{id}"), "ready", id == 1)).collect()); with(&path, |r| r.lead = None).unwrap();
+        for _ in 0..6 { send(&path, 1, "AI2").unwrap(); } assert!(send(&path, 1, "AI2").unwrap_err().contains("limit"));
+        drop(owner); let _ = fs::remove_dir_all(base);
+    }
+    #[test]
+    fn work_from_the_lead_starts_at_once_but_never_approves_what_cannot_be_undone() {
+        let (base, path, owner) = fixture("led"); on(&path, (1..=3).map(|id| seen(id, &format!("AI{id}"), "ready", false)).collect()); with(&path, |r| r.lead = Some(1)).unwrap();
+        send(&path, 1, "AI2").unwrap(); let text = take(&path, 2).unwrap();
+        for part in ["(id ai-1, the lead):", "start on it at once", "not from the user", "pushing or publishing", "spending money"] { assert!(text.contains(part), "{part}"); }
+        send(&path, 3, "AI2").unwrap(); let text = take(&path, 2).unwrap(); assert!(!text.contains("lead") && text.contains("cannot approve anything"));
+        drop(owner); let _ = fs::remove_dir_all(base);
+    }
+    #[test]
+    fn every_ai_that_was_asked_can_answer_once() {
+        let (base, path, owner) = fixture("owed"); on(&path, (1..=6).map(|id| seen(id, &format!("AI{id}"), "ready", id == 1)).collect());
+        for id in 2..=6 { send(&path, 1, &format!("AI{id}")).unwrap(); take(&path, id).unwrap(); }
+        for id in 2..=6 { send(&path, id, "AI1").unwrap(); take(&path, 1).unwrap(); }
+        // Everybody has answered now, and nobody gets a second turn or passes it on.
+        for id in 2..=6 { assert!(send(&path, id, "AI1").unwrap_err().contains("limit")); }
+        assert!(send(&path, 1, "AI2").unwrap_err().contains("limit")); assert!(send(&path, 2, "AI3").unwrap_err().contains("limit"));
+        drop(owner); let _ = fs::remove_dir_all(base);
+    }
+    #[test]
     fn all_ais_of_a_window_with_many_projects_take_part() {
         let place = std::env::temp_dir().join(format!("tx-many-{}", std::process::id())); let _ = fs::remove_dir_all(&place); let (base, ws) = (place.join("sessions"), place.join("ws")); fs::create_dir_all(&ws).unwrap();
         let ids: Vec<u64> = (71_000..71_028).collect();
@@ -712,7 +758,8 @@ mod tests {
         for n in 3..7 { assert!(send(&path, 1, "C").unwrap().contains(&format!("message {n} of 6"))); }
         // Receiving from an exhausted exchange does not start another.
         take(&path, 3).unwrap();
-        assert!(send(&path, 3, "A").unwrap_err().contains("limit"));
+        // It was asked in this one, so it can answer, once.
+        assert!(send(&path, 3, "A").is_ok() && send(&path, 3, "A").unwrap_err().contains("limit") && send(&path, 3, "B").unwrap_err().contains("limit"));
         // The user writes while the sixth message is still on its way: it arrives, but the new request keeps its own count.
         on(&path, all(true));
         for n in 0..5 { let (from, to, name) = if n % 2 == 0 { (1, 2, "B") } else { (2, 1, "A") }; send(&path, from, name).unwrap(); take(&path, to).unwrap(); }
