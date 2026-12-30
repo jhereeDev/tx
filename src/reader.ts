@@ -33,7 +33,7 @@ function story(raw:string,from:string):Story|undefined{
  text=bare(text.replace(/\([^()]*\u0001[^()]*\)/g,'\u0001').replace(/(?:(?<=[.!?]\s)|^)[\w’' -]{1,40}:\s*\u0001/g,'\u0001').replace(/[(,;:\s]*\u0001[\s\u0001.,;:)]*/g,' ').replace(/\s+([.,;:!?])/g,'$1'));
  let day='';const date=/^((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.? \d{1,2})(?: \d\d:\d\d UTC)?:\s*/.exec(text);if(date){day=date[1];text=text.slice(date[0].length);}
  if(!head){const lead=/^([^:.!?]{3,90}):\s+/.exec(text);if(lead){head=lead[1];text=text.slice(lead[0].length);}}
- if(!head){const first=/^.{20,}?[.!?][”"]?(?=\s|$)/.exec(text)?.[0]??text;head=first.length>140?first.slice(0,137).replace(/\s\S*$/,'')+'…':first;if(head===first)text=text.slice(first.length).trim();}
+ if(!head){const first=/^.{20,}?(?<!\b(?:Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec|Mr|Mrs|Ms|Dr|vs|No|St|Inc|Co|U\.S|e\.g|i\.e)\.)(?<=[.!?][”"]?)(?=\s|$)/.exec(text)?.[0]??text;head=first.length>140?first.slice(0,137).replace(/\s\S*$/,'')+'…':first;if(head===first)text=text.slice(first.length).trim();}
  const upper=(s:string)=>s.charAt(0).toUpperCase()+s.slice(1);
  return{from,title:upper(bare(head).replace(/[.]$/,''))||links[0].label,text:upper(text),day,links};
 }

@@ -631,7 +631,7 @@ const appSettings = createSettings(value=>{
 },notice);
 $('vim-mode').onclick=()=>void appSettings.setVimMode(!appSettings.get().editor?.vimMode).catch(e=>notice(e,true));
 let continuity:ReturnType<typeof createTerminalContinuity>|undefined;
-const terminals=createTerminals($('terminal'),$('terminal-tabs'),{
+const terminals=createTerminals($('terminal'),$('terminal-tabs'),{canLead:t=>isAiCommand(t.profile.command)&&!t.profile.login,leads:t=>leadId()===t.id,onLead:t=>setLead(t),
  moved:()=>aiList.paint(),work:()=>groups.shown(),reveal:work=>groups.show(work),onNewTerminal:()=>start(),canStart:()=>!!root&&!switching&&!closing&&!wslDisconnected,
  onToggleMaximized:()=>{layout.toggleTerminalMaximized();fitTerminal();},isMaximized:()=>$('terminal-panel').parentElement!.classList.contains('terminal-maximized'),
  panel:()=>layout.panel(),onMovePanel:placePanel,onAlignPanel:alignment=>{unmaximize();layout.alignPanel(alignment);},onHidePanel:()=>$('hide-terminal').click(),
@@ -1304,7 +1304,13 @@ $('launch-choose').onclick=()=>void (async()=>{if(!root){notice('Open a project 
 
 type Terminal=ReturnType<typeof terminals.sessions>[number];
 const aiSessions=()=>terminals.sessions().filter(t=>t.running&&isAiCommand(t.profile.command));
-const talk=createTalk($<HTMLButtonElement>('talk-toggle'),$<HTMLButtonElement>('talk-log'),{chosen:on=>{setTalksHere(root,on);renderWelcome();},wanted:()=>talksHere(root),project:()=>root,ready:()=>!switching&&!closing,sessions:()=>terminals.sessions(),notice,
+/** One AI for each project may lead: it messages the others without the usual limit. Kept by account, so Restore finds it. */
+const LEAD='tx.lead.v1',leadKey=(t:{profile:{accountId?:string;label:string;work?:string}})=>`${t.profile.accountId??t.profile.label}|${t.profile.work??''}`;
+const leads=():Record<string,string>=>{try{const v=JSON.parse(localStorage.getItem(LEAD)??'{}');return v&&typeof v==='object'&&!Array.isArray(v)?v:{};}catch{return {};}};
+const leadId=()=>{const key=root?leads()[root]:undefined;return key?terminals.sessions().find(t=>t.running&&isAiCommand(t.profile.command)&&leadKey(t)===key)?.id:undefined;};
+function setLead(t:import('./terminals').Item){const all=leads(),off=leadId()===t.id;if(off)delete all[root];else all[root]=leadKey(t);localStorage.setItem(LEAD,JSON.stringify(all));aiList.paint();
+ notice(off?`${t.displayName??t.profile.label} no longer leads.`:`${t.displayName??t.profile.label} leads now. It can hand out work to the other AIs without the limit of six messages, and that uses their limits too.${talk.on()?'':' Switch on “AIs can talk” so that it can reach them.'}`);}
+const talk=createTalk($<HTMLButtonElement>('talk-toggle'),$<HTMLButtonElement>('talk-log'),{lead:leadId,chosen:on=>{setTalksHere(root,on);renderWelcome();},wanted:()=>talksHere(root),project:()=>root,ready:()=>!switching&&!closing,sessions:()=>terminals.sessions(),notice,
  idle:id=>terminals.idle(id),type:async(id,text,wanted)=>(await terminals.deliver(id,text,undefined,wanted))!=='refused',
  needsUser:(text,id)=>toasts.show({text,tone:'attention',action:{label:'Show',run:()=>{layout.toggleTerminal(true);terminals.focus(id);}}})});
 // Another TX window changed the switch: it counts here too.
@@ -1392,7 +1398,7 @@ setInterval(()=>groups.tick(),1000);
 const remoteBadge=document.createElement('button');remoteBadge.id='remote-badge';remoteBadge.hidden=true;document.querySelector('.statusbar')!.append(remoteBadge);
 const remote=createRemote(remoteBadge,{project:()=>root,ais:()=>aiSessions().filter(t=>!t.profile.login),screen:id=>terminals.snapshot(id),notice,
  deliver:(id,text,wanted,still)=>terminals.deliver(id,text,'A prompt from your other device',wanted,still),press:(id,key,same,wanted,still)=>terminals.press(id,key,same,wanted,still),attention:(text,run)=>toasts.show({text,tone:'attention',action:{label:'Look',run}})});
-const aiList=createAiList($('ai-list'),{parts:id=>fresh.count(id),handoffs:id=>fresh.parts(id),openHandoff:(id,part)=>void fresh.show(id,part),plan:()=>plan.label(),openPlan:()=>plan.show(),sessions:()=>terminals.sessions().filter(t=>isAiCommand(t.profile.command)&&!t.profile.login&&(t.profile.work??'')===groups.shown()),active:()=>terminals.active()?.id,move:(id,target,place)=>terminals.move(id,target,place),show:id=>{layout.toggleTerminal(true);terminals.focus(id);}});
+const aiList=createAiList($('ai-list'),{lead:leadId,parts:id=>fresh.count(id),handoffs:id=>fresh.parts(id),openHandoff:(id,part)=>void fresh.show(id,part),plan:()=>plan.label(),openPlan:()=>plan.show(),sessions:()=>terminals.sessions().filter(t=>isAiCommand(t.profile.command)&&!t.profile.login&&(t.profile.work??'')===groups.shown()),active:()=>terminals.active()?.id,move:(id,target,place)=>terminals.move(id,target,place),show:id=>{layout.toggleTerminal(true);terminals.focus(id);}});
 const workingSince=new Map<number,number>();
 function paintAiStatus(){
  aiList.paint(); resume.tick();race.tick();if(desktop&&root&&!switching)void builds.check();board.paint();keepAwake();
@@ -1465,6 +1471,7 @@ function commands():Command[]{
   {id:'race',label:'One task, several AIs…',detail:'Each works in its own copy. You compare and bring in one',group:'AI',icon:'race',disabled:noProject,run:()=>race.show()},
   {id:'race-compare',label:'Compare what several AIs did…',detail:'Their changes side by side',group:'AI',icon:'compare',disabled:noProject,run:()=>race.compare()},
   {id:'ask-several',label:'Ask several AIs…',detail:'One question, their answers side by side',group:'AI',icon:'ask',disabled:noProject,run:()=>void asks.show()},
+  {id:'lead',label:'Let this AI lead the others',detail:'The AI in the terminal you used last hands out work without the limit of six messages. Again: it stops leading',group:'AI',icon:'team',disabled:noProject,run:()=>{const t=terminals.active();if(!t?.running||!isAiCommand(t.profile.command)||t.profile.login){notice('Click the terminal of the AI that should lead first.',true);return;}setLead(t);}},
   {id:'reading',label:'Reading: news, documents and saved…',detail:'News as cards, what Local AI wrote, and your bookmarks',group:'AI',icon:'news',disabled:noProject,run:()=>void reader.show()},
   {id:'plans',label:'Scheduled tasks…',detail:'An AI looks at the project at a planned time',group:'AI',icon:'plans',disabled:noProject,run:()=>void asks.plans()},
   {id:'copies',label:'Separate copies…',detail:'Give an AI its own branch and folder, then bring its work in',group:'AI',icon:'copies',disabled:noProject,run:()=>copies.show()},
