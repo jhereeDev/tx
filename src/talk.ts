@@ -61,7 +61,7 @@ export function createTalk(toggle:HTMLButtonElement,log:HTMLButtonElement,hooks:
   if(next&&!hooks.ready())return;
   if(choice)hooks.chosen?.(next);
   stopping=!next;if(!next)stops++;
-  try{await sync(next);if(on===next)hooks.notice(on?`Your AIs can message each other now, up to ${limit} messages for each thing you ask. An idle AI starts on a message by itself.`:'AIs can no longer message each other.');}catch(e){if(next&&choice)hooks.chosen?.(false);hooks.notice(e,true);}
+  try{await sync(next);if(on===next)hooks.notice(on?`Your AIs can message each other now. The lead hands out work, and an idle AI starts on it by itself.`:'AIs can no longer message each other.');}catch(e){if(next&&choice)hooks.chosen?.(false);hooks.notice(e,true);}
   schedule();
  }
  toggle.onclick=()=>void set(!on);

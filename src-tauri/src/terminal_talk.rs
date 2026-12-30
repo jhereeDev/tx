@@ -121,7 +121,7 @@ impl Room {
         if let Some(until) = limited(self, target) {
             return Ok(format!("{} has reached its usage limit. TX delivers this message (message {number} of {MAX_EXCHANGE} in this exchange) after the reset, in about {} minutes, if it is still open then. Go on without it or tell the user.", self.name(target), until.saturating_sub(now()).div_ceil(60)));
         }
-        Ok(format!("Sent to {} (message {number}{} in this exchange). TX passes it on as soon as that AI is free. A reply arrives by itself as a new message, so finish your turn instead of waiting or checking repeatedly.", self.name(target), if number > MAX_EXCHANGE { String::new() } else { format!(" of {MAX_EXCHANGE}") }))
+        Ok(format!("Sent to {} (message {number}{} in this exchange). TX passes it on as soon as that AI is free. A reply arrives by itself as a new message, so finish your turn instead of waiting or checking repeatedly.", self.name(target), if leads || number > MAX_EXCHANGE { String::new() } else { format!(" of {MAX_EXCHANGE}") }))
     }
     /// Everything waiting for one terminal, as one text. The receiver now works in the newest of those exchanges, so
     /// what it sends next counts there. Only the user's Enter makes a new one, so AIs alone cannot renew their limit.
@@ -423,7 +423,7 @@ fn queue(config: &Config, thread: &str, text: &str) -> Result<std::process::Chil
 
 pub fn tools() -> Vec<Value> { vec![
     json!({"name":"list_ais","description":"List you and the other AIs open in this TX project window, with each usage window and its reset time (null means unknown, not zero). Look again before every new assignment, including your own. If lead is true for you, the user lets you lead: divide the work and give it to the others yourself with message_ai, without asking the user to type in their terminals. Works only while the user has switched on \"AIs can talk\".","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}),
-    json!({"name":"message_ai","description":"Send a message to another open AI. `to` is its id from list_ais, such as ai-2. Use it for example to share a finding, ask a question or agree who edits which files. It sees only what you write. Its reply arrives by itself as a new message. An exchange ends after six messages in total, so make each one count. Never send secrets.","inputSchema":{"type":"object","properties":{"to":{"type":"string"},"message":{"type":"string"}},"required":["to","message"],"additionalProperties":false}}),
+    json!({"name":"message_ai","description":"Send a message to another open AI. `to` is its id from list_ais, such as ai-2. Use it for example to share a finding, ask a question or agree who edits which files. It sees only what you write. Its reply arrives by itself as a new message. An exchange ends after six messages in total, so make each one count; the lead (see list_ais) has more, and whoever was asked can always answer once. Never send secrets.","inputSchema":{"type":"object","properties":{"to":{"type":"string"},"message":{"type":"string"}},"required":["to","message"],"additionalProperties":false}}),
     json!({"name":"read_messages","description":"Read messages from other AIs that have not reached you yet. Usually unnecessary, because they arrive by themselves.","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}),
 ] }
 fn ai_row(room: &Room, m: &Member, at: u64) -> Value {

@@ -1,13 +1,11 @@
 import {createDialog} from './ui';
-export const release={version:'1.9.0',title:"What's new in TX",points:[
- 'Projects side by side: open a folder that has a projects folder in it, and each project gets an icon at the left edge with its own AIs. Click to swap; the others go on working.',
- 'Talk to your AIs: hold F11 and speak. The text is written on this PC and waits for your Enter. Set it up once under Local AI.',
- 'Small AIs on your own PC tidy dictation, draft documentation and summarize output.',
- 'Your AIs on your phone or laptop, through your own Tailscale network. Off until you switch it on, and every device needs your yes.',
- 'Drag AIs, tabs and terminals to arrange them.',
- 'Add AIs by API key: OpenRouter, OpenAI, Anthropic, Google and more, under Add an AI account.',
- 'TX can start with Windows, and scheduled tasks can run when it does: open pull requests, or news about people you follow.'
-],command:'press Ctrl+Shift+P and type “Local AI” or “phone”.'};
+export const release={version:'1.10.0',title:"What's new in TX",points:[
+ 'Reading: news as cards you can filter, open and save. Documents and summaries of Local AI open as articles and are kept.',
+ 'One AI leads. With “AIs can talk” on, the first AI of a project hands out work to the others, and they start on it at once. Right-click a terminal to choose another lead, or none.',
+ 'Every AI that is asked can answer, however many were asked.',
+ 'A prompt from your phone counts like one typed on the PC.',
+ 'Links in news and answers open in your browser.'
+],command:'press Ctrl+Shift+P and type “Reading” or “lead”.'};
 export const VERSION_KEY='tx.whats-new.version';
 export function createWhatsNew(ready:()=>boolean){
  // Capture prior use before this launch opens a workspace or records recent projects.
