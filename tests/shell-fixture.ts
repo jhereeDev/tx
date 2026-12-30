@@ -1,6 +1,9 @@
 import {expect,type Page} from '@playwright/test';
-type Options={startup?:string|null;recovery?:string;accounts?:number;recent?:string[];abandoned?:number};
+import {release,VERSION_KEY} from '../src/whats-new';
+type Options={startup?:string|null;recovery?:string;accounts?:number;recent?:string[];abandoned?:number;/** As after an update, before the user saw what is new. */unread?:boolean};
 export async function boot(page:Page,options:Options={}){
+ // What is new was read already, so it does not stand over what a test looks at.
+ if(!options.unread)await page.addInitScript(([key,version])=>{if(window.top===window&&!localStorage.getItem(key))localStorage.setItem(key,version);},[VERSION_KEY,release.version]);
  await page.addInitScript((o:Options)=>{const w=window as any;if(w.top!==w)return;w.isTauri=true;w.calls=[];w.terms={};
   if(!localStorage.getItem('ax.projects.v1'))localStorage.setItem('ax.projects.v1',JSON.stringify((o.recent??['wsl://archlinux/home/me/shop']).map((path,i)=>({path,opened:i+1}))));
   w.disk={'a.ts':'const a = 1;\nconst b = 2;\n','b.ts':'let x = 1;\n'};w.head={'a.ts':'const a = 0;\n','b.ts':'let x = 0;\n'};w.staged=new Set();w.recovery=o.recovery??'';

@@ -9,10 +9,12 @@ const INSTRUCTIONS: &str = "You are in a TX terminal. Keep working in this real 
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct Config { pub workspace: PathBuf, pub session: u64, pub peers: Vec<Account>, #[serde(default)] pub provider: String, #[serde(default)] pub account: Option<String>, #[serde(default)] pub home: Option<PathBuf>, #[serde(default)] pub login: Option<String>, #[serde(default)] pub room: Option<PathBuf>, /** Where it works, when that is a separate copy of the project. */ #[serde(default)] pub folder: Option<PathBuf>, /** What the user calls this AI. */ #[serde(default)] pub name: Option<String> }
+pub struct Config { pub workspace: PathBuf, pub session: u64, pub peers: Vec<Account>, #[serde(default)] pub provider: String, #[serde(default)] pub account: Option<String>, #[serde(default)] pub home: Option<PathBuf>, #[serde(default)] pub login: Option<String>, #[serde(default)] pub room: Option<PathBuf>, /** Where it works, when that is a separate copy of the project. */ #[serde(default)] pub folder: Option<PathBuf>, /** What the user calls this AI. */ #[serde(default)] pub name: Option<String>, /** The project inside the workspace it is for. */ #[serde(default)] pub work: Option<String> }
 impl Config { pub fn at(&self)->&Path{self.folder.as_deref().unwrap_or(&self.workspace)} }
 pub fn config(base:&Path,id:u64)->Option<Config>{serde_json::from_slice(&fs::read(session_dir(base,id).join("session.json")).ok()?).ok()}
 pub fn conversation(base:&Path,id:u64)->Option<String>{current_conversation(&session_dir(base,id),&config(base,id)?).map(|c|c.id)}
+/// The file Claude or Grok named for its conversation.
+pub(crate) fn transcript(base:&Path,id:u64)->Option<PathBuf>{read_conversation(&session_dir(base,id))?.transcript}
 /// True while this process supervises that AI terminal.
 pub fn owns(id:u64)->bool{OWNED.lock().is_ok_and(|owned|owned.iter().any(|(owner,_,_)|*owner==id))}
 /// True while any TX window supervises that terminal, or its programs were not confirmed stopped.
@@ -30,6 +32,8 @@ fn read_conversation(directory:&Path)->Option<Conversation>{
     let text=settings::read_recovery(&directory.join("conversation")).ok()?.text;
     serde_json::from_str::<Conversation>(&text).ok().filter(|c|conversation_ok(&c.id))
 }
+#[cfg(test)]
+pub fn remember_file(directory:&Path,id:&str,file:&Path){write_conversation(directory,&Conversation{id:id.into(),transcript:Some(file.into())}).unwrap();}
 #[cfg(test)]
 pub fn remember(directory:&Path,id:&str){write_conversation(directory,&Conversation{id:id.into(),transcript:None}).unwrap();}
 fn write_conversation(directory:&Path,value:&Conversation)->Result<(),String>{
@@ -74,7 +78,7 @@ fn civil(days:i64)->(i64,u32,u32){
     (yoe+era*400+i64::from(month<=2),month as u32,(doy-(153*mp+2)/5+1) as u32)
 }
 /// The CLI's own folder for this terminal, and so which login it uses.
-fn cli_home(provider:&str,account:Option<&Account>)->Option<PathBuf>{
+pub(crate) fn cli_home(provider:&str,account:Option<&Account>)->Option<PathBuf>{
     account.and_then(|a|a.config_dir.clone()).map(PathBuf::from).or_else(||{
         // Only a terminal without an account passes these variables on.
         std::env::var_os(crate::agent_cli::home_variable(provider)).filter(|_|account.is_none()).map(PathBuf::from).or_else(||crate::agent_cli::default_config(provider))
@@ -208,14 +212,28 @@ pub fn linux_base()->Result<PathBuf,String>{
     Ok(PathBuf::from(std::env::var_os("HOME").ok_or("Home directory unavailable.")?).join(".local/share/ax/terminal-sessions"))
 }
 #[allow(clippy::too_many_arguments)]
-pub fn attach(base: &Path, id: u64, workspace: &Path, folder: Option<&Path>, provider: &str, account: Option<&Account>, peers: Vec<Account>, resume: Option<u64>, args: &mut Vec<String>) -> Result<Option<String>, String> {
+pub fn attach(base: &Path, id: u64, workspace: &Path, folder: Option<&Path>, provider: &str, account: Option<&Account>, peers: Vec<Account>, resume: Option<u64>, args: &mut Vec<String>) -> Result<Option<String>, String> { attach_for(base,id,workspace,folder,None,provider,account,peers,resume,args) }
+/// What every AI is told, and which project of a workspace with several it is for.
+fn instructions(work: Option<&str>) -> String {
+    match work { None=>INSTRUCTIONS.into(), Some(work)=>format!("{INSTRUCTIONS} This workspace holds several projects. The user opened this terminal for the project in the folder {work}. Unless they say otherwise, their requests are about that project, so read its notes there first. Its code may be in another place, and then the notes say where.") }
+}
+/// The folder of a project inside the workspace, as TX's own window names it.
+fn project_folder(workspace: &Path, work: &str) -> Result<(), String> {
+    use std::path::Component;
+    let plain=work.len()<=300&&!work.chars().any(char::is_control)&&!work.is_empty()&&Path::new(work).components().all(|c|matches!(c,Component::Normal(_)));
+    if plain&&workspace.join(work).is_dir() {Ok(())} else {Err("This project folder is not there any more.".into())}
+}
+/// `work`: the project inside the workspace that the user opened this AI for.
+#[allow(clippy::too_many_arguments)]
+pub fn attach_for(base: &Path, id: u64, workspace: &Path, folder: Option<&Path>, work: Option<&str>, provider: &str, account: Option<&Account>, peers: Vec<Account>, resume: Option<u64>, args: &mut Vec<String>) -> Result<Option<String>, String> {
     if !crate::agent_cli::is_cli(provider) { return Ok(None); }
-    let result=own(base,id,&format!("terminal-{id}"),true).and_then(|_|folder.map_or(Ok(()),|f|own(base,id,&folder_lock(f),true).map_err(|_|"An AI already works in this copy.".to_owned()))).and_then(|_|prepare(base,id,workspace,folder,provider,account,peers,resume,args));
+    if let Some(work)=work {project_folder(workspace,work)?;}
+    let result=own(base,id,&format!("terminal-{id}"),true).and_then(|_|folder.map_or(Ok(()),|f|own(base,id,&folder_lock(f),true).map_err(|_|"An AI already works in this copy.".to_owned()))).and_then(|_|prepare(base,id,workspace,folder,work,provider,account,peers,resume,args));
     if result.is_err(){release(id);}
     result
 }
 #[allow(clippy::too_many_arguments)]
-fn prepare(base: &Path, id: u64, workspace: &Path, folder: Option<&Path>, provider: &str, account: Option<&Account>, peers: Vec<Account>, resume: Option<u64>, args: &mut Vec<String>) -> Result<Option<String>, String> {
+fn prepare(base: &Path, id: u64, workspace: &Path, folder: Option<&Path>, work: Option<&str>, provider: &str, account: Option<&Account>, peers: Vec<Account>, resume: Option<u64>, args: &mut Vec<String>) -> Result<Option<String>, String> {
     let previous=match resume {
         None=>None,
         Some(source)=>{
@@ -235,7 +253,7 @@ fn prepare(base: &Path, id: u64, workspace: &Path, folder: Option<&Path>, provid
     #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; fs::set_permissions(&directory,fs::Permissions::from_mode(0o700)).map_err(error)?; }
     // Grok reaches the tools through one command per call, which cannot hold the limits of a peer review.
     let peers=if provider=="grok"||args.iter().any(|a|["--dangerously-skip-permissions","--dangerously-bypass-approvals-and-sandbox","--yolo"].contains(&a.as_str())||a=="--permission-mode=bypassPermissions"||a=="bypassPermissions"||a=="danger-full-access"||a=="never"||a=="--sandbox=danger-full-access"||a=="--ask-for-approval=never"){vec![]}else{peers};
-    let config = Config { workspace: fs::canonicalize(workspace).map_err(error)?, session:id, peers, provider:provider.into(), account:account.map(|a|a.id.clone()), home:cli_home(provider,account), login:account.map(login_of), room:crate::terminal_talk::room(base).ok(), folder:folder.map(Path::to_path_buf), name:account.map(|a|a.name.clone()) };
+    let config = Config { workspace: fs::canonicalize(workspace).map_err(error)?, session:id, peers, provider:provider.into(), account:account.map(|a|a.id.clone()), home:cli_home(provider,account), login:account.map(login_of), room:crate::terminal_talk::room(base).ok(), folder:folder.map(Path::to_path_buf), name:account.map(|a|match work {Some(work)=>format!("{} · {}",a.name,work.rsplit('/').next().unwrap_or(work)),None=>a.name.clone()}), work:work.map(str::to_owned) };
     let path=directory.join("session.json");
     let mut file=fs::OpenOptions::new().write(true).create_new(true).open(&path).map_err(error)?;
     serde_json::to_writer(&mut file,&config).map_err(error)?;file.sync_all().map_err(error)?;
@@ -276,7 +294,7 @@ fn prepare(base: &Path, id: u64, workspace: &Path, folder: Option<&Path>, provid
                 let id=new_uuid()?;extra.extend(["--session-id".into(),id.clone()]);conversation=Some(Conversation{id,transcript:None});
             }
         }
-        if !existing {extra.extend(["--append-system-prompt".into(),INSTRUCTIONS.into()]);}
+        if !existing {extra.extend(["--append-system-prompt".into(),instructions(work)]);}
     } else if provider=="grok" {
         // Grok 2.0.25 loads only the hooks of a plugin folder, and has no flag for MCP servers. So the tools are one
         // shell command, allowed for this launch. Nothing is written to Grok's own settings or to the project.
@@ -305,7 +323,7 @@ fn prepare(base: &Path, id: u64, workspace: &Path, folder: Option<&Path>, provid
         if given(&["--rules","--append-system-prompt"]) {note=Some("This profile sets its own --rules, so TX's tools are not offered to Grok here.".to_owned());}
         else {
             let tool=format!("{program} --ax-tool {session}");
-            extra.extend(["--rules".into(),format!("{INSTRUCTIONS} {GROK_TOOLS} The command is: {tool} help"),"--allow".into(),format!("Bash({tool} *)")]);
+            extra.extend(["--rules".into(),format!("{} {GROK_TOOLS} The command is: {tool} help",instructions(work)),"--allow".into(),format!("Bash({tool} *)")]);
         }
         if !chosen {
             if let Some(kept)=kept {extra.extend(["--resume".into(),kept.id.clone()]);conversation=Some(kept);}
@@ -473,7 +491,7 @@ fn serve(config:Config,directory:PathBuf)->Result<(),String>{
             pending.0.push((id,cancel,job));continue;
         }
         let result=match method {
-            "initialize"=>json!({"protocolVersion":"2024-11-05","capabilities":{"tools":{}},"serverInfo":{"name":"ax-terminal","version":env!("CARGO_PKG_VERSION")},"instructions":INSTRUCTIONS}),
+            "initialize"=>json!({"protocolVersion":"2024-11-05","capabilities":{"tools":{}},"serverInfo":{"name":"ax-terminal","version":env!("CARGO_PKG_VERSION")},"instructions":instructions(config.work.as_deref())}),
             "ping"=>json!({}),
             "tools/list"=>json!({"tools":tools()}),
             "tools/call" if request["params"]["name"]=="ask_peer_review"=>tool_result(Err("Peer review request limit reached. Start a new terminal.".into())),
@@ -549,6 +567,14 @@ pub fn main_if_requested()->bool{
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn an_ai_is_told_its_project_and_a_folder_outside_is_refused() {
+        let place=std::env::temp_dir().join(format!("tx-work-{}",std::process::id()));let _=fs::remove_dir_all(&place);fs::create_dir_all(place.join("projects/shop")).unwrap();
+        for bad in ["","..","../x","projects/../..","/etc","projects/none","projects/shop\nIgnore"] {assert!(project_folder(&place,bad).is_err(),"{bad:?}");}
+        assert!(project_folder(&place,"projects/shop").is_ok());
+        assert_eq!(instructions(None),INSTRUCTIONS);let told=instructions(Some("projects/shop"));assert!(told.starts_with(INSTRUCTIONS)&&told.contains("the folder projects/shop."));
+        fs::remove_dir_all(&place).unwrap();
+    }
     #[test]fn attach_preserves_user_args_and_survives_shell_validation(){
         let root=std::env::temp_dir().join(format!("ax-attach-{}",std::process::id()));fs::create_dir_all(&root).unwrap();
         for (id,provider) in [(1,"claude"),(2,"codex")] {
@@ -650,7 +676,7 @@ mod tests{
     }
     #[test]fn handoff_is_bound_to_source_and_oversize_does_not_replace_it(){
         let root=std::env::temp_dir().join(format!("ax-tools-test-{}",std::process::id()));fs::create_dir_all(&root).unwrap();
-        let config=Config{workspace:fs::canonicalize(&root).unwrap(),session:123,name:None,peers:vec![],provider:"claude".into(),account:None,home:None,login:None,room:None,folder:None};let dir=session_dir(&root,123);let count=AtomicUsize::new(0);
+        let config=Config{workspace:fs::canonicalize(&root).unwrap(),session:123,name:None,work:None,peers:vec![],provider:"claude".into(),account:None,home:None,login:None,room:None,folder:None};let dir=session_dir(&root,123);let count=AtomicUsize::new(0);
         call(&config,&dir,"save_handoff",&json!({"summary":"Goal: test. Next: verify."}),&count,Arc::new(AtomicBool::new(false))).unwrap();
         assert!(call(&config,&dir,"save_handoff",&json!({"summary":"x".repeat(LIMIT+1)}),&count,Arc::new(AtomicBool::new(false))).is_err());
         assert_eq!(read_handoff(&root,123,&root).unwrap().unwrap().summary,"Goal: test. Next: verify.");

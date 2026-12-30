@@ -1,7 +1,7 @@
 [package]
 autobins = false
 name = "lean-ide"
-version = "1.8.0"
+version = "1.9.0"
 description = "A Windows coding workspace for real AI CLI terminals"
 license = "MIT"
 repository = "https://github.com/jhereeDev/tx"
@@ -36,6 +36,11 @@ url = "2"
 sha2 = "0.10"
 fs2 = "0.4"
 getrandom = "0.3"
+# The versions reqwest already uses.
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
+http-body-util = "0.1"
+tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "net", "time", "sync"] }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
 tauri = { version = "2", optional = true , features = ["tray-icon", "unstable"] }
 tauri-plugin-dialog = { version = "2", optional = true }

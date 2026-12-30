@@ -53,7 +53,8 @@ impl Plan {
 }
 /// Every prompt has a number of its own. An answer to an earlier plan or try, or to one that was stopped, does not count.
 fn ticket(sent: &Option<Sent>, args: &Value) -> bool { sent.as_ref().is_some_and(|s| Some(s.token) == args["ticket"].as_u64()) }
-fn key(n: usize) -> String { char::from(b'A' + n as u8).to_string() }
+/// A to Z, then A2, B2 and so on.
+fn key(n: usize) -> String { let letter = char::from(b'A' + (n % 26) as u8); if n < 26 { letter.to_string() } else { format!("{letter}{}", n / 26 + 1) } }
 fn with<T>(base: &Path, workspace: &Path, change: impl FnOnce(&mut Plan) -> Result<T, String>) -> Result<T, String> {
     let directory = board::place(base, workspace).join("plan");
     fs::create_dir_all(&directory).map_err(error)?;
@@ -188,7 +189,7 @@ pub fn user(base: &Path, workspace: &Path, action: &str, given: &Value) -> Resul
                 let goal = clean(given["goal"].as_str().unwrap_or(""), 4000, "goal")?;
                 if goal.is_empty() { return Err("Write what the plan should reach.".into()); }
                 let ids: Vec<u64> = serde_json::from_value(given["ais"].clone()).map_err(|_| "Missing AIs.")?;
-                let crew = ids.into_iter().take(16).map(find).collect::<Result<Vec<_>, _>>()?;
+                let crew = ids.into_iter().take(crate::terminal::ALL_PROJECTS).map(find).collect::<Result<Vec<_>, _>>()?;
                 let place = crew.iter().find(|o| Some(o.session) == given["lead"].as_u64()).ok_or("Choose the AI that leads.")?.copy.clone();
                 // Work in another copy of the project would not be there for the next step.
                 let crew: Vec<Owner> = crew.into_iter().filter(|o| o.copy == place).collect();
@@ -317,6 +318,11 @@ mod tests {
         fn send(&self) -> Value { let v = self.act("take", json!({})).unwrap(); self.ticket.set(v["send"]["token"].as_u64().unwrap()); assert!(v["send"]["text"].as_str().unwrap().contains(&format!("ticket {}", self.ticket.get()))); self.user("sent", json!({"token": v["send"]["token"], "ok": true})).unwrap(); v["send"].clone() }
     }
 
+    #[test]
+    fn every_ai_of_a_full_window_has_a_name_of_its_own_in_a_plan() {
+        let all: std::collections::HashSet<_> = (0..crate::terminal::ALL_PROJECTS).map(key).collect(); assert_eq!(all.len(), crate::terminal::ALL_PROJECTS);
+        assert_eq!((key(0), key(25), key(26), key(31)), ("A".into(), "Z".into(), "A2".into(), "F2".into())); assert!(all.iter().all(|k| k.chars().all(|c| c.is_ascii_alphanumeric())));
+    }
     #[test]
     fn nothing_starts_before_the_user_approves_what_they_saw() {
         let r = Room::running(7301);

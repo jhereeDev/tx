@@ -171,11 +171,23 @@ pub fn tools() -> Vec<Value> { vec![
 pub fn call(base: &Path, config: &Config, name: &str, args: &Value) -> Result<String, String> {
     let me = owner(config);
     let plan = if name == "team_board" { crate::terminal_plan::brief(base, &config.workspace) } else { None };
+    let at = now();
+    let known = if name == "team_board" {
+        let sessions = with(base, &config.workspace, |board| {
+            let mut ids: Vec<_> = board.tasks.iter().filter(|t| t.state != State::Done).filter_map(|t| t.owner.as_ref().map(|o| o.session)).collect();
+            ids.sort_unstable(); ids.dedup();
+            Ok(ids.into_iter().filter_map(|id| bridge::config(base, id).filter(|c| c.workspace == config.workspace).map(|c| (id, c))).collect::<Vec<_>>())
+        })?;
+        terminal_usage::known(base, &sessions, at)
+    } else { vec![] };
     with(base, &config.workspace, |board| match name {
         "team_board" => {
             let show = |t: &Task| {
                 let mut v = json!({"id": t.id, "title": t.title, "state": t.state, "files": t.files, "note": t.note, "from": if t.by_user { "the user" } else { "an AI" }});
                 if let Some(o) = &t.owner { v["owner"] = if o.session == me.session { json!("you") } else { json!(o.name) }; if o.session != me.session && !bridge::running(base, o.session) { v["owner_closed"] = json!("Its terminal is closed. Only the user can give this task to another AI."); } if o.copy.is_some() { v["in_separate_copy"] = json!(true); } }
+                if t.state != State::Done { if let Some(until) = t.owner.as_ref().and_then(|o| owner_limit(&known, o.session, at)) {
+                    v["owner_limit"] = json!({"status":"usage limit reached", "resets_at":until, "resets_in_minutes":(until-at).div_ceil(60)});
+                } }
                 if t.taken.contains(&me.session) && t.owner.as_ref().is_none_or(|o| o.session != me.session) { v["was_yours"] = json!(TAKEN); }
                 v
             };
@@ -249,7 +261,13 @@ pub fn user(base: &Path, workspace: &Path, given: &Value) -> Result<Value, Strin
     let action = given["action"].as_str().unwrap_or("view");
     if let Some(plan) = action.strip_prefix("plan-") { return crate::terminal_plan::user(base, &workspace, plan, given); }
     let to = match given["session"].as_u64() { Some(id) => Some(bridge::config(base, id).filter(|c| c.workspace == workspace).map(|c| owner(&c)).ok_or("That AI is no longer open in this project.")?), None => None };
-    let ais: Vec<_> = given["ais"].as_array().into_iter().flatten().take(16).filter_map(Value::as_u64).filter(|id| bridge::owns(*id)).filter_map(|id| Some((id, bridge::config(base, id).filter(|c| c.workspace == workspace)?))).collect();
+    let mut ais: Vec<_> = given["ais"].as_array().into_iter().flatten().take(crate::terminal::ALL_PROJECTS).filter_map(Value::as_u64).filter(|id| bridge::owns(*id)).filter_map(|id| Some((id, bridge::config(base, id).filter(|c| c.workspace == workspace)?))).collect();
+    if place(base, &workspace).is_dir() {
+        let owners = with(base, &workspace, |board| Ok(board.tasks.iter().filter(|t| t.state != State::Done).filter_map(|t| t.owner.as_ref().map(|o| o.session)).collect::<Vec<_>>()))?;
+        for id in owners { if !ais.iter().any(|(seen, _)| *seen == id) {
+            if let Some(c) = bridge::config(base, id).filter(|c| c.workspace == workspace) { ais.push((id,c)); }
+        } }
+    }
     let known = terminal_usage::known(base, &ais, now());
     if action == "view" && !place(base, &workspace).is_dir() { return Ok(view(base, &Board::default(), &known)); }
     if let ("hand", Some(from), Some(to)) = (action, given["from"].as_u64(), &to) { crate::terminal_plan::hand(base, &workspace, from, to)?; }
@@ -294,10 +312,13 @@ pub fn user(base: &Path, workspace: &Path, given: &Value) -> Result<Value, Strin
     }
     Ok(shown)
 }
+fn owner_limit(known: &[Known], session: u64, at: u64) -> Option<u64> {
+    known.iter().find(|k| k.id == session).and_then(|k| k.until).filter(|until| *until > at)
+}
 fn view(base: &Path, board: &Board, known: &[Known]) -> Value {
     let open = |id: u64| bridge::running(base, id);
     json!({"goal": board.goal, "near": near(known, &board.warned, now()), "tasks": board.tasks.iter().map(|t| json!({"id": t.id, "title": t.title, "state": t.state, "files": t.files, "note": t.note, "byUser": t.by_user, "changed": t.changed, "rev": t.rev,
-            "owner": t.owner.as_ref().map(|o| json!({"session": o.session, "name": o.name, "open": open(o.session), "copy": o.copy.is_some()})), "clashes": board.clashes(t.id).into_iter().map(|(file, task)| json!({"file": file, "task": task})).collect::<Vec<_>>()})).collect::<Vec<_>>(),
+            "owner": t.owner.as_ref().map(|o| json!({"session": o.session, "name": o.name, "open": open(o.session), "copy": o.copy.is_some(), "limit_until": if t.state == State::Done { None } else { owner_limit(known, o.session, now()) }})), "clashes": board.clashes(t.id).into_iter().map(|(file, task)| json!({"file": file, "task": task})).collect::<Vec<_>>()})).collect::<Vec<_>>(),
         "questions": board.questions.iter().map(|q| json!({"id": q.id, "session": q.session, "name": q.name, "open": open(q.session), "task": q.task, "text": q.text, "at": q.at, "answer": q.answer, "answered": q.answered})).collect::<Vec<_>>()})
 }
 
@@ -308,6 +329,34 @@ mod tests {
     impl Temp { fn new() -> Self { let p = std::env::temp_dir().join(format!("tx-board-{}", bridge::new_uuid().unwrap())); fs::create_dir(&p).unwrap(); Self(fs::canonicalize(p).unwrap()) } }
     impl Drop for Temp { fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); } }
     fn config(workspace: &Path, session: u64, name: &str) -> Config { serde_json::from_value(json!({"workspace": workspace, "session": session, "peers": [], "provider": "codex", "name": name})).unwrap() }
+    #[test]
+    fn task_owner_limit_is_visible_until_reset_but_not_on_done_tasks() {
+        let dir=Temp::new(); let who=config(&dir.0,7901,"Limited AI");
+        let mut board=Board::default(); let id=board.add("Finish work".into(),false).unwrap();
+        board.task(id).unwrap().owner=Some(owner(&who));
+        let at=now();
+        let mut known=vec![Known{id:7901,login:"fake".into(),windows:vec![],until:Some(at+3600),cut:None}];
+        assert_eq!(view(&dir.0,&board,&known)["tasks"][0]["owner"]["limit_until"],at+3600);
+        assert!(owner_limit(&known,7902,at).is_none());
+        known[0].until=Some(at-1);
+        assert!(view(&dir.0,&board,&known)["tasks"][0]["owner"]["limit_until"].is_null());
+        known[0].until=Some(at+3600); board.task(id).unwrap().state=State::Done;
+        assert!(view(&dir.0,&board,&known)["tasks"][0]["owner"]["limit_until"].is_null());
+    }
+    #[test]
+    fn tool_and_user_views_read_the_owner_even_outside_the_current_window() {
+        let dir=Temp::new(); let base=dir.0.join("data"); let until=now()+3600;
+        let mut who=config(&dir.0,7903,"Other window"); who.provider="claude".into(); who.home=Some(dir.0.join("home"));
+        let session=bridge::session_dir(&base,who.session); fs::create_dir_all(&session).unwrap();
+        fs::write(session.join("session.json"),serde_json::to_vec(&who).unwrap()).unwrap();
+        let reading=json!({"rate_limits":{"five_hour":{"used_percentage":100.0,"resets_at":until}}}).to_string();
+        terminal_usage::record(&session,reading.as_bytes(),now()).unwrap();
+        say(&base,&who,"update_task",json!({"title":"Other window's task","state":"doing"})).unwrap();
+        let viewer=config(&dir.0,7904,"Viewer");
+        let tool=say(&base,&viewer,"team_board",json!({})).unwrap();
+        assert_eq!(tool["open"][0]["owner_limit"]["resets_at"],until);
+        assert_eq!(user(&base,&dir.0,&json!({"ais":[]})).unwrap()["tasks"][0]["owner"]["limit_until"],until);
+    }
     fn say(base: &Path, who: &Config, name: &str, args: Value) -> Result<Value, String> { call(base, who, name, &args).map(|t| serde_json::from_str(&t).unwrap_or(json!(t))) }
     #[test]
     fn one_owner_per_task_and_no_silent_takeover() {

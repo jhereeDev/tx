@@ -34,3 +34,48 @@ test('an answer that is just starting is stopped when the project closes',async(
  await palette(page,'Ask several');await page.locator('#ask-question').fill('Slow');await page.locator('#asks-go').click();await page.waitForTimeout(100);await page.evaluate(()=>document.getElementById('close-project')!.click());
  await expect.poll(async()=>(await calls(page,'asks')).map((a:any)=>a.given.action).filter(Boolean)).toEqual(['ask','stop']);
 });
+
+// Only the new result fields are supplied here; no provider or real scheduler runs in the browser.
+async function taskFixture(page:Page){
+ await page.evaluate(async()=>{const w=window as any,i=w.__TAURI_INTERNALS__,old=i.invoke.bind(i);
+  await old('agent_accounts_save',{account:{id:'g1',name:'Grok One',provider:'grok',runtime:'native',model:'',authMode:'cli-isolated',permissions:'bypass'}});
+  w.started=Math.floor(Date.now()/60000)*60;
+  i.invoke=async(c:string,a:any)=>{
+   if(c!=='asks')return old(c,a);const g=a.given,p=w.asks?.plans.find((p:any)=>p.id===g.id);
+   if(g.action==='due'&&p?.at_start){w.calls.push({c,a});p.start_slot=w.started;
+    if(!p.last_start||w.started-p.last_start>=14400){p.last_start=w.started;w.asks.runs.push({id:90+w.asks.runs.length,plan:p.id,title:p.title,prompt:p.prompt,at:w.started,slot:g.slot,seen:false,answers:[{account:p.account,name:p.name,provider:'claude',state:'done',text:'Startup result',note:'',ended:w.started}]});}
+    return structuredClone({...w.asks,started:w.started});
+   }
+   const v=await old(c,a);if(g.action==='plan'){const p=w.asks.plans.find((p:any)=>p.id===(g.id||w.askId));Object.assign(p,{at_start:g.at_start,kind:g.kind,people:g.people,start_slot:w.started,last_start:0});}
+   return v?.runs?structuredClone({...w.asks,started:w.started}):v;
+  };
+ });
+}
+test('both presets fill the form without running, and News exposes Grok',async({page})=>{
+ await opened(page,{accounts:1});await taskFixture(page);await palette(page,'Scheduled tasks');const d=page.locator('#plans-dialog');
+ await d.getByRole('button',{name:'News (Grok)',exact:true}).click();await expect(d.locator('#plan-account')).toHaveValue('g1');
+ await expect(d.locator('#plan-people')).toHaveValue('Elon Musk, Sam Altman, Dario Amodei, xAI, OpenAI, Anthropic');
+ await d.locator('#plan-people').fill('OpenAI, xAI');
+ expect(await d.locator('#plan-prompt').inputValue()).toContain('last day about OpenAI, xAI');
+ await expect(d).toContainText("Grok's own connected servers may start with it, but this run cannot use them.");
+ expect(await asked(page,'plan')).toHaveLength(0);expect(await asked(page,'now')).toHaveLength(0);
+ await d.getByRole('button',{name:'Pull requests and updates',exact:true}).click();await expect(d.locator('#plan-title')).toHaveValue('Pull requests and updates');await expect(d.locator('#plan-people')).toBeHidden();
+ expect(await d.locator('#plan-prompt').inputValue()).toContain('repository facts supplied by TX');expect(await asked(page,'plan')).toHaveLength(0);
+ await d.getByRole('button',{name:'Add scheduled task'}).click();expect((await asked(page,'plan')).at(-1).kind).toBe('pull_requests');
+});
+test('startup slot runs once, skips a restart within four hours, and permits a later start',async({page})=>{
+ await page.clock.install({time:new Date(2026,11,28,8,0)});await opened(page,{accounts:1});await taskFixture(page);await palette(page,'Scheduled tasks');const d=page.locator('#plans-dialog');
+ await d.locator('#plan-title').fill('Startup');await d.locator('#plan-prompt').fill('Look');await d.locator('#plan-repeat').selectOption('start');await expect(d.locator('#plan-time')).toBeHidden();
+ await d.getByRole('button',{name:'Add scheduled task'}).click();expect((await asked(page,'plan')).at(-1).at_start).toBe(true);await expect(d).toContainText('When TX starts');await page.locator('#plans-close').click();
+ await page.clock.runFor(3000);expect(await asked(page,'due')).toHaveLength(0);
+ await page.evaluate(()=>{(window as any).started+=60;});await page.clock.runFor(21000);expect(await asked(page,'due')).toHaveLength(1);expect((await asked(page,'due'))[0].slot).toBe('2026-12-28 08:01');
+ await page.clock.runFor(60000);expect(await asked(page,'due')).toHaveLength(1);
+ await page.evaluate(()=>{(window as any).started+=3600;});await page.clock.runFor(21000);expect(await page.evaluate(()=>(window as any).asks.runs.length)).toBe(1);
+ await page.clock.runFor(4*3600*1000);expect(await page.evaluate(()=>(window as any).asks.runs.length)).toBe(1);
+ await page.evaluate(()=>{(window as any).started+=14400;});await page.clock.runFor(21000);expect(await page.evaluate(()=>(window as any).asks.runs.length)).toBe(2);
+});
+test('a failed Grok run is shown as failed and never sent to a terminal',async({page})=>{
+ await opened(page,{accounts:1});await taskFixture(page);await palette(page,'Ask several');const d=page.locator('#asks-dialog');await d.getByLabel('Claude One').uncheck();await d.getByLabel('Grok One').check();await d.locator('#ask-question').fill('News?');await d.locator('#asks-go').click();
+ await page.evaluate(()=>{const a=(window as any).asks.runs[0].answers[0];Object.assign(a,{state:'failed',text:'',note:'Grok could not finish this web task.'});});
+ await expect(d.locator('[data-state="failed"]')).toContainText('Grok could not finish this web task.');expect(await calls(page,'terminal_write')).toHaveLength(0);
+});

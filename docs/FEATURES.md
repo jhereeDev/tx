@@ -63,12 +63,19 @@ Viewers: `#preview-file`, View > `#viewer-only`, or explorer `entry-viewer`; ins
 Traps: one editor view serves multiple buffers; tab elements are rebuilt. Diff and normal tabs can share a path. Save conflicts open `#compare-dialog` (`#compare-save`, `#compare-reload`, `#compare-close`, `#compare-error`). Static file preview is different from the development-site preview.
 Evidence: `src/main.ts`, `src/source-view.ts`, `src/preview.ts`, `src/pdf-view.ts`; `tests/editing.spec.ts`, `tests/review.spec.ts`, `tests/context-menu.spec.ts`, `tests/pdf-view.spec.ts`.
 
+## Projects of a workspace
+
+Reach: `#group-rail` at the edge, when the open folder has folders in `projects/` or one was added.
+Drive: `.rail-item[data-group]` shows a project (empty: the whole workspace); `#group-new` adds a folder; `#group-start` opens the menu for a new session; right-click for `group-icon` and `group-hide`; drag to arrange. `.ai-fold` unfolds earlier handoffs, `.ai-handoff` opens one.
+Check: `[aria-current]`, `[data-state]` (`open`, `working`, `waiting`, `finished`; none without terminals), `#group-head`, visible `.terminal-pane` and `.ai-row`. Hidden panes belong to other projects and go on running.
+Traps: new terminals belong to the project on the screen. AIs start in the workspace and are told their project; a shell starts in its folder. The limit of terminals counts for each project, 32 for all. One account can work in several projects.
+
 ## Terminals, launch and grid
 
 What: run shells and AI CLIs, alone or in a visible group.
 Reach: click `#profile-menu` (New terminal) and pick an AI or a shell, which opens at once; F10 / `#launch-ais` launches chosen AIs. Terminal > `#launch-choose` chooses the launch set. Ctrl+J shows/hides the panel.
 Drive: `#terminal-tabs [data-terminal="<id>"]` selects a session; `.terminal-pane` contains `.terminal-instance`, `.pane-status` and `.xterm-helper-textarea`. Scope by the intended pane, focus its input, then send keys. `#stop-terminal` stops the active session; a tab's `Close terminal <name>` button removes it.
-Arrange: Terminal menu `#grid-terminal`, `#split-terminal`, `#stack-terminal`. Check `#terminal[data-split]` (`grid`, `columns`, `rows`, `none`), visible panes and their bounds. F6 zooms; `#maximize-terminals` maximizes the area; `#hide-terminal` only hides it. F8 cycles AIs, favoring one waiting for input. F4 launches Lazygit if installed.
+Arrange: Terminal menu `#grid-terminal`, `#split-terminal`, `#stack-terminal`. Check `#terminal[data-split]` (`grid`, `columns`, `rows`, `none`), visible panes and their bounds. F6 zooms; `#maximize-terminals` maximizes the area; `#hide-terminal` only hides it. F8 cycles AIs, favoring one waiting for input. F4 launches Lazygit if installed. Drag a pane by its title onto another to swap them, drag tabs, or drag rows of `#ai-list` (`.ai-row`; Alt+Up/Down on a focused row). List, tabs and panes share one order, which is reopened. `[data-drop]` marks the target, Escape cancels.
 Find: Ctrl+F in a terminal, its menu `terminal-find` or the palette opens `.terminal-find` in that pane; Enter goes to the older match, Shift+Enter to the newer one, Escape closes. It searches what the terminal still holds, and Ctrl+F no longer reaches the program.
 Menu: right-click terminal/tab; `terminal-new`, `terminal-split`, `terminal-copy`, `terminal-paste`, `terminal-select-all`, `terminal-rename`, `terminal-clear`, `terminal-kill`. Rename uses label `Terminal name`, `#terminal-rename-save`, `#terminal-rename-cancel`.
 Check: session count, selected tab, `#session-state`, `#session-detail`, visible prompt/output and requested command result. A pane appearing does not prove the CLI authenticated or finished startup.
@@ -250,6 +257,23 @@ Drive: `#close-dialog`, `#close-description`, `#close-keep`, `#close-save`, `#cl
 Check: Cancel leaves work intact; Close project yields “No folder open”; Keep running hides the native window and preserves sessions; Stop and close actually ends its window/process. Observe native lifecycle, not merely DOM visibility or CDP disconnection. Restore should show the expected drafts.
 Traps: Keep running needs an eligible live terminal and is unavailable while WSL is disconnected; it does not survive restart, sign-out, update or crash. Unsaved/saving buffers can block closing. A hidden window's webview stays active. Dirty drafts and live sessions have different confirmation paths.
 Evidence: `src/main.ts`, `src/recovery.ts`; `tests/keep.spec.ts`, `tests/projects.spec.ts`, `tests/recovery-safety.spec.ts`.
+
+## Your AIs on another device
+
+Reach: palette “Your AIs on your phone or laptop…”, or `#remote-badge` in the footer while it is on.
+Drive: `#remote-start` confirms the network and opens; `#remote-add` shows `.remote-code`; `#remote-type`, `#remote-look`, `#remote-no` answer a device; `#remote-stop` ends it. The page itself is `src-tauri/remote/`.
+The conversation on it comes from `terminal_chat.rs`; `#swap` changes between it and `#screen`, `#question` shows what an AI asks.
+Traps: never switch it on in a network with devices of others; TX refuses that. It needs Tailscale and changes its serve settings. Off at every start of TX. Rules and tests: `remote_access.rs`, `tests/remote.spec.ts`, `tests/remote-page.spec.ts`.
+
+## Local AI and speech
+
+Reach: palette “Local AI…”; hold F11 or the chosen key in a terminal to talk.
+Drive: `#local-skill`, `#local-model`, `#local-input`, `#local-run`, `#local-output`, `#local-send`; `#local-whisper`, `#local-speech` and `#local-key` under the speech section. `#local-voice` shows Listening and Writing.
+Traps: needs Ollama and whisper.cpp on this PC. Models that run on Ollama's servers are not listed on purpose.
+
+## What is new, and starting with Windows
+
+Reach: palette “What’s new in TX” and “Start TX with Windows”. The second exists only in the installed app and writes one value under the Run key of the user.
 
 ## Not driven yet
 

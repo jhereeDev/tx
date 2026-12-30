@@ -132,7 +132,7 @@ pub fn run(base: &Path, workspace: &Path, given: &Value, now: u64) -> Result<Val
             let new = Choice { mode: serde_json::from_value(given["mode"].clone()).unwrap_or(old.mode), point: given["point"].as_u64().filter(|p| *p >= LEAST).unwrap_or(old.point) };
             if new != old || !base.join("fresh-choice").exists() { save(&base.join("fresh-choice"), &new)?; }
             let ids: Vec<u64> = serde_json::from_value(given["ids"].clone()).map_err(|_| "Missing terminal IDs.")?;
-            Ok(ids.into_iter().take(16).filter(|id| bridge::owns(*id)).filter_map(|id| {
+            Ok(ids.into_iter().take(crate::terminal::ALL_PROJECTS).filter(|id| bridge::owns(*id)).filter_map(|id| {
                 here(id).ok()?;
                 let f: Fresh = load::<Fresh>(&bridge::session_dir(base, id).join("fresh")).filter(|f| bridge::conversation(base, id).as_deref() == Some(&f.conversation)).unwrap_or_default();
                 Some(json!({"id": id, "tokens": f.tokens, "point": f.point, "busy": f.busy, "ready": f.ready, "missed": f.missed, "parts": chain(base, id).len() + 1}))

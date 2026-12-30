@@ -88,15 +88,15 @@ export function createFresh(hooks:{sessions:()=>Item[];can:()=>boolean;idle:(id:
   if(!await settled(t.id)){hooks.notice(`${name(t)} is not free. Wait for its answer, and empty its message box.`,true);return;}
   try{if(mode()==='off')throw Error('Fresh sessions are off. Switch them on in the command list first.');const text=await ask<string>({action:'ask',id:t.id});if(await hooks.send(t.id,text,()=>true)==='sent')hooks.notice(`${name(t)} writes the handoff. Then you can continue fresh.`);}catch(e){hooks.notice(plain(e),true);}
  }
- async function show(id:number){
+ async function show(id:number,only?:number){
   const t=find(id);if(!t)return;let parts:Part[];try{parts=await ask<Part[]>({action:'parts',id})??[];}catch(e){hooks.notice(plain(e),true);return;}
   const body=document.createElement('div');body.className='fresh-parts';if(!parts.length)body.textContent='This work is still in its first session.';
   for(const p of [...parts].reverse()){
-   const row=document.createElement('details'),head=document.createElement('summary'),text=document.createElement('pre');row.open=p===parts.at(-1);
+   const row=document.createElement('details'),head=document.createElement('summary'),text=document.createElement('pre');row.open=only===undefined?p===parts.at(-1):p.part===only;
    head.textContent=`Handoff ${p.part} · ${new Date(p.at*1000).toLocaleString([],{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})}`;text.textContent=p.summary??'This handoff is no longer saved.';row.append(head,text);body.append(row);
   }
   const dialog=createDialog({id:'fresh-dialog',title:`${name(t)} · part ${parts.length+1}`,description:'Each fresh session began with the handoff of the one before it.',body,actions:[{id:'fresh-close',label:'Close',cancel:true}],onClose:()=>dialog.destroy()});dialog.open();
  }
  setInterval(()=>void update(),3000);
- return {update,now,show,mode,label:()=>NAMES[mode()],/** off, I start it, by itself. */next(){const all:FreshMode[]=['ask','auto','off'],m=all[(all.indexOf(mode())+1)%3];localStorage.setItem(MODE,m);void update();return m;}};
+ return {update,now,show,count:(id:number)=>views.get(id)?.parts??1,parts:async(id:number)=>(await ask<Part[]>({action:'parts',id})??[]).map(({part,at})=>({part,at})),mode,label:()=>NAMES[mode()],/** off, I start it, by itself. */next(){const all:FreshMode[]=['ask','auto','off'],m=all[(all.indexOf(mode())+1)%3];localStorage.setItem(MODE,m);void update();return m;}};
 }

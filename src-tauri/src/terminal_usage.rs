@@ -148,7 +148,7 @@ struct Log { path: PathBuf, seen: Option<(u64, std::time::SystemTime)>, reading:
 /// By runtime folder and conversation: a copied folder has the same conversations.
 static LOGS: Mutex<Option<HashMap<(PathBuf, String), Log>>> = Mutex::new(None);
 /// The log of a known conversation. Its id starts with the time it began, and its folder is that day.
-fn log(home: &Path, id: &str) -> Option<PathBuf> {
+pub(crate) fn log(home: &Path, id: &str) -> Option<PathBuf> {
     let began = u64::from_str_radix(&id.replace('-', "")[..12], 16).ok()? / 86_400_000;
     // Codex uses the local date, which can be one day off.
     [began, began + 1, began.checked_sub(1)?].iter().find_map(|day| {
@@ -321,6 +321,13 @@ fn grok_ask(home: &Path, workspace: &Path) -> Option<String> {
         String::from_utf8(bytes).ok()
     }
 }
+/// How much of the plan is used, asked right now, and whether work goes on past it at a price. Nothing when Grok does
+/// not say it clearly.
+pub fn grok_used(home: &Path, workspace: &Path) -> Option<(f64, bool)> {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+    let windows = grok_parse(&grok_ask(home, workspace)?, now)?.0.windows;
+    Some((windows.iter().map(|w| w.used).reduce(f64::max)?, windows.iter().any(|w| w.extra)))
+}
 /// Whether this Codex conversation still stands where the limit cut it off.
 pub fn still_cut(home: &Path, conversation: &str) -> bool { codex_log(home, conversation).is_some_and(|r| r.cut) }
 /// `login` names the subscription. `until`: used up until then. `cut`: this terminal's own last task ended at the limit
@@ -343,10 +350,22 @@ pub fn known(base: &Path, sessions: &[(u64, Config)], now: u64) -> Vec<Known> {
         all.iter().map(|(id, r)| Known { id: *id, login: login.clone(), windows: windows.clone(), until, cut: r.refusal.as_ref().filter(|_| r.cut).and_then(|f| f.blamed(&seen)).map(|w| w.resets) }).collect()
     }).collect()
 }
+/// Public tool numbers; expired windows are unknown, never zero. No account paths are exposed.
+pub(crate) fn tool_usage(windows: &[Window], now: u64) -> Option<Value> {
+    let fullest = crate::terminal_talk::fullest(windows, now)?;
+    let mut live: Vec<_> = windows.iter().filter(|w| w.resets > now).collect();
+    live.sort_by_key(|w| w.minutes);
+    Some(json!({"percent_used": fullest.used.round(), "resets_in_minutes": (fullest.resets-now).div_ceil(60), "reported_minutes_ago": now.saturating_sub(fullest.at)/60,
+        "windows": live.iter().map(|w| json!({"hours": w.minutes as f64/60.0, "percent_used": w.used.round(), "resets_in_minutes": (w.resets-now).div_ceil(60)})).collect::<Vec<_>>()}))
+}
+/// Cached billing notice only. Reading a tool response never starts another provider request.
+pub(crate) fn pay_notice(login: &str) -> Option<String> {
+    login.strip_prefix("grok|").and_then(|home| grok_seen(Path::new(home))).and_then(|seen| seen.pay)
+}
 /// For the window: what is known about each of its AI terminals.
 pub fn view(base: &Path, workspace: &Path, ids: &[u64], now: u64) -> Result<Value, String> {
     let workspace = fs::canonicalize(workspace).map_err(|e| e.to_string())?;
-    let sessions: Vec<_> = ids.iter().take(16).filter(|id| bridge::owns(**id)).filter_map(|id| Some((*id, bridge::config(base, *id).filter(|c| c.workspace == workspace)?))).collect();
+    let sessions: Vec<_> = ids.iter().take(crate::terminal::ALL_PROJECTS).filter(|id| bridge::owns(**id)).filter_map(|id| Some((*id, bridge::config(base, *id).filter(|c| c.workspace == workspace)?))).collect();
     let mut all = known(base, &sessions, now);
     all.sort_by_key(|k| ids.iter().position(|id| *id == k.id));
     Ok(all.into_iter().map(|k| {
@@ -393,6 +412,16 @@ fn short(path: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn tool_numbers_keep_separate_windows_and_drop_expired_ones() {
+        let w = |minutes, used, resets| Window { minutes, used, resets, at: 100, extra: false };
+        let windows = vec![w(10080,73.0,10000),w(300,20.0,1000),w(60,99.0,199)];
+        let v = tool_usage(&windows,200).unwrap();
+        assert_eq!(v["percent_used"],73.0);
+        assert_eq!(v["windows"],json!([{"hours":5.0,"percent_used":20.0,"resets_in_minutes":14},{"hours":168.0,"percent_used":73.0,"resets_in_minutes":164}]));
+        assert!(tool_usage(&windows,10000).is_none());
+        assert!(tool_usage(&[],200).is_none());
+    }
     #[cfg(unix)]
     #[test]
     fn a_command_ends_with_what_it_left_behind() {
@@ -600,11 +629,17 @@ mod tests {
         // The same answer is not asked again inside five minutes.
         *TEST_GROK.lock().unwrap() = Some(example.replace("12.5", "40"));
         assert_eq!(known(&base, &[(1, config())], now + 10)[0].windows[0].used, 12.5);
+        // Paid status is propagated from the same cached reading, without another request.
+        *TEST_GROK.lock().unwrap() = Some(example.replace("\"mode\":\"off\"", "\"mode\":\"unlimited\""));
+        let paid = known(&base, &[(1, config())], now + 301);
+        assert!(pay_notice(&paid[0].login).unwrap().contains("Pay-as-you-go is on"));
+        assert!(paid[0].until.is_none());
         // A failed ask stays on the list, with no numbers. It is not 0%.
         *TEST_GROK.lock().unwrap() = None;
-        let failed = known(&base, &[(1, config())], now + 301);
+        let failed = known(&base, &[(1, config())], now + 602);
         assert_eq!(failed.len(), 1);
         assert!(failed[0].windows.is_empty() && failed[0].until.is_none());
+        assert!(pay_notice(&failed[0].login).is_none());
         fs::remove_dir_all(base).unwrap();
     }
 }

@@ -174,6 +174,7 @@ fn windows_build_number() -> Result<Option<u32>, String> {
 #[tauri::command]
 async fn open_workspace(path: String, app: tauri::AppHandle) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        remote_left(&app)?;
         let state = app.state::<AppState>();
         let _switch = state.switch.lock().unwrap();
         if state.cleaning.load(Ordering::Acquire) {
@@ -493,6 +494,7 @@ async fn git_revert(
 #[tauri::command]
 async fn close_workspace(app: tauri::AppHandle) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
+        remote_left(&app)?;
         let state = app.state::<AppState>();
         let _switch = state.switch.lock().unwrap();
         if state.cleaning.load(Ordering::Acquire) {
@@ -767,6 +769,11 @@ async fn abandoned_drafts(app: tauri::AppHandle) -> Result<usize, String> {
     .await
     .map_err(|e| e.to_string())?
 }
+/// Whether TX starts with Windows, as the registry says.
+#[tauri::command]
+fn autostart_state(app: tauri::AppHandle, window: tauri::Webview) -> Result<lean_ide::autostart::Status, String> { if window.label() != "main" { return Err("Main window only.".into()); } lean_ide::autostart::get(&app) }
+#[tauri::command]
+fn autostart_set(app: tauri::AppHandle, window: tauri::Webview, on: bool, expected: Option<String>) -> Result<lean_ide::autostart::Status, String> { if window.label() != "main" { return Err("Main window only.".into()); } lean_ide::autostart::set(&app, on, expected) }
 /// The folder this window was asked to open. Consumed once, so a reload does not repeat it.
 #[tauri::command]
 fn startup_folder(state: State<'_, Startup>) -> Option<String> {
@@ -806,6 +813,95 @@ async fn search_workspace(query: String, state: State<'_, AppState>) -> Result<V
     tauri::async_runtime::spawn_blocking(move || services::search(&ws, &query).map(|v| json!(v)))
         .await
         .map_err(|e| e.to_string())?
+}
+/// The folder of the open project, as its terminals know it.
+fn workspace_of(state: &AppState) -> Option<PathBuf> { std::fs::canonicalize(workspace(state).ok()?.root()).ok() }
+/// The way in for the user's own phone or laptop, while it is on.
+#[derive(Default)]
+struct RemoteAccess { running: Mutex<Option<(Arc<lean_ide::remote_access::Door>, std::thread::JoinHandle<()>)>>, answers: Arc<Mutex<HashMap<u64, std::sync::mpsc::SyncSender<Value>>>>, /** One switch at a time. */ turn: Mutex<()>, /** Grows when the page or its project ends. What was being switched on then goes off again. */ ended: std::sync::atomic::AtomicU64 }
+/// The project ends here, so its way in ends first, also one that is just being opened.
+fn remote_left(app: &tauri::AppHandle) -> Result<(), String> { app.state::<RemoteAccess>().ended.fetch_add(1, Ordering::AcqRel); remote_close(app) }
+/// Waits for a switch that is under way, so that nothing is left on behind it.
+fn remote_close(app: &tauri::AppHandle) -> Result<(), String> { let state = app.state::<RemoteAccess>(); let _turn = state.turn.lock().map_err(|e| e.to_string())?; remote_off(app) }
+/// Nothing is reachable any more when this returns. Says so when Tailscale's own entry could not be removed.
+fn remote_off(app: &tauri::AppHandle) -> Result<(), String> {
+    let state = app.state::<RemoteAccess>();
+    let was = state.running.lock().map_err(|e| e.to_string())?.take();
+    if let Some((door, thread)) = was { door.stop.store(true, Ordering::Release); state.answers.lock().map_err(|e| e.to_string())?.clear(); let _ = thread.join(); }
+    lean_ide::remote_access::close(&data_dir(app)?, app.state::<Slot>().index()).map_err(|e| format!("TX is closed to other devices, but Tailscale kept its entry. {e}"))
+}
+#[tauri::command]
+async fn remote_access(given: Value, window: tauri::Webview, app: tauri::AppHandle) -> Result<Value, String> {
+    if window.label() != "main" { return Err("Main window only.".into()); }
+    use lean_ide::remote_access as access;
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<RemoteAccess>();
+        let door = || state.running.lock().ok().and_then(|r| r.as_ref().map(|r| r.0.clone()));
+        let base = data_dir(&app)?;
+        let known = base.join("remote").join("network.json");
+        match given["action"].as_str().unwrap_or("") {
+            "answer" => { if let Some(to) = given["token"].as_u64().and_then(|t| state.answers.lock().ok()?.remove(&t)) { let _ = to.send(given["result"].clone()); } Ok(Value::Null) }
+            "network" => { let net = access::look()?; let confirmed = std::fs::read_to_string(&known).is_ok_and(|id| id == net.id); Ok(json!({"network": net, "confirmed": confirmed})) }
+            "off" => { let _turn = state.turn.lock().map_err(|e| e.to_string())?; remote_off(&app)?; Ok(Value::Null) }
+            "on" => {
+                let ended = state.ended.load(Ordering::Acquire);
+                let _turn = state.turn.lock().map_err(|e| e.to_string())?;
+                if door().is_some() { return Ok(json!({"on": true})); }
+                let workspace = match remote(&app.state::<AppState>()) { Some(r) => r.public.clone(), None => workspace(&app.state::<AppState>())?.root().to_string_lossy().into_owned() };
+                if given["workspace"] != workspace.as_str() { return Err("Another project is open now.".into()); }
+                let net = access::look()?;
+                // The user saw this very network and said yes to it.
+                if given["network"] != net.id.as_str() { return Err("The Tailscale network changed. Look at it again.".into()); }
+                let slot = app.state::<Slot>().index();
+                let (own, answers) = (app.clone(), state.answers.clone());
+                let ask = move |wish: Value| {
+                    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+                    let token = NEXT.fetch_add(1, Ordering::Relaxed);
+                    let (sender, answer) = std::sync::mpsc::sync_channel(1);
+                    answers.lock().map_err(|e| e.to_string())?.insert(token, sender);
+                    own.emit_to("main", "remote-ask", json!({"token": token, "wish": wish})).map_err(|e| e.to_string())?;
+                    let got = answer.recv_timeout(std::time::Duration::from_secs(45));
+                    if let Ok(mut all) = answers.lock() { all.remove(&token); }
+                    got.map_err(|_| "The window on the PC did not answer. Look at the screen before you send it again.".into())
+                };
+                let reader = app.clone();
+                let chat = move |id: u64, seen: &str| {
+                    let state = reader.state::<AppState>();
+                    // The CLIs of a project in WSL keep their files there, so the page shows their screen.
+                    if remote(&state).is_some() { return None; }
+                    let root = workspace_of(&state)?;
+                    lean_ide::terminal_chat::read(&data_dir(&reader).ok()?.join("terminal-sessions"), &root, id, seen).and_then(|c| serde_json::to_value(c).ok())
+                };
+                let new = Arc::new(access::Door::new(&base, slot, &workspace, net.clone(), Box::new(ask), Box::new(chat))?);
+                let thread = access::listen(new.clone())?;
+                *state.running.lock().map_err(|e| e.to_string())? = Some((new.clone(), thread));
+                if let Err(e) = std::fs::write(&known, &net.id).map_err(|e| e.to_string()).and_then(|()| access::open(&base, slot)) { let _ = remote_off(&app); return Err(e); }
+                // Tailscale took a moment. Meanwhile the page may have been closed or loaded again, or another project opened.
+                if state.ended.load(Ordering::Acquire) != ended { let _ = remote_off(&app); return Err("The project was closed meanwhile.".into()); }
+                let app = app.clone();
+                std::thread::spawn(move || {
+                    let mut last = std::time::Instant::now();
+                    while !new.stop.load(Ordering::Acquire) {
+                        std::thread::sleep(std::time::Duration::from_millis(500));
+                        if last.elapsed() < std::time::Duration::from_secs(60) { continue; }
+                        last = std::time::Instant::now();
+                        if let Err(why) = new.check(access::look()) {
+                            if !new.stop.load(Ordering::Acquire) { let _ = remote_close(&app); let _ = app.emit_to("main", "remote-closed", why); }
+                            return;
+                        }
+                    }
+                });
+                Ok(json!({"on": true}))
+            }
+            _ => match door() { Some(d) => { let mut v = d.window(&given)?; if v.is_object() { v["on"] = true.into(); } Ok(v) } None => Ok(json!({"on": false})) },
+        }
+    }).await.map_err(|e| e.to_string())?
+}
+/// Small AIs on this PC. Always on the Windows side, also for a project in WSL.
+#[tauri::command]
+async fn local_ai(given: Value, window: tauri::Webview, app: tauri::AppHandle) -> Result<Value, String> {
+    if window.label() != "main" { return Err("Main window only.".into()); }
+    tauri::async_runtime::spawn_blocking(move || lean_ide::local_ai::change(&data_dir(&app)?, &given)).await.map_err(|e| e.to_string())?
 }
 /// A private file for a secret, on the side where the AIs of this very project run.
 #[tauri::command]
@@ -923,6 +1019,7 @@ async fn start_terminal(
     resume: Option<u64>,
     copy: Option<String>,
     at: Option<String>,
+    work: Option<String>,
     rows: u16,
     cols: u16,
     output: Channel<tauri::ipc::Response>,
@@ -934,11 +1031,13 @@ async fn start_terminal(
         let switching=state.switch.lock().unwrap();
         if state.cleaning.load(Ordering::Acquire){return Err("Workspace is closing. Try again shortly.".into());}
         let mut tools_warning:Option<String>=None;
+        // Before an account is allowed to be used twice for it.
+        if let (Some(work),None)=(&work,remote(&state)) {lean_ide::services::folder(&workspace(&state)?,work).map_err(|_|"This project folder is not there any more.")?;}
         let mut lease:Option<agent_commands::AccountLease>=None;let mut environment=None;let mut apart=vec![];let mut args=args.unwrap_or_default();let mut profile=profile;
         let account=if let Some(account_id)=account_id {
           let runtime=remote(&state).and_then(|r|wsl::parse_public_root(&r.public)).map(|(d,_)|format!("wsl:{d}")).unwrap_or_else(||"native".into());
           let (account,folders)=agent_commands::terminal_account(&app,&account_id,&runtime)?;apart=folders;
-          lease=Some(agent_commands::AccountLease::reserve(&app,id,&account_id,copy.is_some()&&!login.unwrap_or(false))?);profile=account.provider.clone();Some(account)
+          lease=Some(agent_commands::AccountLease::reserve(&app,id,&account_id,(copy.is_some()||work.is_some())&&!login.unwrap_or(false))?);profile=account.provider.clone();Some(account)
         }else{None};
         if at.is_some()&&(account.is_some()||copy.is_some()||lean_ide::agent_cli::is_cli(&profile)){return Err(lean_ide::terminal::SHELL_ONLY.into());}
         let runtime=remote(&state).and_then(|r|wsl::parse_public_root(&r.public)).map(|(d,_)|format!("wsl:{d}")).unwrap_or_else(||"native".into());
@@ -950,7 +1049,7 @@ async fn start_terminal(
         if let Some(r)=remote(&state){
           {let mut slots=r.events.lock().unwrap();if slots.disconnected{return Err("WSL disconnected. Reopen the folder.".into());}if slots.terminals.contains_key(&id){return Err("Terminal id already exists.".into());}slots.terminals.insert(id,(output,lifecycle));slots.starting.insert(id);}
           drop(switching);
-          let result=r.client.call("start_terminal",json!({"id":id,"profile":profile,"args":args,"rows":rows,"cols":cols,"account":account,"login":login.unwrap_or(false),"peers":peers,"resume":resume,"apart":apart,"copy":copy,"at":at}));
+          let result=r.client.call("start_terminal",json!({"id":id,"profile":profile,"args":args,"rows":rows,"cols":cols,"account":account,"login":login.unwrap_or(false),"peers":peers,"resume":resume,"apart":apart,"copy":copy,"at":at,"work":work}));
           let cancelled={let mut slots=r.events.lock().unwrap();slots.starting.remove(&id);slots.cancelled.remove(&id)};
           if cancelled && result.is_ok(){
             let stopped=r.client.call("stop_terminal",json!({"id":id,"drain":false}));
@@ -978,12 +1077,13 @@ async fn start_terminal(
         let account_ref=account.clone();
         if let Some(account)=account {match agent_commands::native_terminal(&account,&apart,workspace(&state)?.root(),login.unwrap_or(false)){Ok((given,env))=>{args=given;environment=Some(env);},Err(e)=>{app.state::<agent_commands::AgentState>().terminals.lock().unwrap().remove(&id);agent_commands::forget_peers(&app.clone(),id);return Err(e);}}}
         if !login.unwrap_or(false){
-            let attached=data_dir(&app).and_then(|directory|lean_ide::terminal_bridge::attach(&directory.join("terminal-sessions"),id,workspace(&state)?.root(),folder.as_deref(),&profile,account_ref.as_ref(),peers,resume,&mut args));
+            let attached=data_dir(&app).and_then(|directory|lean_ide::terminal_bridge::attach_for(&directory.join("terminal-sessions"),id,workspace(&state)?.root(),folder.as_deref(),work.as_deref(),&profile,account_ref.as_ref(),peers,resume,&mut args));
             match attached{
                 Ok(note)=>tools_warning=note.or(tools_warning),
                 // Starting anyway would open an unrelated new conversation.
                 Err(error) if resume.is_some()=>{app.state::<agent_commands::AgentState>().terminals.lock().unwrap().remove(&id);return Err(format!("The conversation could not be reopened: {error}"));}
-                Err(error) if copy.is_some()=>{app.state::<agent_commands::AgentState>().terminals.lock().unwrap().remove(&id);return Err(error);}
+                // Without its project's instructions the AI would work on something else than its title says.
+                Err(error) if copy.is_some()||work.is_some()=>{app.state::<agent_commands::AgentState>().terminals.lock().unwrap().remove(&id);return Err(error);}
                 Err(error)=>tools_warning=Some(format!("TX checkpoint tools unavailable: {error}")),
             }
         }
@@ -1279,6 +1379,7 @@ async fn terminal_talk(given:Value,app:tauri::AppHandle,window:tauri::Webview)->
 /// One question to several accounts, and tasks at a planned time, for the project that `project` names.
 #[tauri::command]
 async fn asks(project: String, mut given: Value, app: tauri::AppHandle, window: tauri::Webview) -> Result<Value, String> {
+    given["started"] = json!(lean_ide::asks::process_started());
     if window.label() != "main" { return Err("Main window only.".into()); }
     let far = remote(&app.state::<AppState>());
     let near = if far.is_none() { Some(workspace(&app.state::<AppState>())?) } else { None };
@@ -1369,6 +1470,15 @@ async fn archive_user_file(
 
 /// Detach at once, so terminals of a reloaded page are unaffected, then stop on a worker.
 fn cleanup(app: &tauri::AppHandle) {
+    // Whatever ends this page also closes the way in from other devices.
+    // TX waits a moment for Tailscale, because after the last window nobody is left to finish it.
+    if let Some(state) = app.try_state::<RemoteAccess>() {
+        state.ended.fetch_add(1, Ordering::AcqRel);
+        if let Ok(running) = state.running.lock() { if let Some((door, _)) = running.as_ref() { door.stop.store(true, Ordering::Release); } }
+        let (own, (sender, done)) = (app.clone(), std::sync::mpsc::sync_channel(1));
+        std::thread::spawn(move || { let _ = remote_close(&own); let _ = sender.send(()); });
+        let _ = done.recv_timeout(std::time::Duration::from_secs(4));
+    }
     agent_commands::stop_all(app);
     agent_commands::forget_all(&app.clone());
     lean_ide::terminal_talk::off();
@@ -1405,6 +1515,7 @@ fn cleanup(app: &tauri::AppHandle) {
 }
 
 fn main() {
+    lean_ide::asks::process_started();
     if lean_ide::terminal_bridge::main_if_requested() { return; }
     if lean_ide::agent_process::worker_main_if_requested() { return; }
     let context = tauri::generate_context!();
@@ -1426,7 +1537,18 @@ fn main() {
             } else {
                 Slot::acquire(&base)
             }?;
+            // A crash may have left the way in open in Tailscale. This window holds that number now.
             app.manage(slot);
+            app.manage(RemoteAccess::default());
+            // It has its turn before the page can switch anything on.
+            let (own, (sender, begun)) = (app.handle().clone(), std::sync::mpsc::sync_channel(1));
+            std::thread::spawn(move || {
+                let state = own.state::<RemoteAccess>();
+                let Ok(_turn) = state.turn.lock() else { return };
+                let _ = sender.send(());
+                let _ = remote_off(&own);
+            });
+            let _ = begun.recv_timeout(std::time::Duration::from_secs(2));
             // Tauri would shrink the page with a minimized window, and every terminal in it to a few columns.
             #[cfg(windows)]
             if let Some(view) = app.get_webview("main") { view.set_auto_resize(false)?; allow_paste(&view); }
@@ -1437,10 +1559,12 @@ fn main() {
         .manage(agent_commands::AgentState::default())
         .manage(agent_commands::chat::ChatState::default())
         .invoke_handler(tauri::generate_handler![
+            autostart_state, autostart_set,
             agent_commands::agent_accounts_list,
             agent_commands::agent_accounts_save,
             agent_commands::agent_accounts_delete,
             agent_commands::agent_secret_put,
+            agent_commands::agent_models,
             agent_commands::agent_runs_list,
             agent_commands::agent_run_get,
             agent_commands::agent_run_check,
@@ -1463,6 +1587,8 @@ fn main() {
             save_file,
             git_changes,
             git_diff,
+            local_ai,
+            remote_access,
             git_stage,
             git_branch,
             git_compare,

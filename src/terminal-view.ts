@@ -37,24 +37,29 @@ export function createTerminal(parent: HTMLElement, notice: (message: string) =>
   // selection. Anything else it wants to copy right after a key or a selection is shown to the user first, and at any other
   // time it is ignored. Reading the clipboard is never answered.
   let armed = -Infinity, asked = -Infinity, lastClick = -Infinity, marked: ((text: string) => boolean) | undefined;
-  const packed = (text: string) => text.replace(/\s+/g, '');
   const copy = (text: string) => void navigator.clipboard.writeText(text).catch(() => notice('Clipboard copy was unavailable.'));
   const cellAt = (event: PointerEvent) => {
     const screen = parent.querySelector('.xterm-screen')?.getBoundingClientRect(); if (!screen?.height || !screen.width) return { row: 0, column: 0 };
     const at = (part: number, all: number) => Math.max(0, Math.min(all - 1, Math.floor(part * all)));
     return { row: at((event.clientY - screen.top) / screen.height, terminal.rows), column: at((event.clientX - screen.left) / screen.width, terminal.cols) };
   };
-  /** What the user saw between two cells. CLIs differ by one cell at the ends, and in blanks and line breaks. */
+  /** What the user saw between two cells. CLIs differ by one cell at the ends. Where two words stand apart they stay apart,
+   *  and a new line can only be where a row ended: a long line goes on without one, or with a blank. */
   function between(a: { row: number; column: number }, b: { row: number; column: number }) {
-    const [from, to] = a.row < b.row || a.row === b.row && a.column <= b.column ? [a, b] : [b, a], buffer = terminal.buffer.active, seen = new Set<string>();
-    for (const first of [-1, 0, 1]) for (const last of [0, 1, 2]) {
-      let text = '';
-      for (let row = from.row; row <= to.row; row++) text += buffer.getLine(buffer.viewportY + row)?.translateToString(true, row === from.row ? Math.max(0, from.column + first) : 0, row === to.row ? Math.max(0, to.column + last) : terminal.cols) ?? '';
-      seen.add(packed(text));
+    const [from, to] = a.row < b.row || a.row === b.row && a.column <= b.column ? [a, b] : [b, a], buffer = terminal.buffer.active, seen: RegExp[] = [], joins: string[] = [];
+    // Where the terminal itself went on in the next row, nothing stood between. A CLI that breaks lines on its own does so
+    // at a blank, or in the middle of a word only when the row is filled to its last cell. Any other end of a row stays one.
+    for (let row = from.row; row <= to.row; row++) {
+      const line = buffer.getLine(buffer.viewportY + row), full = !!buffer.getLine(buffer.viewportY + row - 1)?.getCell(terminal.cols - 1)?.getChars().trim();
+      joins.push(line?.isWrapped ? '[ \\t]*' : `(?:[ \\t]*\\n[ \\t]*|[ \\t]+${full ? '|' : ''})`);
     }
-    const breaks = to.row - from.row;
-    // A line break more than the user saw could run a command where the text is pasted.
-    return (text: string) => seen.has(packed(text)) && !/[^\P{Cc}\n\t]/u.test(text.replace(/\r\n/g, '\n')) && (text.match(/\n/g)?.length ?? 0) <= breaks;
+    for (const first of [-1, 0, 1]) for (const last of [0, 1, 2]) {
+      const rows: string[] = [];
+      for (let row = from.row; row <= to.row; row++) rows.push((buffer.getLine(buffer.viewportY + row)?.translateToString(true, row === from.row ? Math.max(0, from.column + first) : 0, row === to.row ? Math.max(0, to.column + last) : terminal.cols) ?? '').trim().split(/\s+/).map(word => word.replace(/[\\^$.*+?()[\]{}|/-]/g, '\\$&')).join('[ \\t]+'));
+      // More line breaks than the user saw could run a command where the text is pasted.
+      seen.push(new RegExp(`^[ \\t]*${rows.reduce((all, row, i) => all + joins[i] + row)}[ \\t]*$`));
+    }
+    return (text: string) => { const plain = text.replace(/\r\n/g, '\n'); return !!plain.trim() && !/[^\P{Cc}\n\t]/u.test(plain) && seen.some(rule => rule.test(plain)); };
   }
   parent.addEventListener('pointerdown', down => {
     if (down.button !== 0) return;

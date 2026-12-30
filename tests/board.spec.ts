@@ -2,6 +2,16 @@ import {expect,test,type Page} from '@playwright/test';
 import {calls,opened,say} from './shell-fixture';
 const asked=async(page:Page,action:string)=>(await calls(page,'terminal_board')).map((a:any)=>{const {ais,...given}=a.given;return given;}).filter((g:any)=>g.action===action);
 const ids=(page:Page)=>calls(page,'start_terminal').then(list=>list.map((a:any)=>a.id));
+test('a task shows its owner limit and reset time until the limit expires',async({page})=>{
+ await opened(page,{accounts:1});
+ const until=Math.floor(Date.now()/1000)+3600;
+ await page.evaluate(until=>{(window as any).board={goal:'',questions:[],tasks:[{id:98,title:'Usage awareness',state:'doing',files:[],note:'',byUser:true,changed:1,rev:1,clashes:[],owner:{session:99,name:'Limited AI',open:true,copy:false,limit_until:until}}]};},until);
+ await page.locator('#status-team').click();const card=page.locator('[data-task="98"]');
+ await expect(card).toContainText('Limited AI reached its usage limit. It resets at');
+ await expect(card.locator('p')).toContainText(new Date(until*1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}));
+ await page.evaluate(()=>{(window as any).board.tasks[0].owner.limit_until=Math.floor(Date.now()/1000)-1;});
+ await expect(card).not.toContainText('reached its usage limit');
+});
 async function ready(page:Page,accounts=2){await opened(page,{accounts});await page.keyboard.press('F10');await expect(page.locator('.pane-status')).toHaveCount(accounts);await expect.poll(async()=>(await calls(page,'start_terminal')).length).toBe(accounts);await expect(page.locator('.pane-status').last()).toHaveText('Ready');for(let i=0;i<accounts;i++)await say(page,i,'\x1b[?2004h\x1b[2J\x1b[H❯ ');await expect(page.locator('.pane-status').last()).toHaveText('Ready');return ids(page);}
 test('the user sets the goal, adds a task and gives it to an AI',async({page})=>{
  const [first]=await ready(page);await page.locator('#status-team').click();const dialog=page.locator('#team-dialog');await expect(dialog).toContainText('Nothing waits for you.');

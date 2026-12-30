@@ -4,7 +4,7 @@ import {statusLabel} from './agent-status';
 import {clock,type Limit} from './usage';
 import type {Item} from './terminals';
 type State='todo'|'doing'|'blocked'|'done';
-type Task={id:number;title:string;state:State;files:string[];note:string;byUser:boolean;changed:number;rev:number;owner:null|{session:number;name:string;open:boolean;copy:boolean};clashes:{file:string;task:number}[]};
+type Task={id:number;title:string;state:State;files:string[];note:string;byUser:boolean;changed:number;rev:number;owner:null|{session:number;name:string;open:boolean;copy:boolean;limit_until?:number|null};clashes:{file:string;task:number}[]};
 type Question={id:number;session:number;name:string;open:boolean;task:number|null;text:string;at:number;answer:string;answered:boolean};
 /** A limit of one subscription that is nearly used up, and who surely has room, the freest first. */
 type Near={login:string;ids:number[];minutes:number;used:number;resets:number;room:{id:number;used:number}[]};
@@ -72,6 +72,7 @@ export function createBoard(button:HTMLButtonElement,hooks:Hooks){
    for(const s of hooks.sessions().filter(s=>s.running))to.append(new Option(`${s.profile.label} · ${statusLabel[s.status]}`,String(s.id)));
    to.value=item?String(item.id):t.owner?'gone':'';to.onchange=()=>{const next=to.value;to.blur();void run({action:'assign',id:t.id,rev:t.rev,...(next?{session:Number(next)}:{})});};if(t.state!=='done')head.append(to);card.append(head);
    if(t.files.length){const files=node('div','','team-files'),changed=t.owner?.copy?[]:hooks.changes();for(const f of t.files){const chip=node('code',f);if(changed.some(c=>c===f||c.startsWith(f+'/'))){chip.dataset.changed='true';chip.title='Has changes that are not committed. TX cannot tell who made them.';}files.append(chip);}card.append(files);}
+   if(t.state!=='done'&&t.owner?.limit_until&&t.owner.limit_until*1000>Date.now())card.append(node('p',`${t.owner.name} reached its usage limit. It resets at ${clock(t.owner.limit_until)}.`));
    if(t.note)card.append(node('p',`${t.owner?.name??'An AI'} says: ${t.note}`));
    for(const c of t.clashes){const other=view.tasks.find(x=>x.id===c.task);card.append(node('p',`${other?.owner?.name??'Another AI'} is also working on ${c.file}.`,'team-clash'));}
    const actions=node('div','','team-actions');
