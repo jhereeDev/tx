@@ -387,6 +387,23 @@ impl Coordinator {
         }
         Ok(())
     }
+    /// Starts sharing under this window's claim. When any step fails, the claim is given back,
+    /// so another window can share. It stays only while the forwarding could not be closed.
+    pub fn start_host<T>(
+        &self,
+        folder: &str,
+        start: impl FnOnce() -> Result<T>,
+        undo: impl FnOnce() -> Result<()>,
+    ) -> Result<T> {
+        self.claim_host(folder)?;
+        start().map_err(|e| {
+            self.stop();
+            if undo().is_ok() {
+                self.release_host();
+            }
+            e
+        })
+    }
     /// Call only after the listener and forwarding are closed.
     pub fn release_host(&self) {
         if let Ok(mut lease) = self.host_lease.lock() {
@@ -1555,6 +1572,29 @@ mod tests {
             .contains("Personal"));
         first.release_host();
         second.claim_host("Work").unwrap();
+    }
+    #[test]
+    fn a_failed_start_gives_the_claim_back_unless_forwarding_is_left() {
+        let store = Arc::new(crate::machines_store::MemoryStore::default());
+        let open = || {
+            Coordinator::with(
+                store.clone(),
+                Arc::new(SystemClock::default()),
+                Arc::new(|_, _| {}),
+                Arc::new(|_, _, _| None),
+            )
+            .unwrap()
+        };
+        let (first, second) = (open(), open());
+        let failed = first.start_host("TX", || Err::<(), _>(fail("unreachable")), || Ok(()));
+        assert_eq!(failed.unwrap_err().code, "unreachable");
+        assert!(!first.owns_host());
+        second.start_host("TX", || Ok(()), || panic!("nothing to undo")).unwrap();
+        assert!(second.owns_host());
+        let left = second.start_host("TX", || Err::<(), _>(fail("expired")), || Err(fail("host_busy")));
+        assert_eq!(left.unwrap_err().code, "expired");
+        assert!(second.owns_host());
+        assert_eq!(first.claim_host("TX").unwrap_err().code, "host_busy");
     }
     #[test]
     fn chat_reader_returns_messages_for_a_view_grant() {

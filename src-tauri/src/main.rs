@@ -939,16 +939,21 @@ async fn machines(given:Value,window:tauri::Webview,app:tauri::AppHandle)->Resul
                 let expected=restore.as_ref().map(|(_,n)|n.0.as_str()).or_else(||given["network_id"].as_str());
                 if expected!=Some(net.identity.id.as_str()) || restore.as_ref().is_some_and(|(_,n)|n.1!=net.identity.owner) || state.ended.load(Ordering::Acquire)!=epoch{return Err(fail("network_changed"));}
                 let folder=match remote(&app.state::<AppState>()){Some(r)=>r.public.clone(),None=>workspace(&app.state::<AppState>()).map_err(|_|fail("not_shared"))?.root().to_string_lossy().into_owned()};
-                own.claim_host(folder.rsplit(['/', '\\']).find(|s|!s.is_empty()).unwrap_or("TX"))?;
                 let transport=lean_ide::machines_transport::Transport::new(&data_dir(&app).map_err(|_|fail("storage"))?);
-                let mut listener=state.listener.lock().map_err(|_|fail("internal"))?;
-                if listener.is_none(){
-                    transport.close(&machines_net::run)?;
-                    *listener=Some(machines_net::listen(own.clone())?);
-                    if let Err(e)=transport.open(&machines_net::run){listener.take();own.stop();return Err(e);}
-                }
-                let result=match own.enable(net.identity){Ok(value)=>value,Err(e)=>{own.stop();listener.take();let _=transport.close(&machines_net::run);return Err(e);}};
-                if state.ended.load(Ordering::Acquire)!=epoch{own.stop();listener.take();let _=transport.close(&machines_net::run);return Err(fail("expired"));}
+                let result=own.start_host(folder.rsplit(['/', '\\']).find(|s|!s.is_empty()).unwrap_or("TX"),||{
+                    let mut listener=state.listener.lock().map_err(|_|fail("internal"))?;
+                    if listener.is_none(){
+                        transport.close(&machines_net::run)?;
+                        *listener=Some(machines_net::listen(own.clone())?);
+                        transport.open(&machines_net::run)?;
+                    }
+                    let result=own.enable(net.identity)?;
+                    if state.ended.load(Ordering::Acquire)!=epoch{return Err(fail("expired"));}
+                    Ok(result)
+                },||{
+                    state.listener.lock().map_err(|_|fail("internal"))?.take();
+                    transport.close(&machines_net::run)
+                })?;
                 if let Some((project,_))=restore{return own.restore_project(&project,||state.ended.load(Ordering::Acquire)==epoch);}
                 return Ok(result);
             }
