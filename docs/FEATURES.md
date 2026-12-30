@@ -265,6 +265,12 @@ Drive: `#remote-start` confirms the network and opens; `#remote-add` shows `.rem
 The conversation on it comes from `terminal_chat.rs`; `#swap` changes between it and `#screen`, `#question` shows what an AI asks.
 Traps: never switch it on in a network with devices of others; TX refuses that. It needs Tailscale and changes its serve settings. Off at every start of TX. Rules and tests: `remote_access.rs`, `tests/remote.spec.ts`, `tests/remote-page.spec.ts`.
 
+## Reading
+
+Reach: palette “Reading: news, documents and saved…”, or `#status-news` when a scheduled task found news.
+Drive: `#reader-dialog` with the tabs News, Documents, Saved; `.story` is a card, `.story-save` its bookmark, `.reader-chip` filters, “Show full text” shows the answer as it was written. In Local AI, `#local-article` shows a document and `#local-edit` its text.
+Traps: cards are read from what an AI wrote, so an unusual form shows fewer cards; the full text is always there. Links go through `open_link`, which takes only http and https. Rules and tests: `library.rs`, `tests/reader.spec.ts`.
+
 ## Local AI and speech
 
 Reach: palette “Local AI…”; hold F11 or the chosen key in a terminal to talk.
