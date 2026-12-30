@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { readdirSync } from 'node:fs';
+import {action,start} from './actions';
 
 test('browser preview is honest and loads no terminal/editor before use', async ({ page }) => {
   const requests: string[] = []; page.on('request', r => requests.push(r.url()));
@@ -7,7 +8,7 @@ test('browser preview is honest and loads no terminal/editor before use', async 
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'TX' })).toBeVisible();
   await expect(page.locator('#notice')).toContainText('Browser preview');
-  await expect(page.getByRole('button', { name: 'Start session' })).toBeDisabled();
+  await expect(page.locator('#profile-menu')).toBeDisabled();
   await page.getByRole('button', { name: 'Open a workspace' }).click();
   await expect(page.locator('#notice')).toContainText('Run the Windows desktop app');
   expect(requests.some(url => /terminal-view|source-view/.test(url))).toBe(false);
@@ -67,16 +68,16 @@ test('workspace, source, Git and terminal lifecycle with mocked IPC', async ({ p
   await page.locator('#file-list').getByRole('button', { name: 'hello.ts', exact:true }).click();
   await expect(page.locator('#source-title')).toContainText('changes against HEAD');
   await page.evaluate(() => { (window as any).failBuildQuery = true; });
-  await page.getByRole('button', { name: 'Start session' }).click();
+  await start(page);
   await expect(page.locator('#notice')).toContainText('Could not determine the Windows build');
   await expect(page.locator('#session-state')).toHaveText('Stopped');
   expect(await page.evaluate(() => (window as any).calls.some((c: any) => c.command === 'start_terminal'))).toBe(false);
   await page.evaluate(() => { (window as any).failBuildQuery = false; (window as any).holdBuildQuery = true; });
-  await page.getByRole('button', { name: 'Start session' }).click();
+  await start(page);
   await expect.poll(() => page.evaluate(() => !!(window as any).resolveBuildQuery)).toBe(true);
-  await page.getByRole('button', { name: 'Stop', exact: true }).click();
+  await action(page,'stop-terminal');
   await expect(page.locator('#session-state')).toHaveText('Stopped');
-  await page.getByRole('button', { name: 'Start session' }).click();
+  await start(page);
   await page.evaluate(() => { (window as any).resolveBuildQuery(); });
   await expect(page.locator('.xterm')).toHaveCount(2); // Cancelled tab and new independent session.
   expect(await page.evaluate(() => (window as any).calls.filter((c: any) => c.command === 'windows_build_number').length)).toBe(2);
@@ -90,10 +91,10 @@ test('workspace, source, Git and terminal lifecycle with mocked IPC', async ({ p
   });
   await expect.poll(() => page.evaluate(() => (window as any).calls.filter((c: any) =>
     c.command === 'terminal_write' && /^\x1b\[\d+;\d+R$/.test(c.data)).length)).toBe(1);
-  await page.getByRole('button', { name: 'Stop', exact: true }).click();
+  await action(page,'stop-terminal');
   await expect(page.locator('#session-state')).toHaveText('Stopped');
   await expect(page.locator('#open-folder')).toBeEnabled();
-  await page.getByRole('button', { name: 'Start session' }).click();
+  await start(page);
   await expect(page.locator('#session-state')).toHaveText('Running');
   await page.evaluate(() => {
     const w = window as any;
@@ -104,11 +105,11 @@ test('workspace, source, Git and terminal lifecycle with mocked IPC', async ({ p
   await expect(page.locator('#notice')).toHaveText('Session exited with code 7.');
   await expect(page.locator('.terminal-pane.active .xterm-rows')).toContainText('Final diagnostic');
   await page.evaluate(() => { (window as any).holdStart = true; });
-  await page.getByRole('button', { name: 'Start session' }).click();
+  await start(page);
   await expect.poll(() => page.evaluate(() => !!(window as any).rejectStart)).toBe(true);
-  await page.getByRole('button', { name: 'Stop', exact: true }).click();
+  await action(page,'stop-terminal');
   await expect(page.locator('#session-state')).toHaveText('Stopped');
-  await expect(page.getByRole('button', { name: 'Start session' })).toBeEnabled();
+  await expect(page.locator('#profile-menu')).toBeEnabled();
   await page.screenshot({ path: 'test-results/workbench.png' });
   expect(errors).toEqual([]);
 });
@@ -134,20 +135,20 @@ test('Stop while the terminal module loads never launches a backend session', as
   await page.route('**/terminal-view-*.js', async route => { requested(); await hold; await route.continue(); });
   await page.goto('/');
   await page.getByRole('button', { name: 'Open a workspace' }).click();
-  await page.getByRole('button', { name: 'Start session' }).click(); await reached;
-  await page.getByRole('button', { name: 'Stop', exact: true }).click();
+  await start(page); await reached;
+  await action(page,'stop-terminal');
   await expect(page.locator('#session-state')).toHaveText('Stopped');
   release();
   await expect(page.locator('.xterm')).toBeAttached();
   expect(await page.evaluate(() => (window as any).starts)).toBe(0);
-  await expect(page.getByRole('button', { name: 'Start session' })).toBeEnabled();
+  await expect(page.locator('#profile-menu')).toBeEnabled();
 });
 
 test('window remains usable at minimum desktop size', async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 640 }); await page.goto('/');
   await expect(page.getByRole('button', { name: 'Open a workspace' })).toBeInViewport();
   await expect(page.locator('#profile-menu')).toBeInViewport();
-  await expect(page.locator('#stop-terminal')).toBeInViewport();
+  await expect(page.locator('#profile-menu')).toBeInViewport();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 

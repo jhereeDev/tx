@@ -4,8 +4,10 @@ import {uiIcon} from './ui-icons';
 export type Look={git:boolean;commits:boolean;brief:boolean;command:string;check:string};
 const TALK='ax.talk-projects.v1',list=(key:string):string[]=>{try{const v:unknown=JSON.parse(localStorage.getItem(key)??'[]');return Array.isArray(v)?v.filter((x):x is string=>typeof x==='string'):[];}catch{return [];}};
 /** Projects in which the user wants the AIs to talk from the start. */
-export const talksHere=(project:string)=>list(TALK).includes(project);
-export const setTalksHere=(project:string,on:boolean)=>localStorage.setItem(TALK,JSON.stringify([...list(TALK).filter(p=>p!==project),...(on?[project]:[])].slice(-200)));
+/** Switched on once, it is on in every project. Before 1.7.1 it was kept for each project, and that still counts. */
+const ALWAYS='ax.talk.always';
+export const talksHere=(project:string)=>localStorage.getItem(ALWAYS)==='on'||list(TALK).includes(project);
+export function setTalksHere(_project:string,on:boolean){if(on)localStorage.setItem(ALWAYS,'on');else{localStorage.removeItem(ALWAYS);/* Off means off, also where it was kept for one project. */localStorage.removeItem(TALK);}}
 /** What TX does in this project, shown on the start page. TX only adds files after a click. */
 export function createSetup(host:HTMLElement,hooks:{project:()=>string;ais:()=>number;checkpoints:()=>boolean;talk:(on:boolean)=>Promise<void>;addAccount:()=>void;challenge:()=>void;refresh:()=>void;notice:(message:unknown,error?:boolean)=>void}){
  let project='',look:Look|undefined,busy=false;
@@ -21,7 +23,7 @@ export function createSetup(host:HTMLElement,hooks:{project:()=>string;ais:()=>n
    row(look.git&&look.commits,'Git',look.git&&!look.commits?'Make a first commit, so separate copies and Challenge can work':look.git?`Changes${hooks.checkpoints()?', automatic checkpoints':''} and Challenge work`:'Changes, checkpoints and Challenge need it',look.git?undefined:{label:'Set up Git',run:()=>void apply({git:true})}),
    row(look.brief,'Shared brief',look.brief?'Claude and Codex read the same instructions':'One file that tells every AI how to work here',look.brief?undefined:{label:'Add AGENTS.md',run:()=>void apply({brief:true})}),
    row(!!look.command,'Tests',look.command?(look.check||look.command):'Not found. You can enter the command in Challenge',look.git?{label:'Challenge',run:hooks.challenge}:undefined),
-   row(talks,'AIs can talk',talks?'On whenever this project opens':'They can message each other while you watch',{label:talks?'Turn off':'Always on here',run:()=>void hooks.talk(!talks).then(paint)}));
+   row(talks,'AIs can talk',talks?'Always on, until you turn it off':'They can message each other while you watch',{label:talks?'Turn off':'Turn on',run:()=>void hooks.talk(!talks).then(paint)}));
  }
  async function apply(what:{git?:boolean;brief?:boolean}){
   const own=hooks.project();if(busy)return;busy=true;paint();

@@ -4,7 +4,7 @@ test('an AI works in its own copy, and the work comes in only on a click',async(
  await opened(page,{accounts:3});await page.evaluate(()=>document.getElementById('copies-open')!.click());const dialog=page.locator('#copies-dialog');await expect(dialog).toContainText('No copies yet.');
  await page.locator('#copy-create').click();await expect(dialog.getByRole('alert')).toContainText('short name');
  await page.locator('#copy-name').fill('coupon');await page.locator('#copy-ai').selectOption({label:'Codex One'});await page.locator('#copy-create').click();await expect(dialog).toHaveCount(0);
- await expect(page.locator('.pane-label')).toHaveText('Codex One · coupon');await expect.poll(async()=>(await calls(page,'start_terminal'))[0]).toMatchObject({accountId:'x1',copy:'coupon'});
+ await expect(page.locator('#terminal .pane-label')).toHaveText('Codex One · coupon');await expect.poll(async()=>(await calls(page,'start_terminal'))[0]).toMatchObject({accountId:'x1',copy:'coupon'});
  // One click still opens every AI in the project itself.
  await page.keyboard.press('F10');await expect(page.locator('.terminal-pane')).toHaveCount(4);await expect.poll(async()=>(await calls(page,'start_terminal')).map((a:any)=>a.copy)).toEqual(['coupon',null,null,null]);
  await page.evaluate(()=>{Object.assign((window as any).copies[0],{open:[' M a.ts','?? n.ts'],files:['a.ts']});document.getElementById('copies-open')!.click();});
@@ -24,7 +24,7 @@ test('uncommitted work is lost only after a second, plain click',async({page})=>
 test('a terminal in a copy reopens in that copy',async({page})=>{
  await opened(page,{accounts:2});await page.evaluate(()=>{(window as any).copies=[{name:'x',branch:'tx/x',folder:'/x',open:[],commits:0,files:[],missing:false}];document.getElementById('copies-open')!.click();});await page.locator('#copy-open-x').click();await expect(page.locator('.pane-status')).toHaveText('Ready');
  await page.evaluate(()=>document.getElementById('close-project')!.click());await page.locator('#leave-here').click();await expect(page.locator('#workspace-name')).toContainText('No folder open');await page.locator('#welcome-open').click();
- await expect(page.locator('.pane-label')).toHaveText('Claude One · x');expect((await calls(page,'start_terminal')).at(-1).copy).toBe('x');
+ await expect(page.locator('#terminal .pane-label')).toHaveText('Claude One · x');expect((await calls(page,'start_terminal')).at(-1).copy).toBe('x');
 });
 test('AIs in a copy are not offered as makers of a change in the project',async({page})=>{
  await opened(page,{accounts:2});await page.evaluate(()=>{(window as any).copies=[{name:'x',branch:'tx/x',folder:'/x',open:[],commits:0,files:[],missing:false}];document.getElementById('copies-open')!.click();});await page.locator('#copy-open-x').click();await expect(page.locator('.pane-status')).toHaveText('Ready');

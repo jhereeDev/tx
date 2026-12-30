@@ -29,6 +29,7 @@ async function boot(page: Page, init: object = {}) {
           case 'create_entry': if (a.path in w.disk) throw 'This path already exists.'; w.disk[a.path] = ''; return;
           case 'save_file': gone(); if (w.failSave) throw 'No space left on device.'; if (w.disk[a.path] !== a.expected) throw 'changed on disk'; w.disk[a.path] = a.text; return null;
           case 'watch_workspace': return;
+          case 'secret': return {};
           default: throw 'unexpected ' + c;
         }
       } };

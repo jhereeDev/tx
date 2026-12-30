@@ -6,12 +6,13 @@ import {plainText} from './paste';
 import {acceptsMessage,classify,statusLabel,type AgentStatus} from './agent-status';
 import {invoke,Channel} from '@tauri-apps/api/core';
 import type {Terminal} from '@xterm/xterm';import type {FitAddon} from '@xterm/addon-fit';import type {Profile,Settings} from './settings';
+import {aiIcon} from './ai-icons';
 /**
  * launching: start_terminal was called and has not answered, so the backend may or may not know this id.
  * launched: it answered with success. closing: remove the tab once nothing is left running.
  */
-export type Item={/** The last character they typed. */typed?:string;/** The user typed something here that was not sent yet, as far as TX can tell. */draft?:boolean;/** When they last did anything here. */touched?:number;/** TX itself is typing. */own?:boolean;/** How many prompts the user sent here. Answers to questions do not count. */prompts?:number;/** One message at a time. */delivering?:boolean;displayName?:string;/** Open the find bar. */find?:()=>void;pasteText?:(text:string)=>Promise<boolean>;id:number;profile:Profile;host:HTMLElement;term?:Terminal;fit?:FitAddon;starting:boolean;running:boolean;cancelled:boolean;launching?:boolean;launched?:boolean;closing?:boolean;removed?:boolean;workspace:string;stopWarning?:string;cleanupConfirmed?:boolean;cleanupIncomplete?:boolean;stopping?:Promise<boolean>;pending:number;input:Promise<void>;resize:Promise<void>;closed?:string;error?:boolean;status:AgentStatus;title:string;progress?:boolean;used?:boolean;entered?:boolean;resumed?:number;exitCode?:number;conversation?:string};
-type Hooks={onNewTerminal?:()=>void|Promise<void>;canStart?:()=>boolean;onSplitAccount?:(item:Item)=>Promise<void>;canSplitAccount?:(item:Item)=>boolean;onToggleMaximized?:()=>void;isMaximized?:()=>boolean;panel?:()=>{position:'left'|'right'|'bottom';alignment:'center'|'justify'};onMovePanel?:(position:'left'|'right'|'bottom')=>void;onAlignPanel?:(alignment:'center'|'justify')=>void;onHidePanel?:()=>void;workspace?:()=>string;checkpoint?:(item:Item,text:string)=>void;gridOpened?:()=>void;notice:(message:unknown,error?:boolean)=>void;changed:()=>void;activity:()=>void;confirm:(message:string)=>Promise<boolean>;openFile:(path:string,line?:number)=>void;status?:(item:Item,previous:AgentStatus)=>void;exited?:(item:Item)=>void;reopen?:(item:Item)=>void;conversation?:(item:Item)=>void;picture?:(item:Item,file:File)=>void;openSite?:(url:string)=>void;/** The user pressed Enter in this terminal, outside a question. */asked?:(item:Item)=>Promise<void>|undefined};
+export type Item={/** The last character they typed. */typed?:string;/** The user typed something here that was not sent yet, as far as TX can tell. */draft?:boolean;/** Any letter since the last Enter or Ctrl+C, also at a question. */wrote?:boolean;/** When they last did anything here. */touched?:number;/** TX itself is typing. */own?:boolean;/** How many prompts the user sent here. Answers to questions do not count. */prompts?:number;/** One message at a time. */delivering?:boolean;displayName?:string;/** Open the find bar. */find?:()=>void;pasteText?:(text:string)=>Promise<boolean>;id:number;profile:Profile;host:HTMLElement;term?:Terminal;fit?:FitAddon;starting:boolean;running:boolean;cancelled:boolean;launching?:boolean;launched?:boolean;closing?:boolean;removed?:boolean;workspace:string;stopWarning?:string;cleanupConfirmed?:boolean;cleanupIncomplete?:boolean;stopping?:Promise<boolean>;pending:number;input:Promise<void>;resize:Promise<void>;closed?:string;error?:boolean;status:AgentStatus;title:string;progress?:boolean;used?:boolean;entered?:boolean;resumed?:number;exitCode?:number;conversation?:string};
+type Hooks={onNewTerminal?:()=>void|Promise<void>;canStart?:()=>boolean;onSplitAccount?:(item:Item)=>Promise<void>;canSplitAccount?:(item:Item)=>boolean;onToggleMaximized?:()=>void;isMaximized?:()=>boolean;panel?:()=>{position:'left'|'right'|'bottom';alignment:'center'|'justify'};onMovePanel?:(position:'left'|'right'|'bottom')=>void;onAlignPanel?:(alignment:'center'|'justify')=>void;onHidePanel?:()=>void;workspace?:()=>string;checkpoint?:(item:Item,text:string)=>void;gridOpened?:()=>void;notice:(message:unknown,error?:boolean)=>void;changed:()=>void;activity:()=>void;confirm:(message:string)=>Promise<boolean>;openFile:(path:string,line?:number)=>void;status?:(item:Item,previous:AgentStatus)=>void;exited?:(item:Item)=>void;reopen?:(item:Item)=>void;conversation?:(item:Item)=>void;offerCopy?:(who:string,text:string)=>void;picture?:(item:Item,file:File)=>void;openSite?:(url:string)=>void;/** The user pressed Enter in this terminal, outside a question. */asked?:(item:Item)=>Promise<void>|undefined};
 const MAX_INPUT=256*1024;
 /** Drop everything a terminal could act on; an embedded ESC [ 201 ~ would end the paste early. Tabs and line breaks stay. */
 /** Why context cannot be inserted now, or undefined. Without bracketed paste a shell would run each line. */
@@ -20,6 +21,7 @@ function noteTyping(item:Item,data:string){
  const own=data.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1bP[^\x1b]*\x1b\\|\x1b\[M[\s\S]{3}|\x1b\[(?:[<?>=][\d;]*[ -/]*[@-~]|[\d;]+[ -/]*[Rcnty]|[IO])/g,'');
  if(!own)return;
  item.touched=Date.now();
+ if(/[\r\x03]$/.test(own))item.wrote=false;else if(/[^\x00-\x1f\x7f]/.test(own))item.wrote=true;
  // An answer to a question on the screen is not the beginning of a prompt.
  if(item.status==='waiting'){item.draft=false;return;}
  // Enter sends it, Ctrl+C clears it. With Shift or Alt, or after a backslash, Enter is only a new line. Up and
@@ -102,7 +104,11 @@ export function createTerminals(host:HTMLElement,tabs:HTMLElement,hooks:Hooks,se
   for(let y=buffer.baseY+term.rows-1;y>=buffer.baseY;y--){
    const line=buffer.getLine(y),box=/^\s*[│┃]?\s*[❯›>](?=\s|$)/.exec(line?.translateToString(true)??'');if(!line||!box)continue;
    // Beyond the last column a line keeps what was there before the pane became narrower.
-   for(let x=box[0].length;x<Math.min(line.length,term.cols);x++){const cell=line.getCell(x),text=cell?.getChars().trim();if(cell&&text&&!/^[│┃]$/.test(text)&&!cell.isDim()&&!cell.isInverse())return false;}
+   const from=box[0].length,shown=(x:number)=>line.getCell(x)?.getChars().trim();
+   let first=from;while(first<term.cols&&!shown(first))first++;
+   // Without the focus Claude draws the first letter of its faint suggestion like normal text.
+   if(!item.draft&&!item.wrote&&shown(first+1)&&line.getCell(first+1)?.isDim())first++;else first=from;
+   for(let x=first;x<Math.min(line.length,term.cols);x++){const cell=line.getCell(x),text=cell?.getChars().trim();if(cell&&text&&!/^[│┃]$/.test(text)&&!cell.isDim()&&!cell.isInverse())return false;}
    return true;
   }
   return false;
@@ -128,7 +134,7 @@ export function createTerminals(host:HTMLElement,tabs:HTMLElement,hooks:Hooks,se
  item.host.querySelector<HTMLElement>('.pane-reopen')!.hidden=!isAgent(item)||!!item.profile.login||item.running||item.starting||item.cleanupConfirmed===false;
  focus.textContent=zoom?'Restore':'Expand';
  focus.title=(zoom?'Restore layout':'Expand '+name(item));item.host.querySelector<HTMLElement>('.pane-label')!.textContent=name(item);
- const tab=document.createElement('button');tab.className='terminal-tab'+(item.id===active?' selected':'');tab.textContent=`${name(item)} ${item.starting?'◌':item.running?'●':'○'}`;tab.title=item.profile.command+' '+item.profile.args.join(' ');tab.dataset.terminal=String(item.id);bindContextMenu(tab,()=>({items:menuItems(item,true),label:'Terminal actions',notice:error=>hooks.notice(error,true),restoreFocus:()=>restore(item,true)}));tab.onclick=()=>{active=item.id;render();item.term?.focus();};const close=document.createElement('button');close.append(uiIcon('close'));close.setAttribute('aria-label',`Close terminal ${name(item)}`);close.onclick=()=>void remove(item);const wrapper=document.createElement('span');wrapper.append(tab,close);tabs.append(wrapper);}if(visible==='columns'||visible==='rows')for(let i=0;i<items.length-1;i++){
+ const tab=document.createElement('button');tab.className='terminal-tab'+(item.id===active?' selected':'');tab.textContent=`${name(item)} ${item.starting?'◌':item.running?'●':'○'}`;{const mark=aiIcon(item.profile.command,13);if(mark)tab.prepend(mark);}tab.title=item.profile.command+' '+item.profile.args.join(' ');tab.dataset.terminal=String(item.id);bindContextMenu(tab,()=>({items:menuItems(item,true),label:'Terminal actions',notice:error=>hooks.notice(error,true),restoreFocus:()=>restore(item,true)}));tab.onclick=()=>{active=item.id;render();item.term?.focus();};const close=document.createElement('button');close.append(uiIcon('close'));close.setAttribute('aria-label',`Close terminal ${name(item)}`);close.onclick=()=>void remove(item);const wrapper=document.createElement('span');wrapper.append(tab,close);tabs.append(wrapper);}if(visible==='columns'||visible==='rows')for(let i=0;i<items.length-1;i++){
  const left=items[i].host,right=items[i+1].host,divider=document.createElement('div');divider.className='terminal-divider';divider.tabIndex=0;divider.setAttribute('role','separator');divider.setAttribute('aria-label','Resize terminal split');divider.setAttribute('aria-orientation',split==='columns'?'vertical':'horizontal');left.after(divider);
  const resize=(delta:number)=>{const horizontal=split==='columns',a=horizontal?left.clientWidth:left.clientHeight,b=horizontal?right.clientWidth:right.clientHeight,total=a+b,min=horizontal?140:80,next=Math.max(min,Math.min(total-min,a+delta));left.style.flex=`${next} 1 0px`;right.style.flex=`${total-next} 1 0px`;fit();};
  divider.onkeydown=e=>{if(['ArrowLeft','ArrowUp','ArrowRight','ArrowDown'].includes(e.key)){e.preventDefault();resize(['ArrowLeft','ArrowUp'].includes(e.key)?-16:16);}};
@@ -178,10 +184,10 @@ export function createTerminals(host:HTMLElement,tabs:HTMLElement,hooks:Hooks,se
  function input(item:Item,data:string){if(!item.running&&!item.starting)return;let before:Promise<void>|undefined;
   if(!item.own)noteTyping(item,data);/* The user's own Enter, not an answer to a question: it starts a new exchange between AIs. */if(data==='\r'&&!item.own&&item.status!=='waiting'){item.entered=true;item.prompts=(item.prompts??0)+1;before=hooks.asked?.(item);}if(!item.used&&data.includes('\r')){item.used=true;hooks.changed();}if(item.pending+data.length>MAX_INPUT){hooks.notice('Input queue full; paste a smaller block.',true);return;}item.pending+=data.length;item.input=item.input.then(async()=>{await before;if(item.cancelled)return;for(const chunk of data.match(/.{1,4096}/gsu)??[]){if(item.cancelled)return;await invoke('terminal_write',{id:item.id,data:chunk});}}).catch(e=>hooks.notice(e,true)).finally(()=>{item.pending-=data.length;});}
  async function spawn(profile:Profile,resume?:number){if(items.length>=settings().terminal.maxSessions){hooks.notice('Close a terminal tab before adding another.',true);return;}
-  const panel=document.createElement('section');panel.className='terminal-pane';const label=document.createElement('div');label.className='terminal-pane-title';const labelText=document.createElement('span');labelText.className='pane-label';labelText.textContent=profile.label;const chip=document.createElement('span');chip.className='pane-status';label.append(labelText,chip);if(bypasses(profile)){const mode=document.createElement('span');mode.className='pane-bypass';mode.textContent='Bypass';mode.title='This AI edits files and runs commands without asking.';label.append(mode);}const body=document.createElement('div');body.className='terminal-instance';panel.append(label,body);host.append(panel);
+  const panel=document.createElement('section');panel.className='terminal-pane';const label=document.createElement('div');label.className='terminal-pane-title';const labelText=document.createElement('span');labelText.className='pane-label';labelText.textContent=profile.label;const chip=document.createElement('span');chip.className='pane-status';const mark=aiIcon(profile.command);if(mark)label.append(mark);label.append(labelText,chip);if(bypasses(profile)){const mode=document.createElement('span');mode.className='pane-bypass';mode.textContent='Bypass';mode.title='This AI edits files and runs commands without asking.';label.append(mode);}const body=document.createElement('div');body.className='terminal-instance';panel.append(label,body);host.append(panel);
   const item:Item={status:'starting',title:'',id:++serial,profile:structuredClone(profile),host:panel,starting:true,running:true,cancelled:false,workspace:hooks.workspace?.()??'',used:resume!==undefined,resumed:resume,pending:0,input:Promise.resolve(),resize:Promise.resolve()};const focus=document.createElement('button');focus.className='pane-focus';focus.type='button';
   const expand=()=>{if(items.length<2||split==='none')return;active=item.id;zoom=!zoom;render();item.term?.focus();};
-  focus.onclick=expand;label.ondblclick=e=>{if(e.target!==focus)expand();};label.append(focus);
+  focus.onclick=expand;label.ondblclick=e=>{if(e.target!==focus)expand();};const shut=document.createElement('button');shut.type='button';shut.className='pane-close';shut.append(uiIcon('close'));shut.setAttribute('aria-label',`Close ${profile.label}`);shut.title='Close this terminal';shut.onclick=()=>void remove(item);label.append(focus,shut);
   const reopen=document.createElement('button');reopen.className='pane-reopen';reopen.type='button';reopen.hidden=true;reopen.textContent='Reopen';reopen.title='Start this AI again in the same conversation';reopen.onclick=()=>hooks.reopen?.(item);focus.before(reopen);
   bindContextMenu(body,()=>({items:menuItems(item),label:'Terminal actions',notice:error=>hooks.notice(error,true),restoreFocus:()=>restore(item)}));
   bindContextMenu(label,()=>({items:menuItems(item,true),label:'Terminal actions',notice:error=>hooks.notice(error,true),restoreFocus:()=>restore(item,true)}));
@@ -189,7 +195,7 @@ export function createTerminals(host:HTMLElement,tabs:HTMLElement,hooks:Hooks,se
   if(items.length===4&&profile.command!=='lazygit'){split='grid';hooks.gridOpened?.();}
   panel.addEventListener('focusin',()=>{if(active!==item.id){active=item.id;render();}});render();
   let timeout:ReturnType<typeof setTimeout>|undefined;let toolsWarning:string|null=null,exitedEarly=false;
-  try{const {createTerminal}=await import('./terminal-view');build??=invoke<number|null>('windows_build_number').catch(e=>{build=undefined;throw e;});const number=await build;if(item.removed)return;const made=createTerminal(body,m=>hooks.notice(m,true),number,hooks.confirm,settings().terminal.scrollback,isAgent(item)?file=>hooks.picture?.(item,file):undefined,()=>!item.removed&&item.running&&!item.starting&&!item.closing&&!item.cancelled);item.term=made.terminal;item.fit=made.fit;item.pasteText=made.pasteText;item.find=made.find;item.term.onData(data=>input(item,data));
+  try{const {createTerminal}=await import('./terminal-view');build??=invoke<number|null>('windows_build_number').catch(e=>{build=undefined;throw e;});const number=await build;if(item.removed)return;const made=createTerminal(body,m=>hooks.notice(m,true),number,hooks.confirm,settings().terminal.scrollback,isAgent(item)?file=>hooks.picture?.(item,file):undefined,()=>!item.removed&&item.running&&!item.starting&&!item.closing&&!item.cancelled,text=>hooks.offerCopy?.(name(item),text));item.term=made.terminal;item.fit=made.fit;item.pasteText=made.pasteText;item.find=made.find;item.term.onData(data=>input(item,data));
    item.term.onTitleChange(title=>{item.title=title.slice(0,200);
     // TX asks Codex to show its conversation id, so the same conversation can be reopened. Claude reports it through its own hook.
     const id=item.profile.command==='codex'&&!item.profile.login?/\b[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{1,12}/.exec(title)?.[0]:undefined;
@@ -249,20 +255,24 @@ export function createTerminals(host:HTMLElement,tabs:HTMLElement,hooks:Hooks,se
   * Type a message and send it for the user, who allowed that with "AIs can talk" or asked TX to go on after a limit.
   * `refused`: nothing was typed. `pasted`: it stands in the prompt, and the Enter is left to the user.
   */
- async function deliver(id:number,text:string,what='A message from another AI',wanted:()=>boolean=()=>true):Promise<'refused'|'pasted'|'sent'>{
+ async function deliver(id:number,text:string,what='A message from another AI',wanted:()=>boolean|Promise<boolean>=()=>true,/** The same at this very moment, as far as this window knows. */still:()=>boolean=()=>wanted()!==false):Promise<'refused'|'pasted'|'sent'>{
   const item=items.find(t=>t.id===id),clean=plainText(text);if(!item||item.delivering||!clean.trim()||clean.length>MAX_INPUT-16)return'refused';
   item.delivering=true;
   try{
    if(item.term)await new Promise<void>(done=>item.term!.write('',done));
-   if(!wanted()||!idle(id))return'refused';
+   if(!await wanted()||!idle(id))return'refused';
    const own=(run:()=>void)=>{item.own=true;try{run();}finally{item.own=false;}},touched=item.touched;
    own(()=>item.term!.paste(clean));
    // A CLI may take an Enter that comes too soon for a part of the pasted text. Then TX waits until it sees the message
    // box: a screen it does not know can be a question. Meanwhile the user may have typed, sent it or called it off, and
    // this Enter must never answer or repeat anything.
-   const lost=()=>!!refusal(item)||!!item.draft||item.touched!==touched||item.status==='waiting'||item.status==='working'||!wanted();
-   for(let i=0;i<25;i++){await new Promise(done=>setTimeout(done,i?100:400));updateStatus(item);if(lost()||item.status==='ready')break;}
-   if(lost()||item.status!=='ready'){
+   const lost=()=>!!refusal(item)||!!item.draft||item.touched!==touched||item.status==='waiting'||item.status==='working';let stop=false;
+   for(let i=0;i<25;i++){await new Promise(done=>setTimeout(done,i?100:400));updateStatus(item);if(!await wanted()){stop=true;break;}if(lost()||item.status==='ready')break;}
+   if(!stop&&!await wanted())stop=true;
+   // The screen may have changed during that question, or the user called it off. Nothing is waited for between this look
+   // and the Enter.
+   if(item.term)await new Promise<void>(done=>item.term!.write('',done));updateStatus(item);
+   if(stop||!still()||lost()||item.status!=='ready'){
     if(!item.removed&&item.status!=='working')hooks.notice(`${what} is in the prompt of ${name(item)}. Press Enter there to send it.`);return'pasted';}
    own(()=>input(item,'\r'));return'sent';
   }finally{item.delivering=false;}

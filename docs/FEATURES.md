@@ -66,7 +66,7 @@ Evidence: `src/main.ts`, `src/source-view.ts`, `src/preview.ts`, `src/pdf-view.t
 ## Terminals, launch and grid
 
 What: run shells and AI CLIs, alone or in a visible group.
-Reach: select `#profile` and click `#start-terminal`; F10 / `#launch-ais` launches chosen AIs. Terminal > `#launch-choose` chooses the launch set. Ctrl+J shows/hides the panel.
+Reach: click `#profile-menu` (New terminal) and pick an AI or a shell, which opens at once; F10 / `#launch-ais` launches chosen AIs. Terminal > `#launch-choose` chooses the launch set. Ctrl+J shows/hides the panel.
 Drive: `#terminal-tabs [data-terminal="<id>"]` selects a session; `.terminal-pane` contains `.terminal-instance`, `.pane-status` and `.xterm-helper-textarea`. Scope by the intended pane, focus its input, then send keys. `#stop-terminal` stops the active session; a tab's `Close terminal <name>` button removes it.
 Arrange: Terminal menu `#grid-terminal`, `#split-terminal`, `#stack-terminal`. Check `#terminal[data-split]` (`grid`, `columns`, `rows`, `none`), visible panes and their bounds. F6 zooms; `#maximize-terminals` maximizes the area; `#hide-terminal` only hides it. F8 cycles AIs, favoring one waiting for input. F4 launches Lazygit if installed.
 Find: Ctrl+F in a terminal, its menu `terminal-find` or the palette opens `.terminal-find` in that pane; Enter goes to the older match, Shift+Enter to the newer one, Escape closes. It searches what the terminal still holds, and Ctrl+F no longer reaches the program.
@@ -86,6 +86,13 @@ Traps: new accounts default to bypass; missing permission on an existing account
 Workflows: `.agents-view`, `#agents-task`, `.agents-step`, labels `Role name`, `Account`, `Access`, `Saved workflows`; `.agents-run[data-agent-row="run:<id>"]` and scoped `Details / review`. Review actions include `#agents-run-approve`, `#agents-run-reject`, `#agents-run-review-again`; inspect review output and project diff after apply. Account/run rows refresh; a workflow is distinct from ordinary terminal work.
 Evidence: `src/account-form.ts`, `src/agents-view.ts`, `src/permissions.ts`; `tests/accounts-integration.spec.ts`, `tests/agents-view.spec.ts`.
 
+## Fresh sessions and finished AIs
+
+What: before a Claude chat is full, Claude saves a handoff and the work goes on in a fresh session, as the next part of the same terminal. A mark counts the AIs that finished while you looked elsewhere.
+Reach: `.pane-fresh` in the title of a terminal, palette “Continue this Claude chat in a fresh session” and “Fresh session before a Claude chat is full” (off, I start it, by itself); `.pane-part` opens `#fresh-dialog` with the earlier handoffs; `#status-finished` in the footer.
+Drive/check: Claude’s `PostToolUse`, `UserPromptSubmit` and `Stop` hooks run TX with `--ax-fresh`. The size comes from the chat’s own file. TX asks at 300,000 tokens, or at 70% of a smaller window, and again after 40,000 more. The offer appears only when a handoff newer than the request was saved.
+Traps: only Claude so far. “I start it” leaves the Enter to the user; “by itself” also asks Claude to pause a long turn. Nothing is replaced while the AI works, asks, has background tasks or wake-ups, or while something stands in its message box. An unknown size counts as not full.
+
 ## Status and usage
 
 What: report whether an AI appears ready, working, waiting or stopped, plus available usage information.
@@ -102,6 +109,14 @@ Check: a minute after the reset, `The usage limit has reset. Continue where you 
 Traps: this is one try at the time the CLI named, not proof that the AI may work again. It needs an empty message box: a limit menu, a half-written prompt or a question stops it, and after ten minutes a toast says so. It cannot be planned while such a screen is up. A key typed there, work started there, AIs can talk, another conversation or limit, closing the project or six hours of delay end the plan. No real limit was driven yet.
 Awake: palette “Keep the PC awake while an AI works”, off by default; a planned continue always keeps Windows awake. It does not stop Sleep, the lid or a laptop's battery rules. `powercfg /requests` (as administrator) shows “An AI is working in TX”.
 Evidence: `src/resume.ts`, `src/awake.ts`, `src/usage.ts`, `src/board.ts`, `src-tauri/src/awake.rs`; `tests/limits.spec.ts`.
+
+## Plan
+
+What: one AI proposes steps for a goal, the user approves, TX hands out one step at a time, another AI reviews the fixed result and the user accepts it.
+Reach: `#plan-open` above the AI list, or palette “Plan: one AI hands out the work…”.
+Drive: `#plan-goal`, `#plan-lead`, `#plan-ask`; a proposal has `.plan-edit li` and `#plan-approve`; a running plan has `.plan-columns` with `[data-column=you]` and `[data-step="1"]`.
+Check: `#plan-open` says the step and has `data-attention=true` when the user is needed.
+Traps: needs Git with a first commit and AI terminals that have the TX tools. The rules are in `terminal_plan.rs`. A step waits until its AI is idle with an empty message box.
 
 ## AIs can talk and Messages
 

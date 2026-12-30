@@ -6,7 +6,9 @@ import type {Item} from './terminals';
 type State='todo'|'doing'|'blocked'|'done';
 type Task={id:number;title:string;state:State;files:string[];note:string;byUser:boolean;changed:number;rev:number;owner:null|{session:number;name:string;open:boolean;copy:boolean};clashes:{file:string;task:number}[]};
 type Question={id:number;session:number;name:string;open:boolean;task:number|null;text:string;at:number;answer:string;answered:boolean};
-type View={goal:string;tasks:Task[];questions:Question[]};
+/** A limit of one subscription that is nearly used up, and who surely has room, the freest first. */
+type Near={login:string;ids:number[];minutes:number;used:number;resets:number;room:{id:number;used:number}[]};
+type View={goal:string;tasks:Task[];questions:Question[];near?:Near[]};
 type Hooks={project:()=>string;/** Nobody can see this window. */unseen:()=>boolean;sessions:()=>Item[];limits:()=>Limit[];results:()=>{id:number;text:string}[];openResult:(id:number)=>void;ask:()=>void;plans:()=>void;changes:()=>string[];notice:(message:unknown,error?:boolean)=>void;/** Resolves to whether the text is in the prompt. */ send:(id:number,text:string,then:string)=>Promise<boolean>;focus:(id:number)=>void;goOn:(id:number)=>void;/** Go on in the same terminal after the reset. */later:{cut:(ids:number[])=>number[];planned:(id:number)=>number|undefined;/** Also those whose limit has reset meanwhile. */all:()=>{id:number;at:number}[];plan:(id:number)=>void;cancel:(id:number)=>void};tell:(text:string)=>void};
 /** Every how many turns of the timer a window without running AIs looks at the board. */
 const IDLE=3;
@@ -20,12 +22,12 @@ export function createBoard(button:HTMLButtonElement,hooks:Hooks){
  const drafts=new Map<number,string>(),sent=new Map<number,number>(),told=new Set<string>();
  const waiting=()=>hooks.sessions().filter(t=>t.status==='waiting');
  function paint(){
-  const count=view.questions.filter(q=>!q.answered).length+waiting().length+hooks.limits().length+hooks.results().length;
+  const count=view.questions.filter(q=>!q.answered).length+waiting().length+hooks.limits().length+hooks.results().length+(view.near?.length??0);
   button.hidden=!shown;button.textContent=count?`Team · ${count} for you`:'Team';button.dataset.waiting=String(count>0);button.title='Team board, and what waits for you';repaint?.();
  }
  async function ask(given:object){
   const project=hooks.project();if(!project)return;
-  const next=await invoke<View|null>('terminal_board',{project,given});
+  const next=await invoke<View|null>('terminal_board',{project,given:{...given,ais:hooks.sessions().filter(t=>t.running&&t.launched&&!t.profile.login).map(t=>t.id)}});
   if(project!==hooks.project()||!next?.tasks)return;
   for(const q of next.questions){const key=`${project}|${q.id}`;if(told.has(key))continue;
    // The window that has this AI tells the user. If it closed before it could, any other one does.
@@ -48,6 +50,8 @@ export function createBoard(button:HTMLButtonElement,hooks:Hooks){
   goal.onchange=()=>void run({action:'goal',text:goal.value});
   add.onsubmit=e=>{e.preventDefault();const text=what.value;if(text.trim())void run({action:'add',text}).then(ok=>{if(ok&&what.value===text)what.value='';});};
   const put=async(id:number,text:string,then:string)=>{dialog.close();return hooks.send(id,text,then);};
+  const start=(t:Task)=>`Work on task ${t.id} of the team board: ${t.title}\nRead team_board first and keep the task up to date with update_task.`;
+  const called=(id:number)=>{const t=hooks.sessions().find(t=>t.id===id);return t?.displayName??t?.profile.label??'';};
   function question(q:Question){
    const card=node('article'),head=node('header'),who=node('strong',q.name),when=node('span',clock(q.at));card.dataset.kind='question';head.append(who,when);card.append(head,node('p',q.text));
    const actions=node('div','','team-actions'),here=hooks.sessions().some(t=>t.id===q.session&&t.running),dismiss=push(q.answered?'Remove':'Dismiss',()=>void run({action:'dismiss',id:q.id}));
@@ -73,7 +77,7 @@ export function createBoard(button:HTMLButtonElement,hooks:Hooks){
    const actions=node('div','','team-actions');
    if(t.state==='done')actions.append(push('Open again',()=>void run({action:'state',id:t.id,rev:t.rev,state:t.owner?'doing':'todo'})));
    else{
-    if(item)actions.append(push('Put in its prompt',()=>void put(item.id,`Work on task ${t.id} of the team board: ${t.title}\nRead team_board first and keep the task up to date with update_task.`,'The task is in the prompt. Press Enter to start.')));
+    if(item)actions.append(push('Put in its prompt',()=>void put(item.id,start(t),'The task is in the prompt. Press Enter to start.')));
     actions.append(push('Mark done',()=>void run({action:'state',id:t.id,rev:t.rev,state:'done'})));
    }
    let sure=false;const remove=push('Remove',()=>{if(!sure){sure=true;remove.textContent='Remove for good?';return;}void run({action:'remove',id:t.id});});actions.append(remove);card.append(actions);return card;
@@ -88,10 +92,17 @@ export function createBoard(button:HTMLButtonElement,hooks:Hooks){
    const mine:HTMLElement[]=view.questions.filter(q=>!q.answered).map(question);
    for(const s of waiting()){const card=node('article'),actions=node('div','','team-actions');card.dataset.kind='waiting';card.append(node('p',`${s.profile.label} seems to wait for an answer in its terminal.`));actions.append(push('Show',()=>{dialog.close();hooks.focus(s.id);},'primary'));card.append(actions);mine.push(card);}
    for(const r of hooks.results()){const card=node('article'),actions=node('div','','team-actions');card.dataset.kind='result';card.append(node('p',r.text));actions.append(push('Open',()=>{dialog.close();hooks.openResult(r.id);},'primary'));card.append(actions);mine.push(card);}
-   const called=(id:number)=>{const t=hooks.sessions().find(t=>t.id===id);return t?.displayName??t?.profile.label??'';};
    for(const p of hooks.later.all()){const card=node('article'),actions=node('div','','team-actions');card.dataset.kind='later';card.append(node('p',`${called(p.id)} goes on by itself a minute after ${clock(p.at)}, unless you type there.`));actions.append(push('Do not continue',()=>hooks.later.cancel(p.id)));card.append(actions);mine.push(card);}
    for(const l of hooks.limits()){const card=node('article'),actions=node('div','','team-actions');card.dataset.kind='limit';card.append(node('p',`${l.name} reached its usage limit. It resets at ${clock(l.until)}.`));actions.append(push('Continue in another AI…',()=>{dialog.close();hooks.goOn(l.ids[0]);},'primary'));
     for(const id of hooks.later.cut(l.ids))if(!hooks.later.planned(id))actions.append(push(`Continue ${called(id)} when it resets`,()=>hooks.later.plan(id)));card.append(actions);mine.push(card);}
+   for(const l of view.near??[]){
+    const card=node('article'),actions=node('div','','team-actions'),names=[...new Set(l.ids.map(called).filter(Boolean))].join(', ');if(!names)continue;
+    const free=l.room.filter(r=>called(r.id)),to=free.find(r=>hooks.sessions().some(s=>s.id===r.id&&s.status==='ready'))??free[0];card.dataset.kind='near';
+    card.append(node('p',`${names} has used ${Math.floor(l.used)}% of its limit for ${l.minutes===10080?'the week':l.minutes%1440?`${Math.round(l.minutes/60)} hours`:`${l.minutes/1440} days`}. It resets at ${clock(l.resets)}. ${to?`${called(to.id)} still has room (${Math.round(to.used)}% used).`:'No other open AI is known to have room.'}`));
+    // Only this click moves a task, and the user still presses Enter there.
+    if(to)for(const t of view.tasks.filter(t=>t.state!=='done'&&t.owner&&l.ids.includes(t.owner.session)))actions.append(push(`Give “${t.title.length>40?`${t.title.slice(0,40)}…`:t.title}” to ${called(to.id)}`,()=>void run({action:'assign',id:t.id,rev:t.rev,session:to.id}).then(ok=>{if(ok)return put(to.id,`${start(t)}\n${t.owner!.name} worked on it before, so it may be half done. Read its note and look at the changes first.${t.owner!.copy?' Those changes are in a separate copy of the project.':''}`,`The task is now with ${called(to.id)}. Press Enter there to start.`);}),'primary'));
+    actions.append(push('Dismiss',()=>void run({action:'warned',limit:{login:l.login,minutes:l.minutes,resets:l.resets}})));card.append(actions);mine.push(card);
+   }
    inbox.replaceChildren(node('h3','For you'),...(mine.length?mine:[node('p','Nothing waits for you.','team-empty')]));
    const parts:HTMLElement[]=[];
    for(const state of ['blocked','doing','todo'] as const){const some=view.tasks.filter(t=>t.state===state);if(some.length)parts.push(node('h3',`${NAMES[state]} ${some.length}`),...some.map(task));}

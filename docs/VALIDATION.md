@@ -2,6 +2,18 @@
 
 TX (formerly AX) is an experimental preview, not a production assurance claim.
 
+## TX 1.8.0
+
+One AI plans the work and TX hands out the steps, a fresh session before a Claude chat is full, usage limits of Grok and between the AIs, copy on select, and a new look. It contains what was prepared as 1.7.1, which had no release of its own.
+
+- 376 browser tests with mocked IPC, also at 900×640, 1280×720 and 3440×1440. Linux Rust: 310 pass; the Rust code did not change after that run. The Rust tests run on GitHub for Linux and Windows with every pull request.
+- In the native Windows app with stand-in AIs, on an earlier build of this version: a plan from the goal to the last step. A step was handed out once, an old ticket and the wrong AI were refused, the review looked at the files as they were handed in, and a later change to them gave a warning before accepting.
+- With real AIs: the author ran a plan with one step in the installed app. Claude Code proposed and did it, and the author accepted the result.
+- The author found that AIs can talk was off after closing TX and restoring the workspace. That is fixed, and browser tests cover it.
+- Limit: TX asks once more right before its Enter whether a plan still runs. A pause from a second window in that last moment can come too late.
+- Not explained: in one plan, every letter "r" was missing from the goal. Typing and pasting the same words in a browser test kept them all.
+- Not tested: a plan with several steps and real AIs, a plan in a WSL project in the native app, two real windows of one project, a real usage limit, and Windows display scaling. TX 1.7.0 stopped responding once with six AIs open; the cause is not known.
+
 ## TX 1.7.0
 
 One task for several AIs, secrets through a private file, failed GitHub builds, recording mode, find in a terminal, keeping the PC awake, and continuing Codex after a usage limit.

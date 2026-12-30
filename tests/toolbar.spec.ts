@@ -15,7 +15,7 @@ for(const width of [1000,1380])test(`beside the editor the terminal buttons stay
  await page.setViewportSize({width,height:880});await busy(page,'Claude for the long client project');
  // Other computers have wider fonts.
  await page.addStyleTag({content:'.terminal-actions button{letter-spacing:.6px}'});const seen=await bar(page);
- expect(seen.items.length).toBeGreaterThan(7);for(const b of seen.items)expect(b,b.id).toMatchObject({inside:true});
+ expect(seen.items.length).toBeGreaterThan(6);for(const b of seen.items)expect(b,b.id).toMatchObject({inside:true});
  expect(Math.max(...seen.items.map(b=>b.height))).toBeLessThanOrEqual(28);const middles=seen.items.map(b=>b.middle);expect(Math.max(...middles)-Math.min(...middles)).toBeLessThanOrEqual(2);
  // Without their words the buttons still say what they are.
  await expect(page.locator('.terminal-actions').getByRole('button',{name:'Challenge',exact:true})).toBeVisible();await expect(page.getByRole('button',{name:'Switch AI',exact:true})).toBeVisible();

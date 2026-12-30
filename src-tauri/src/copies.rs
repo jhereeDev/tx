@@ -27,7 +27,7 @@ fn command(root: &Path, args: &[&str]) -> Command {
     #[cfg(windows)] { use std::os::windows::process::CommandExt; c.creation_flags(0x08000000); }
     c
 }
-fn read(root: &Path, args: &[&str]) -> Option<String> { let mut c = command(root, args); c.env("GIT_OPTIONAL_LOCKS", "0"); snapshots::output(c, Instant::now() + LIMIT).ok().map(|b| String::from_utf8_lossy(&b).into_owned()) }
+pub(crate) fn read(root: &Path, args: &[&str]) -> Option<String> { let mut c = command(root, args); c.env("GIT_OPTIONAL_LOCKS", "0"); snapshots::output(c, Instant::now() + LIMIT).ok().map(|b| String::from_utf8_lossy(&b).into_owned()) }
 /// A command that changes something runs to its end: stopping it halfway would leave locks and half a merge.
 fn write(root: &Path, args: &[&str]) -> Result<(), String> { finish(command(root, args)) }
 fn finish(mut c: Command) -> Result<(), String> {
@@ -128,7 +128,7 @@ fn written(at: &Path, index: &Gone) -> Option<String> {
 }
 /// What is staged right now.
 fn staged(at: &Path) -> Result<String, String> { written(at, &own_index(&git_dir(at)?)?).ok_or("Git could not read what is staged in this copy.".into()) }
-fn tree(at: &Path) -> Result<String, String> { Ok(take(at)?.1) }
+pub(crate) fn tree(at: &Path) -> Result<String, String> { Ok(take(at)?.1) }
 /// All files of the copy as one Git tree, new ones included, without touching its index. Like any `git status`, this
 /// runs the clean filters that the user set up in Git.
 fn take(at: &Path) -> Result<(Gone, String), String> {
@@ -164,10 +164,16 @@ fn start(ws: &Workspace, at: &Path) -> Option<String> {
     let (here, there) = (read(ws.root(), &["rev-parse", "HEAD"])?, read(at, &["rev-parse", "HEAD"])?);
     read(ws.root(), &["merge-base", here.trim(), there.trim()]).map(|s| s.trim().to_owned())
 }
+/// Where a copy began. Noted with its branch, because their common history moves when the project's branch does. Git
+/// drops the note together with the branch.
+fn began(ws: &Workspace, name: &str) -> Option<String> {
+    let at = read(ws.root(), &["config", "--local", "--get", &format!("branch.tx/{name}.txstart")])?.trim().to_owned();
+    (at.len() >= 40 && at.chars().all(|c| c.is_ascii_hexdigit())).then_some(at)
+}
 /// `beside`: another copy that this one has to start from the same commit as, whatever was committed since.
 pub fn create(base: &Path, ws: &Workspace, name: &str, beside: &str) -> Result<String, String> {
     let name = slug(name)?;
-    let from = if beside.is_empty() { "HEAD".to_owned() } else { start(ws, &folder(base, ws, beside)?).ok_or("This copy has no common start with the project.")? };
+    let from = if beside.is_empty() { read(ws.root(), &["rev-parse", "--verify", "-q", "HEAD"]).map_or_else(|| "HEAD".to_owned(), |h| h.trim().to_owned()) } else { folder(base, ws, beside)?; began(ws, &slug(beside)?).ok_or("TX does not know any more where the first copy began, so another one could differ. Start the task again.")? };
     if read(ws.root(), &["rev-parse", "--show-toplevel"]).and_then(|t| fs::canonicalize(t.trim()).ok()).is_none_or(|t| t != ws.root()) { return Err("Copies need the main folder of a Git repository to be open.".into()); }
     if read(ws.root(), &["rev-parse", "--verify", "-q", "HEAD"]).is_none() { return Err("Make a first commit, so there is something to copy.".into()); }
     let place = store(base, ws);
@@ -177,6 +183,12 @@ pub fn create(base: &Path, ws: &Workspace, name: &str, beside: &str) -> Result<S
     let at = place.join(&name);
     if fs::symlink_metadata(&at).is_ok() { return Err(format!("A copy named {name} already exists.")); }
     write(ws.root(), &["worktree", "add", "-q", "-b", &format!("tx/{name}"), &dunce::simplified(&at).to_string_lossy(), &from])?;
+    // Without this note the next copy of the same task could begin elsewhere. This one is new and empty, so it can go.
+    if let Err(e) = write(ws.root(), &["config", "--local", &format!("branch.tx/{name}.txstart"), &from]) {
+        let _ = write(ws.root(), &["worktree", "remove", "--force", &dunce::simplified(&at).to_string_lossy()]);
+        let _ = write(ws.root(), &["branch", "-D", &format!("tx/{name}")]);
+        return Err(format!("Git could not note where this copy begins: {e}"));
+    }
     // Without its packages most projects cannot run their tests. A link that fails is not worth losing the copy.
     let tracked = lines(read(&at, &["ls-files"]));
     for link in challenge::dependencies(ws.root(), tracked.iter()) {
@@ -470,6 +482,20 @@ mod tests {
         fs::remove_dir_all(base).unwrap();
     }
 
+    #[test]
+    fn copies_of_one_task_start_together_although_the_branch_was_changed_between_them() {
+        let (base, ws) = project("together");
+        let at = |name: &str| read(&store(&base, &ws).join(name), &["rev-parse", "HEAD"]).unwrap();
+        fs::write(ws.root().join("a.txt"), "two\n").unwrap();
+        git(ws.root(), &["commit", "-q", "-am", "second"]);
+        let first = create(&base, &ws, "one a", "").unwrap();
+        // The last commit is replaced, so what both have in common is older than where the first copy began.
+        fs::write(ws.root().join("a.txt"), "three\n").unwrap();
+        git(ws.root(), &["commit", "-q", "-a", "--amend", "-m", "instead"]);
+        let second = create(&base, &ws, "one b", &first).unwrap();
+        assert_eq!(at(&first), at(&second));
+        let _ = fs::remove_dir_all(base);
+    }
     #[test]
     fn copies_of_one_task_start_from_the_same_commit() {
         let (base, ws) = project("beside");

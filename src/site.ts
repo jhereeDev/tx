@@ -25,7 +25,7 @@ export function createSite(layout:HTMLElement,hooks:Hooks){
  const pickButton=node('button'),shotButton=node('button');
  pickButton.type=shotButton.type='button';pickButton.id='site-pick';shotButton.id='site-shot';shotButton.append(uiIcon('image'),'Screenshot');shotButton.title='Send what you see to an AI';
  bar.append(control('site-reload','refresh','Reload the page',()=>void call({action:'reload'}).catch(e=>hooks.notice(e,true))),address,pickButton,shotButton,control('site-close','close','Close the preview',()=>void close()));pane.append(bar,stage);layout.append(splitter,pane);
- function paint(){pickButton.replaceChildren(uiIcon('spark'),picking?'Click something…':'Pick');pickButton.title=picking?'Click again to cancel':'Click an element on the page to send it to an AI';pickButton.setAttribute('aria-pressed',String(picking));pickButton.disabled=!live;shotButton.disabled=!live||picking;}
+ function paint(){pickButton.replaceChildren(uiIcon('selection'),picking?'Click something…':'Pick');pickButton.title=picking?'Click again to cancel':'Click an element on the page to send it to an AI';pickButton.setAttribute('aria-pressed',String(picking));pickButton.disabled=!live;shotButton.disabled=!live||picking;}
  /** Something of TX, such as a menu or a dialog, lies over the page. */
  function covered(r:DOMRect){
   if(dragging||document.querySelector('dialog[open]'))return true;

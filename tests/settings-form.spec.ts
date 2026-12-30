@@ -7,8 +7,8 @@ test('invalid numeric and JSON fields cannot be submitted',async({page})=>{await
 
 test('a profile shows one plain permission choice and keeps every other argument',async({page})=>{
  const card=page.locator('.profile-card').first(),access=card.getByLabel('Permissions'),raw=card.getByLabel('Arguments (JSON array)'),given=async()=>(await page.evaluate(()=>(window as any).form.get())).terminal.profiles[0].args;
- await expect(access).toHaveValue('normal');await expect(raw).toBeHidden();await expect(card.getByLabel('Profile ID')).toBeHidden();expect(await page.evaluate(()=>(window as any).changes.length)).toBe(0);
- await access.selectOption('bypass');expect(await given()).toEqual(['--yolo']);await card.getByText('Advanced',{exact:true}).click();await expect(raw).toHaveValue('["--yolo"]');
+ await expect(access).toBeHidden();await expect(card.locator('>summary')).toContainText('asks first');await card.locator('>summary').click();await expect(access).toHaveValue('normal');await expect(raw).toBeHidden();await expect(card.getByLabel('Profile ID')).toBeHidden();expect(await page.evaluate(()=>(window as any).changes.length)).toBe(0);
+ await access.selectOption('bypass');await expect(card.locator('>summary')).toContainText('works without asking');expect(await given()).toEqual(['--yolo']);await card.getByText('Advanced',{exact:true}).click();await expect(raw).toHaveValue('["--yolo"]');
  await raw.fill('["--model","chosen","--dangerously-bypass-approvals-and-sandbox","--","--yolo"]');await expect(access).toHaveValue('bypass');
  await access.selectOption('normal');expect(await given()).toEqual(['--model','chosen','--','--yolo']);await access.selectOption('bypass');expect(await given()).toEqual(['--model','chosen','--yolo','--','--yolo']);
  await card.getByLabel('Command').selectOption('claude');expect(await given()).toEqual(['--model','chosen','--dangerously-skip-permissions','--','--yolo']);await expect(access).toHaveValue('bypass');

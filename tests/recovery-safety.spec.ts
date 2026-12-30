@@ -15,6 +15,7 @@ async function boot(page:Page, recovery='', failOpen=false){
  case 'read_document':return {path:a.path,text:w.disk[a.path]};case 'read_file':return w.disk[a.path];
  case 'save_file':if(w.disk[a.path]!==a.expected)throw Error('Conflict');w.disk[a.path]=a.text;return null;
  case 'rename_entry':case 'trash_entry':if(w.delayOperation)await new Promise(resolve=>w.releaseOperation=resolve);if(c==='rename_entry'){w.disk[a.to]=w.disk[a.from];delete w.disk[a.from];}else delete w.disk[a.path];return '.lean-ide-trash/receipt';
+ case 'secret':return {};
  default:throw Error('Unexpected '+c);
  }}};
  },{recovery,failOpen});await page.goto('/');

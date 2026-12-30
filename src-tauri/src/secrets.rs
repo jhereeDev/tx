@@ -35,10 +35,15 @@ pub fn save(folder: &Path, name: &str, value: &str) -> Result<PathBuf, String> {
     if let Err(e) = written { let _ = fs::remove_dir_all(&place); return Err(e.to_string()); }
     Ok(path)
 }
-/// Delete what is older than `age`. Returns how many could not be deleted.
+/// A link would lead TX to files that are not its own. It neither writes nor deletes through one.
+fn linked(path: &Path) -> bool { fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) }
+/// Delete what is older than `age`. Returns how many could not be deleted, or not even be looked at.
 pub fn sweep(folder: &Path, age: Duration) -> usize {
     let now = SystemTime::now();
-    fs::read_dir(folder).into_iter().flatten().flatten().filter(|e| e.file_name().to_str().is_some_and(own) && e.file_type().is_ok_and(|t| t.is_dir()))
+    let entries = match fs::read_dir(folder) { Ok(entries) => entries, Err(e) => return usize::from(e.kind() != std::io::ErrorKind::NotFound) };
+    let (known, unknown): (Vec<_>, Vec<_>) = entries.partition(Result::is_ok);
+    let unclear = known.iter().flatten().filter(|e| e.file_name().to_str().is_some_and(own) && e.file_type().is_err()).count();
+    unknown.len() + unclear + known.into_iter().flatten().filter(|e| e.file_name().to_str().is_some_and(own) && e.file_type().is_ok_and(|t| t.is_dir()))
         // A clock that was set back must not keep one forever.
         .filter(|e| age.is_zero() || e.metadata().and_then(|m| m.modified()).map_or(true, |t| now.duration_since(t).map_or(true, |a| a > age)))
         .filter(|e| fs::remove_dir_all(e.path()).is_err()).count()
@@ -49,6 +54,7 @@ pub fn change(base: &Path, project: &str, given: &serde_json::Value) -> Result<s
     use sha2::Digest;
     let place: String = sha2::Sha256::digest(project.as_bytes()).iter().take(8).map(|b| format!("{b:02x}")).collect();
     let folder = &base.join("secrets").join(place);
+    if linked(&base.join("secrets")) || linked(folder) { return Err(format!("{} is a link to another folder, so TX does not use it. Remove the link.", folder.display())); }
     if given["sweep"] == true { sweep(folder, KEEP); return Ok(serde_json::json!({})); }
     if given["forget"] == true {
         return match sweep(folder, Duration::ZERO) { 0 => Ok(serde_json::json!({})), n => Err(format!("{n} secret file{} could not be deleted from {}.", if n == 1 { "" } else { "s" }, folder.display())) };
@@ -99,5 +105,29 @@ mod tests {
         let new = save(&folder, "NEW", "2").unwrap();
         assert!(!old.exists() && new.exists());
         fs::remove_dir_all(folder).unwrap();
+    }
+    #[cfg(unix)]
+    #[test]
+    fn what_cannot_be_looked_at_is_not_called_deleted_and_links_are_not_followed() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = std::env::temp_dir().join(format!("tx-secrets-link-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let forget = |base: &Path| change(base, "/a", &serde_json::json!({"forget": true}));
+        // Nothing there at all is fine.
+        forget(&base).unwrap();
+        let file = PathBuf::from(change(&base, "/a", &serde_json::json!({"name": "K", "value": "v"})).unwrap()["path"].as_str().unwrap());
+        let folder = file.parent().unwrap().parent().unwrap().to_path_buf();
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o000)).unwrap();
+        let said = forget(&base);
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(said.unwrap_err().contains("could not be deleted") && file.exists());
+        // The same files, reached through a link.
+        let elsewhere = base.join("elsewhere");
+        fs::rename(&folder, &elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &folder).unwrap();
+        assert!(forget(&base).unwrap_err().contains("is a link"));
+        assert!(change(&base, "/a", &serde_json::json!({"name": "K2", "value": "v"})).is_err());
+        assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 1);
+        fs::remove_dir_all(base).unwrap();
     }
 }

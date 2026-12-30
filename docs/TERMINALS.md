@@ -26,7 +26,7 @@ Claude reports its conversation through a hook that TX passes for that launch on
 
 ## AIs that talk to each other
 
-**AIs can talk**, in the terminal toolbar, lets the AI terminals of this project window message each other. It starts off and ends when you switch it off, close the project or close TX. Ask an AI in your own words, for example “ask Codex to check this”. **Messages** shows everything they sent.
+**AIs can talk**, in the terminal toolbar, lets the AI terminals of a project window message each other. It is off until you switch it on. Then it stays on, also in other projects and after a restart, until you switch it off. While it is on, messages can start work that uses your plans. Ask an AI in your own words, for example “ask Codex to check this”. **Messages** shows everything they sent.
 
 - One exchange ends after six messages in total. Pressing Enter in a terminal starts a new one.
 - TX never types into a terminal. Claude is woken by a hook that TX passes for that launch; Codex receives messages through `codex queue`.
@@ -94,6 +94,13 @@ Both start a fresh, separate run of an account's CLI that can read the project a
 
 One AI at a time works in a copy. Challenge works on the project itself, so bring the work in first.
 
+**Plan**, above the list of AIs, lets one AI hand out the work. Write a goal and choose the AI that leads. It proposes steps; you change them, choose who does and who reviews each one, and approve. Then TX gives out one step at a time, as soon as that AI is free. When it hands a step in, TX keeps the files as they are at that moment, another AI reviews exactly that, and you accept it or send it back.
+
+- Only you approve, accept and send back. An AI cannot add steps after your approval. It covers work on files in this project, not publishing or paying, but an AI that works without asking is not stopped by this rule.
+- A step that cannot go on moves to **Needs you** and says why: a question, a usage limit, a closed terminal, or an AI that stopped without handing in.
+- One approval covers a limited number of prompts. TX never sends a prompt again by itself if it cannot tell whether it arrived.
+- A plan needs a Git project with a first commit. TX does not commit or merge.
+
 **One task, several AIs…** in the command palette gives two to four AIs the same task, each in a new copy. TX sends the task as soon as an AI's message box is free, so answer it if it asks whether to trust the folder. **Compare what several AIs did…** shows their changes side by side. You bring one in under Separate copies, as always. Every AI uses its own plan.
 
 Copies separate source files only. They share the Git repository, installed packages, ports and databases.
@@ -121,8 +128,11 @@ The menus work as in VS Code. Shift+F10 or the menu key opens them too.
 - **A terminal, its tab or the bar above it:** Split, New Terminal, Copy, Paste, Find, Select All, Clear, Kill Terminal, Maximize Panel Size, Hide Panel. The tab also has Rename, which lasts until the terminal closes. A paste goes through the same check as Ctrl+V.
 - **Panel Position** puts the terminals at the bottom, left or right of the editor. **Align Panel** keeps them under the editor (Center) or gives them the full width under the explorer as well (Justify). TX remembers both.
 - **Split** on a shell starts another shell. On an AI it asks for another account, because one account runs in one terminal.
+- **The Files heading:** moves the files to the left or right, or hides them.
 - **Explorer:** New File, New Folder, Open, Reveal in File Explorer (Shift+Alt+R), Open in Integrated Terminal, Cut, Copy, Paste (Ctrl+X, C, V), Copy Path (Shift+Alt+C), Copy Relative Path, Rename (F2) and Delete (Del).
 - **Editor tabs:** Close, Close Others, Close to the Right, Close All, Copy Path.
+
+Text you select in a terminal is copied at once. Claude draws its own selection and asks TX to copy it. TX does that at once only if the text is exactly what you just marked with the mouse, once for each selection. Something else that a program wants to copy right after a selection or Enter, such as Claude's `/copy`, is shown to you first with a Copy button. At any other time it is ignored. A terminal can never read your clipboard.
 
 Cut, Copy and Paste work inside the open project, not with File Explorer. A copy never replaces a file: it becomes `name copy.ts`. TX does not copy links, a `.git` folder, or more than 20,000 entries or 1 GB at once. Delete moves to the project's `.lean-ide-trash` folder. Rename, Cut and Delete need saved files. There is no Open to the Side yet, because TX has one editor.
 
@@ -132,14 +142,14 @@ TX opens the Grok CLI like the other two: accounts, the grid, status, reopening,
 
 - Grok 2.0.25 takes no tool server for a single launch. TX gives it its tools as one shell command and allows only that command, for that terminal. Nothing is written to Grok's settings or to your project.
 - Grok also reads your Claude Code setup by itself: instructions, permission rules, plugins and tool servers. That is Grok's own behaviour. `[compat.claude]` in its `config.toml` turns it off.
-- Not available for Grok: managed chat, workflows, peer review, Challenge, **Ask several AIs**, scheduled tasks and usage numbers. TX has not verified a read-only mode or its billing.
-- `grok usage` shows your plan, and whether pay-as-you-go is on. If it is, work can go on past the plan's limit at a price.
+- Not available for Grok: managed chat, workflows, peer review, Challenge, **Ask several AIs** and scheduled tasks. TX has not verified a read-only mode or its billing.
+- `grok usage` shows your plan, and whether pay-as-you-go is on. If it is, work can go on past the plan's limit at a price. While a Grok terminal is open, TX asks `grok usage --json` at most every five minutes, with the same login folder as that terminal. It does not read Grok's login file. If the command fails or the answer is not the known shape, the usage window names Grok and says there are no numbers. It never shows 0% for that.
 
 ## Usage and limits
 
-The status bar shows how much of each subscription is used, for the Claude and Codex terminals open in this window. Click it for every limit and its reset time. TX tells you at 90%, when a limit is reached and when it resets.
+The status bar shows how much of each subscription is used, for the Claude, Codex and Grok terminals open in this window. Click it for every limit and its reset time. TX tells you at 90%, when a limit is reached and when it resets. For Grok it also says when pay-as-you-go is on, because work can then go on past the plan at a price.
 
-The numbers come from the CLIs, cost no tokens and change after each answer, so work done outside TX shows up with the next one. Claude reports them only for paid claude.ai plans and through its status line. If you made your own status line, TX leaves it alone and has no numbers for Claude. On Windows the same can happen if TX is installed in a folder with spaces that has no short name.
+The numbers come from the CLIs and cost no tokens. Claude and Codex change after each answer, so work done outside TX shows up with the next one. Grok is asked at most every five minutes while one of its terminals is open. Claude reports them only for paid claude.ai plans and through its status line. If you made your own status line, TX leaves it alone and has no numbers for Claude. On Windows the same can happen if TX is installed in a folder with spaces that has no short name.
 
 While **AIs can talk** is on, TX also acts on a limit:
 

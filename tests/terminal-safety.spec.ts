@@ -178,3 +178,23 @@ test('explicit multiline clipboard approval works when prompt stays unchanged',a
 test('clipboard refuses after output changes during confirmation',async({page})=>{
  await open(page);await spawn(page);await started(page);await hold(page,'confirm');await clipboard(page,'one\ntwo');await expect.poll(()=>get(page,'question')).toContain('Multiple lines may run as commands');await output(page,'new prompt');await expect(page.locator('.xterm-rows')).toContainText('new prompt');await release(page,'confirm');await expect.poll(()=>get(page,'notices')).toContain('The terminal changed while confirming. Paste again after checking the prompt.');expect(await get(page,'written')).toBe('');
 });
+
+test('an AI copies what was just selected, and nothing else without a click',async({page})=>{
+ await page.addInitScript(()=>{(window as any).copied=[];Object.defineProperty(navigator,'clipboard',{value:{writeText:async(t:string)=>{(window as any).copied.push(t);}}});});
+ await open(page);await spawn(page);await started(page);
+ const ask=(text:string)=>'\x1b]52;c;'+Buffer.from(text,'utf8').toString('base64')+'\x07';
+ // The mouse belongs to the program here, as in Claude, so xterm itself selects nothing.
+ await output(page,'\x1b[?1000h\x1b[?1006hgröße = 1\r\nother line\r\n');await expect(page.locator('.xterm-rows')).toContainText('other line');
+ await output(page,ask('größe = 1'));await page.waitForTimeout(150);expect(await get(page,'copied')).toEqual([]);
+ // `größe = 1` are the first nine cells. The mouse goes from the first to the last of them.
+ const screen=(await page.locator('.xterm-screen').boundingBox())!,cols=await page.evaluate(()=>(window as any).terminals.active().term.cols),cell=screen.width/cols,mark=async(to=8.5)=>{await page.mouse.move(screen.x+cell*.5,screen.y+6);await page.mouse.down();await page.mouse.move(screen.x+cell*to,screen.y+6,{steps:4});await page.mouse.up();};
+ await mark();await output(page,'\x1b]52;c;?\x07');await output(page,ask('größe = 1'));await expect.poll(()=>get(page,'copied')).toEqual(['größe = 1']);
+ // One selection, one copy. Then what was not marked: another line, a part of it, more than it, and a line break in it.
+ await output(page,ask('größe = 1'));
+ for(const other of ['other line','größe','größe = 1other','größe\n= 1']){await mark();await output(page,ask(other));}
+ await mark(4.5);await output(page,ask('größe = 1'));
+ await page.waitForTimeout(150);expect(await get(page,'copied')).toEqual(['größe = 1']);
+ // A line break at the end would run it where it is pasted, so it never comes along.
+ await mark();await output(page,ask('größe = 1\n\n'));await expect.poll(()=>get(page,'copied')).toEqual(['größe = 1','größe = 1']);await page.evaluate(()=>{(window as any).copied=['größe = 1'];});
+ await mark();await page.waitForTimeout(2100);await output(page,ask('größe = 1'));await page.waitForTimeout(150);expect(await get(page,'copied')).toEqual(['größe = 1']);
+});

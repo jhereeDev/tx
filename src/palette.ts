@@ -1,4 +1,5 @@
 import {uiIcon} from './ui-icons';
+import {aiIcon} from './ai-icons';
 export type Command={id:string;label:string;detail?:string;group:string;icon?:string;keys?:string;disabled?:string|false;run:()=>unknown};
 /** Rank: whole phrase first, then word starts, then letters in order. Returns undefined when it does not match. */
 export function score(query:string,text:string):number|undefined{
@@ -13,19 +14,21 @@ export function createPalette(commands:()=>Command[],notice:(message:unknown,err
  const input=document.createElement('input');input.id='palette-input';input.placeholder='Type a command, project or AI…';input.autocomplete='off';input.spellcheck=false;
  input.setAttribute('role','combobox');input.setAttribute('aria-expanded','true');input.setAttribute('aria-controls','palette-list');input.setAttribute('aria-label','Search commands');
  const list=document.createElement('div');list.id='palette-list';list.setAttribute('role','listbox');list.setAttribute('aria-label','Commands');
- dialog.append(input,list);document.body.append(dialog);
+ const glass=document.createElement('span'),foot=document.createElement('div'),count=document.createElement('span');glass.className='palette-search';glass.append(uiIcon('search'));foot.className='palette-foot';for(const [key,what] of [['↑ ↓','Move'],['Enter','Open'],['Esc','Close']]){const k=document.createElement('kbd');k.textContent=key;foot.append(k,what);}foot.append(count);
+ dialog.append(glass,input,list,foot);document.body.append(dialog);
  let shown:Command[]=[],index=0,previous:Element|null=null,only:string|undefined;
  function paint(){[...list.querySelectorAll<HTMLElement>('[role=option]')].forEach((row,i)=>{row.setAttribute('aria-selected',String(i===index));if(i===index){row.scrollIntoView({block:'nearest'});input.setAttribute('aria-activedescendant',row.id);}});}
  function render(){
-  const query=input.value,all=commands().filter(c=>!only||c.group===only);
-  shown=query.trim()?all.map(c=>({c,s:Math.max(score(query,c.label)??-1,(score(query,`${c.group} ${c.detail??''}`)??-1)*.5)})).filter(v=>v.s>=0).sort((a,b)=>b.s-a.s).map(v=>v.c).slice(0,50):all;
+  const query=input.value,all=commands().filter(c=>!only||c.group===only),order=[...new Set(all.map(c=>c.group))];
+  shown=query.trim()?all.map(c=>({c,s:Math.max(score(query,c.label)??-1,(score(query,`${c.group} ${c.detail??''}`)??-1)*.5)})).filter(v=>v.s>=0).sort((a,b)=>b.s-a.s).map(v=>v.c).slice(0,50):/* Each group once, wherever its commands were written. */order.flatMap(g=>all.filter(c=>c.group===g));
+  count.textContent=`${shown.length} ${shown.length===1?'result':'results'}`;
   index=0;list.replaceChildren();let group='';
   shown.forEach((command,i)=>{
    if(!query.trim()&&command.group!==group){group=command.group;const heading=document.createElement('div');heading.className='palette-group';heading.textContent=group;list.append(heading);}
    const row=document.createElement('div');row.id='palette-option-'+i;row.className='palette-row';row.setAttribute('role','option');row.setAttribute('aria-disabled',String(!!command.disabled));
    const text=document.createElement('span');text.className='palette-text';text.textContent=command.label;
    const detail=document.createElement('small');detail.textContent=command.disabled||command.detail||'';
-   row.append(uiIcon(command.icon??'chevron'),text,detail);if(command.keys){const keys=document.createElement('kbd');keys.textContent=command.keys;row.append(keys);}
+   row.append((command.icon?.startsWith('ai:')?aiIcon(command.icon.slice(3),16):undefined)??uiIcon(command.icon??'chevron'),text,detail);if(command.keys){const keys=document.createElement('kbd');keys.textContent=command.keys;row.append(keys);}
    row.onpointermove=()=>{if(index!==i){index=i;paint();}};row.onclick=()=>choose(i);list.append(row);
   });
   if(!shown.length){const empty=document.createElement('p');empty.textContent='Nothing matches.';list.append(empty);}

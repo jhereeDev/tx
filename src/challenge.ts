@@ -25,7 +25,7 @@ export function createChallenge(button:HTMLButtonElement,hooks:Hooks){
  const latest=()=>list.at(-1);
  function paint(){
   const c=latest(),busy=running&&c;button.disabled=!hooks.project();button.dataset.state=busy?'running':c&&!c.review&&(c.state==='broken'||c.state==='fixed')?c.state:'';
-  const label=document.createElement('span');label.textContent=busy?`${c.step||'Starting'}…`:'Challenge';button.setAttribute('aria-label',label.textContent);button.replaceChildren(uiIcon('spark'),label);button.title='Let another AI try to break the current change, with a test as proof';
+  const label=document.createElement('span');label.textContent=busy?`${c.step||'Starting'}…`:'Challenge';button.setAttribute('aria-label',label.textContent);button.replaceChildren(uiIcon('challenge'),label);button.title='Let another AI try to break the current change, with a test as proof';
  }
  async function load(){
   const own=hooks.project();if(!own)return;const was=running?latest()?.id:'';
@@ -155,6 +155,8 @@ export function createChallenge(button:HTMLButtonElement,hooks:Hooks){
   /** Another project is open, or none. */
   changed(){const own=hooks.project();if(own===project)return;project=own;list=[];running=false;given.clear();clearTimeout(timer);dialogClose?.();paint();if(own)void load().then(()=>{if(running)watch();}).catch(()=>{});},
   leave:()=>running?call({action:'stop'}).then(()=>{},()=>{}):Promise.resolve(),
+  /** Its work went on in another terminal. */
+  moved(from:number,to:number){const id=given.get(from);if(id){given.delete(from);given.set(to,id);}},
   /** An AI finished what it was asked. */
   finished(item:Item){const id=given.get(item.id);if(!id)return;if(running||hooks.ready())return;given.delete(item.id);void again(id).catch(e=>hooks.notice(e,true));}};
 }
