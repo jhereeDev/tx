@@ -827,7 +827,8 @@ struct Machines {
 fn machines_left(app: &tauri::AppHandle) {
     let Some(state)=app.try_state::<Machines>() else{return};
     state.ended.fetch_add(1,Ordering::AcqRel);
-    if let Ok(own)=state.coordinator.lock() {if let Some(own)=own.as_ref(){own.stop();}}
+    let own=state.coordinator.lock().ok().and_then(|own|own.clone());
+    if let Some(own)=own {own.stop();}
 }
 fn machines_close(app:&tauri::AppHandle)->Result<(),String>{
     let Some(state)=app.try_state::<Machines>() else{return Ok(())};
