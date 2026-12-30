@@ -13,6 +13,7 @@ import {createRecovery} from './recovery';
 import {createAiList} from './ai-list';
 import {createGroups} from './groups';
 import {createRemote} from './remote';
+import {createMachines,type Bridge} from './machines';
 import {createPlan} from './plan';
 import {aiIcon} from './ai-icons';
 import {uiIcon,iconButton} from './ui-icons';
@@ -315,7 +316,7 @@ async function chooseWorkspace(selected?: string, here = false) {
     if (!place) return;
     if (place === 'window') { switching = false; await newWindow(chosen); return true; }
     if(languageClient)await disableLanguage();
-    resume.leave(); race.leave(); await talk.leave(); await challenge.leave(); await asks.leave(); await remote.leave(); const left = await secrets.forget(); if (left) notice(left, true);
+    resume.leave(); race.leave(); await talk.leave(); await challenge.leave(); await asks.leave(); await remote.leave(); await machines.leave(); const left = await secrets.forget(); if (left) notice(left, true);
     const opened = await invoke<string>('open_workspace', { path: chosen });
     if(root!==opened)agents?.workspaceChanged();
     sessionReady = ''; openedNow = true; root = opened; wslDisconnected = false; $('wsl-connection').hidden = true; renderProfiles(appSettings.get()); forgetView(); showProject(); rememberProject(root);
@@ -323,7 +324,7 @@ async function chooseWorkspace(selected?: string, here = false) {
     if (talksHere(root)) talkSoon = true;
     return true;
   } catch (e) { if (selected && recentProjects().some(p => p.path === selected) && /not found|no longer|does not exist|cannot find/i.test(String(e))) forgetProject(selected); notice(e, true); return false; }
-  finally { switching = false; asks.stay(); $('source').inert = false; buttons(); renderWelcome(); if (openedNow) { void reopenTerminals(); void board.refresh(); void asks.refresh(); void plan.refresh(); } if (talkSoon) { talkSoon = false; void talk.follow(); } whatsNew.check(); }
+  finally { switching = false; asks.stay(); $('source').inert = false; buttons(); renderWelcome(); if (openedNow) { void machines.restore(); void reopenTerminals(); void board.refresh(); void asks.refresh(); void plan.refresh(); } if (talkSoon) { talkSoon = false; void talk.follow(); } whatsNew.check(); }
 }
 let talkSoon = false;
 async function closeProject() {
@@ -335,7 +336,7 @@ async function closeProject() {
     $('source').inert = true;
     if (!(await leaveProject())) return;
     if (languageClient) await disableLanguage();
-    resume.leave(); race.leave(); await talk.leave(); await challenge.leave(); await asks.leave(); await remote.leave(); const left = await secrets.forget(); if (left) notice(left, true);
+    resume.leave(); race.leave(); await talk.leave(); await challenge.leave(); await asks.leave(); await remote.leave(); await machines.leave(); const left = await secrets.forget(); if (left) notice(left, true);
     await invoke('close_workspace');
     // Nothing unsaved is left here, so the next start must not offer this project's old snapshot.
     sessionReady = ''; root = ''; watchGeneration++; watchAvailable = false; wslDisconnected = false; $('wsl-connection').hidden = true;
@@ -797,7 +798,7 @@ async function keepRunning() {
   const ais = aiSessions().length;
   away = true;
   try {
-    await invoke('hide_window', { label: `TX · ${projectName(root)}${ais ? ` · ${ais} ${ais === 1 ? 'AI' : 'AIs'}` : ''}${remote.on() ? ' · open to your devices' : ''}` });
+    await invoke('hide_window', { label: `TX · ${projectName(root)}${ais ? ` · ${ais} ${ais === 1 ? 'AI' : 'AIs'}` : ''}${remote.on() ? ' · open to your devices' : ''}${machines.on() ? ' · open to your machines' : ''}` });
     if (!localStorage.getItem('ax.background.v1') && !recording.on()) { localStorage.setItem('ax.background.v1', 'shown'); void invoke('notify_user', { title: `${projectName(root)} keeps running`, body: 'Open TX again, or click its icon near the clock, to come back.' }).catch(() => {}); }
   } catch (e) { away = false; notice(e, true); }
 }
@@ -817,7 +818,7 @@ if (desktop) {
             if (discardOnClose) await recovery.discard().catch(e => notice(`Draft cleanup failed: ${e}`, true));
             else await recovery.flush().catch(e => { if (dirty()) throw e; notice(`Draft recovery failed: ${e}`, true); });
           }
-          await remote.leave();
+          await remote.leave(); await machines.leave();
           const left = await secrets.forget();
           // With the window gone nobody would learn of it.
           if (left && !await confirmDiscard(`${left} A secret may still be on this PC.`, 'Close anyway', 'Secret files are left')) throw Error('TX stays open. Try “Delete all secret files” in the secret dialog, then close again.');
@@ -1129,7 +1130,7 @@ async function initialize() {
       if(closing)return;
       if(saved.active)source.activate(saved.active);
       dialog.close();finish();await refresh();void startWatch();recovery.schedule();
-      notice('Workspace restored. Unsaved drafts were kept.');void reopenTerminals();void setup.load();void talk.follow();
+      notice('Workspace restored. Unsaved drafts were kept.');void machines.restore();void reopenTerminals();void setup.load();void talk.follow();
     }catch(e){$('restore-error').textContent=`${e}. Your previous recovery file is untouched. Start fresh preserves it in a backup.`;if(!dialog.open)dialog.showModal();}
     finally{setBusy(false);}
   };
@@ -1404,9 +1405,13 @@ const groups=createGroups($('group-rail'),$('group-head'),{root:()=>root,state:g
  changed:()=>{terminals.regroup();aiList.paint();terminals.active()?.term?.focus();}});
 setInterval(()=>groups.tick(),1000);
 const remoteBadge=document.createElement('button');remoteBadge.id='remote-badge';remoteBadge.hidden=true;document.querySelector('.statusbar')!.append(remoteBadge);
-const remote=createRemote(remoteBadge,{project:()=>root,ais:()=>aiSessions().filter(t=>!t.profile.login),screen:id=>terminals.snapshot(id),notice,
- deliver:(id,text,wanted,still)=>terminals.deliver(id,text,'A prompt from your other device',wanted,still),before:item=>checkpointBefore(item),submitted:id=>{terminals.submitted(id);const t=terminals.sessions().find(t=>t.id===id);if(t)board.asked(t);},press:(id,key,same,wanted,still)=>terminals.press(id,key,same,wanted,still),attention:(text,run)=>toasts.show({text,tone:'attention',action:{label:'Look',run}})});
-const aiList=createAiList($('ai-list'),{lead:leadId,parts:id=>fresh.count(id),handoffs:id=>fresh.parts(id),openHandoff:(id,part)=>void fresh.show(id,part),plan:()=>plan.label(),openPlan:()=>plan.show(),sessions:()=>terminals.sessions().filter(t=>isAiCommand(t.profile.command)&&!t.profile.login&&(t.profile.work??'')===groups.shown()),active:()=>terminals.active()?.id,move:(id,target,place)=>terminals.move(id,target,place),show:id=>{layout.toggleTerminal(true);terminals.focus(id);}});
+/** What another device or machine of the user may do with the AIs of this window. */
+const bridge:Bridge={project:()=>root,ais:()=>aiSessions().filter(t=>!t.profile.login),screen:id=>terminals.snapshot(id),notice,
+ deliver:(id,text,wanted,still)=>terminals.deliver(id,text,'A prompt from your other device',wanted,still),before:item=>checkpointBefore(item),submitted:id=>{terminals.submitted(id);const t=terminals.sessions().find(t=>t.id===id);if(t)board.asked(t);},press:(id,key,same,wanted,still)=>terminals.press(id,key,same,wanted,still),attention:(text,run)=>toasts.show({text,tone:'attention',action:{label:'Look',run}})};
+const remote=createRemote(remoteBadge,bridge);
+const machinesBadge=document.createElement('button');machinesBadge.id='machines-badge';machinesBadge.hidden=true;document.querySelector('.statusbar')!.append(machinesBadge);
+const machines=createMachines(machinesBadge,{...bridge,name:projectName,changed:()=>aiList.paint()});
+const aiList=createAiList($('ai-list'),{others:()=>machines.others(),openOther:(machine,ai)=>machines.open(machine,ai),lead:leadId,parts:id=>fresh.count(id),handoffs:id=>fresh.parts(id),openHandoff:(id,part)=>void fresh.show(id,part),plan:()=>plan.label(),openPlan:()=>plan.show(),sessions:()=>terminals.sessions().filter(t=>isAiCommand(t.profile.command)&&!t.profile.login&&(t.profile.work??'')===groups.shown()),active:()=>terminals.active()?.id,move:(id,target,place)=>terminals.move(id,target,place),show:id=>{layout.toggleTerminal(true);terminals.focus(id);}});
 const workingSince=new Map<number,number>();
 function paintAiStatus(){
  aiList.paint(); resume.tick();race.tick();if(desktop&&root&&!switching)void builds.check();board.paint();keepAwake();
@@ -1474,6 +1479,7 @@ function commands():Command[]{
   {id:'recording',label:`Recording mode: ${recording.on()?'on':'off'}`,detail:'Covers account, project and branch names. Not terminals, files or dialogs',group:'View',icon:'hidden',run:()=>{const next=!recording.on();recording.set(next);if(!next)notice('Names are shown again.');}},
   {id:'builds',label:`Watch the GitHub builds of this project: ${builds.on()?'on':'off'}`,detail:'Offers a failed build to an AI. Needs the GitHub CLI',group:'AI',icon:'builds',disabled:noProject,run:()=>builds.toggle()},
   {id:'remote',label:'Your AIs on your phone or laptop…',detail:'Through your own Tailscale network',group:'AI',icon:'send',disabled:noProject,run:()=>void remote.show()},
+  {id:'machines',label:'Your machines…',detail:'The AIs of your other PC, and who may reach this one',group:'AI',icon:'send',run:()=>machines.show()},
   {id:'local-ai',label:'Local AI…',detail:'Tidy dictation, draft documentation, summarize output. On this PC. Also the key to talk',group:'AI',icon:'ask',run:()=>void local.open()},
   {id:'secret',label:'Give an AI a secret…',detail:'A key in a private file instead of in the prompt',group:'AI',icon:'secret',disabled:noProject,run:()=>secrets.show()},
   {id:'race',label:'One task, several AIs…',detail:'Each works in its own copy. You compare and bring in one',group:'AI',icon:'race',disabled:noProject,run:()=>race.show()},

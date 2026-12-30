@@ -816,11 +816,112 @@ async fn search_workspace(query: String, state: State<'_, AppState>) -> Result<V
 }
 /// The folder of the open project, as its terminals know it.
 fn workspace_of(state: &AppState) -> Option<PathBuf> { std::fs::canonicalize(workspace(state).ok()?.root()).ok() }
+/// Native Machines IPC is kept separate from browser remote access.
+#[derive(Default)]
+struct Machines {
+    coordinator: Mutex<Option<Arc<lean_ide::machines::Coordinator>>>,
+    listener: Mutex<Option<lean_ide::machines_net::Listener>>,
+    turn: Mutex<()>,
+    ended: std::sync::atomic::AtomicU64,
+}
+fn machines_left(app: &tauri::AppHandle) {
+    let Some(state)=app.try_state::<Machines>() else{return};
+    state.ended.fetch_add(1,Ordering::AcqRel);
+    if let Ok(own)=state.coordinator.lock() {if let Some(own)=own.as_ref(){own.stop();}}
+}
+fn machines_close(app:&tauri::AppHandle)->Result<(),String>{
+    let Some(state)=app.try_state::<Machines>() else{return Ok(())};
+    let _turn=state.turn.lock().map_err(|_|"Machines lock failed".to_string())?;
+    let own=state.coordinator.lock().map_err(|_|"Machines lock failed".to_string())?.clone();
+    if let Some(own)=own {if own.owns_host(){
+        state.listener.lock().map_err(|_|"Machines lock failed".to_string())?.take();
+        lean_ide::machines_transport::Transport::new(&data_dir(app)?).close(&lean_ide::machines_net::run).map_err(|e|e.message)?;
+        own.release_host();
+    }}Ok(())
+}
+#[tauri::command]
+async fn machines(given:Value,window:tauri::Webview,app:tauri::AppHandle)->Result<Value,String> {
+    if window.label()!="main" {return Err("Main window only.".into());}
+    // Invalidate before waiting for network or coordinator work.
+    if given["action"]=="host_off" {machines_left(&app);}
+    if given["action"]=="host_on" || given["action"]=="restore" {app.state::<Machines>().ended.fetch_add(1,Ordering::AcqRel);}
+    let epoch=app.state::<Machines>().ended.load(Ordering::Acquire);
+    tauri::async_runtime::spawn_blocking(move||{
+        use lean_ide::{machines::{envelope,fail},machines_net};
+        envelope((||{
+            let state=app.state::<Machines>();
+            let own={
+                let mut slot=state.coordinator.lock().map_err(|_|fail("internal"))?;
+                if slot.is_none(){
+                    let emit=app.clone();let base=data_dir(&app).map_err(|_|fail("storage"))?;
+                    let reader=app.clone();
+                    let coordinator=lean_ide::machines::Coordinator::with(
+                        Arc::new(lean_ide::machines_store::Store::open(&base)?),Arc::new(lean_ide::machines::SystemClock::default()),
+                        Arc::new(move|event,value|{let _=emit.emit_to("main",event,value);}),
+                        Arc::new(move|project,id,seen|{
+                            let state=reader.state::<AppState>();if remote(&state).is_some(){return None;}
+                            let root=workspace_of(&state)?;if root!=std::fs::canonicalize(project).ok()?{return None;}
+                            lean_ide::terminal_chat::read(&data_dir(&reader).ok()?.join("terminal-sessions"),&root,id,seen).and_then(|chat|serde_json::to_value(chat).ok())
+                        }))?;
+                    *slot=Some(coordinator);
+                }
+                slot.as_ref().unwrap().clone()
+            };
+            let action=given["action"].as_str().unwrap_or("");
+            if action=="view" || action=="restore" {
+                let current=match remote(&app.state::<AppState>()){Some(r)=>Some(r.public.clone()),None=>workspace(&app.state::<AppState>()).ok().map(|w|w.root().to_string_lossy().into_owned())};own.current_project(current.as_deref())?;
+            }
+            if action=="network" {return serde_json::to_value(machines_net::look()?.identity).map_err(|_|fail("internal"));}
+            if ["pair_request","pair_poll","list","session","chat","prompt","answer"].contains(&action) {
+                let network=if ["pair_request","pair_poll","prompt","answer"].contains(&action){machines_net::look()?}else{machines_net::cached()?};
+                if state.ended.load(Ordering::Acquire)!=epoch{return Err(fail("expired"));}
+                return own.client(&given,&network);
+            }
+            let restore=if action=="restore" {
+                let current=match remote(&app.state::<AppState>()){Some(r)=>r.public.clone(),None=>workspace(&app.state::<AppState>()).map_err(|_|fail("not_shared"))?.root().to_string_lossy().into_owned()};
+                if given["project"]!=current{return Err(fail("not_shared"));}
+                let Some(network)=own.remembered_network(&current)? else{return own.view()};Some((current,network))
+            }else{None};
+            if action=="host_on" || restore.is_some() {
+                let _turn=state.turn.lock().map_err(|_|fail("internal"))?;
+                let net=machines_net::look()?;
+                let expected=restore.as_ref().map(|(_,n)|n.0.as_str()).or_else(||given["network_id"].as_str());
+                if expected!=Some(net.identity.id.as_str()) || restore.as_ref().is_some_and(|(_,n)|n.1!=net.identity.owner) || state.ended.load(Ordering::Acquire)!=epoch{return Err(fail("network_changed"));}
+                let folder=match remote(&app.state::<AppState>()){Some(r)=>r.public.clone(),None=>workspace(&app.state::<AppState>()).map_err(|_|fail("not_shared"))?.root().to_string_lossy().into_owned()};
+                own.claim_host(folder.rsplit(['/', '\\']).find(|s|!s.is_empty()).unwrap_or("TX"))?;
+                let transport=lean_ide::machines_transport::Transport::new(&data_dir(&app).map_err(|_|fail("storage"))?);
+                let mut listener=state.listener.lock().map_err(|_|fail("internal"))?;
+                if listener.is_none(){
+                    transport.close(&machines_net::run)?;
+                    *listener=Some(machines_net::listen(own.clone())?);
+                    if let Err(e)=transport.open(&machines_net::run){listener.take();own.stop();return Err(e);}
+                }
+                let result=match own.enable(net.identity){Ok(value)=>value,Err(e)=>{own.stop();listener.take();let _=transport.close(&machines_net::run);return Err(e);}};
+                if state.ended.load(Ordering::Acquire)!=epoch{own.stop();listener.take();let _=transport.close(&machines_net::run);return Err(fail("expired"));}
+                if let Some((project,_))=restore{return own.restore_project(&project,||state.ended.load(Ordering::Acquire)==epoch);}
+                return Ok(result);
+            }
+            if action=="host_off" {
+                let _turn=state.turn.lock().map_err(|_|fail("internal"))?;
+                if state.ended.load(Ordering::Acquire)!=epoch{return own.view();}
+                state.listener.lock().map_err(|_|fail("internal"))?.take();
+                if own.owns_host(){lean_ide::machines_transport::Transport::new(&data_dir(&app).map_err(|_|fail("storage"))?).close(&machines_net::run)?;own.release_host();}
+                return own.local(&given);
+            }
+            if ["project","publish"].contains(&action) {
+                let current=match remote(&app.state::<AppState>()){Some(r)=>r.public.clone(),None=>workspace(&app.state::<AppState>()).map_err(|_|fail("not_shared"))?.root().to_string_lossy().into_owned()};
+                let correct=if action=="project"{given["project"]==current}else{own.owns_project(given["project_id"].as_str().unwrap_or(""),&current)};
+                if !correct || state.ended.load(Ordering::Acquire)!=epoch{return Err(fail("not_shared"));}
+            }
+            own.local_guarded(&given,||state.ended.load(Ordering::Acquire)==epoch)
+        })())
+    }).await.map_err(|_|"Machines request ended.".to_string())
+}
 /// The way in for the user's own phone or laptop, while it is on.
 #[derive(Default)]
 struct RemoteAccess { running: Mutex<Option<(Arc<lean_ide::remote_access::Door>, std::thread::JoinHandle<()>)>>, answers: Arc<Mutex<HashMap<u64, std::sync::mpsc::SyncSender<Value>>>>, /** One switch at a time. */ turn: Mutex<()>, /** Grows when the page or its project ends. What was being switched on then goes off again. */ ended: std::sync::atomic::AtomicU64 }
 /// The project ends here, so its way in ends first, also one that is just being opened.
-fn remote_left(app: &tauri::AppHandle) -> Result<(), String> { app.state::<RemoteAccess>().ended.fetch_add(1, Ordering::AcqRel); remote_close(app) }
+fn remote_left(app: &tauri::AppHandle) -> Result<(), String> { machines_left(app); machines_close(app)?; app.state::<RemoteAccess>().ended.fetch_add(1, Ordering::AcqRel); remote_close(app) }
 /// Waits for a switch that is under way, so that nothing is left on behind it.
 fn remote_close(app: &tauri::AppHandle) -> Result<(), String> { let state = app.state::<RemoteAccess>(); let _turn = state.turn.lock().map_err(|e| e.to_string())?; remote_off(app) }
 /// Nothing is reachable any more when this returns. Says so when Tailscale's own entry could not be removed.
@@ -1486,6 +1587,13 @@ async fn archive_user_file(
 
 /// Detach at once, so terminals of a reloaded page are unaffected, then stop on a worker.
 fn cleanup(app: &tauri::AppHandle) {
+    machines_left(app);
+    let (machine_app,(sender,closed))=(app.clone(),std::sync::mpsc::sync_channel(1));
+    std::thread::spawn(move||{
+        let _=machines_close(&machine_app);
+        let _=sender.send(());
+    });
+    let _=closed.recv_timeout(std::time::Duration::from_secs(4));
     // Whatever ends this page also closes the way in from other devices.
     // TX waits a moment for Tailscale, because after the last window nobody is left to finish it.
     if let Some(state) = app.try_state::<RemoteAccess>() {
@@ -1556,6 +1664,7 @@ fn main() {
             // A crash may have left the way in open in Tailscale. This window holds that number now.
             app.manage(slot);
             app.manage(RemoteAccess::default());
+            app.manage(Machines::default());
             // It has its turn before the page can switch anything on.
             let (own, (sender, begun)) = (app.handle().clone(), std::sync::mpsc::sync_channel(1));
             std::thread::spawn(move || {
@@ -1607,6 +1716,7 @@ fn main() {
             library,
             open_link,
             remote_access,
+            machines,
             git_stage,
             git_branch,
             git_compare,

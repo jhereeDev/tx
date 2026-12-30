@@ -43,3 +43,8 @@ pub mod copies;
 pub mod autostart;
 
 pub mod grok_read;
+
+pub mod machines;
+pub mod machines_store;
+pub mod machines_net;
+pub mod machines_transport;
