@@ -1,3 +1,4 @@
+import {createUpdates} from './updates';
 import {createWhatsNew} from './whats-new';
 import {bindContextMenu,openContextMenu,contextMenuOpen,type ContextEntry} from './context-menu';
 import { invoke, Channel, isTauri } from '@tauri-apps/api/core';
@@ -625,11 +626,13 @@ function renderProfiles(value:import('./settings').Settings){
  for(const p of choices){const option=document.createElement('option');option.value=p.id;option.textContent=p.label;profile.append(option);}
  if(choices.some(p=>p.id===old))profile.value=old;
 }
+let updater:ReturnType<typeof createUpdates>|undefined;
 const appSettings = createSettings(value=>{
+ updater?.configure(value.updates?.enabled??true);updater?.start();
  renderProfiles(value);const enabled=!!value.editor?.vimMode;
  editor?.setVim(enabled,()=>void saveFile(),message=>notice(message,true));$('vim-mode').setAttribute('aria-pressed',String(enabled));
  $('vim-mode').textContent=enabled?'Vim keybindings ✓':'Vim keybindings';
-},notice);
+},notice,()=>void updater?.check(true));
 $('vim-mode').onclick=()=>void appSettings.setVimMode(!appSettings.get().editor?.vimMode).catch(e=>notice(e,true));
 let continuity:ReturnType<typeof createTerminalContinuity>|undefined;
 /** A checkpoint before the user's prompt, while no AI is changing files. */
@@ -761,15 +764,21 @@ window.addEventListener('keydown', event => {
 window.addEventListener('keydown',event=>{if(event.key==='F5'||((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='r'))event.preventDefault();});
 let closePrompt: Promise<boolean> | undefined;
 let discardOnClose=false;
-async function confirmClose(): Promise<boolean> {
+async function confirmClose(update=false): Promise<boolean> {
   if (closePrompt) return closePrompt;
   closePrompt = (async () => {
     if ((switching && !reconnecting) || saves.size) { notice('Wait for pending file operations before closing.', true); return false; }
-    if (!dirty() && session === null && !agents?.running()) return true;
+    if (!update && !dirty() && session === null && !agents?.running()) return true;
     for (const modal of document.querySelectorAll<HTMLDialogElement>('dialog[open]')) modal.close('cancel');
     const dialog = $<HTMLDialogElement>('close-dialog');
     const keep = dirty() && (reconnecting || wslDisconnected);
     $('close-description').textContent = (session !== null || agents?.running() ? `${session !== null && desktop && !wslDisconnected ? `Keep running hides only the window: terminals, AIs and unsaved files stay as they are${talk.on() ? ', and your AIs can go on messaging each other' : ''}. Open TX again or click its icon near the clock to come back or stop them. This does not survive a restart, sign-out, update or crash. ` : ''}${session !== null && desktop && !wslDisconnected ? 'Stop and close ends' : 'Closing will stop'} running terminals and interrupts agent workflows. ` : '') + (editor?.tabs().filter(t => t.dirty).map(t => t.path) ?? []).join(', ');
+    if(update){
+      const working=aiSessions().filter(t=>t.status==='working').map(t=>t.displayName??t.profile.label);
+      const waiting=aiSessions().filter(t=>t.status==='waiting').map(t=>t.displayName??t.profile.label);
+      const unsaved=editor?.tabs().filter(t=>t.dirty).map(t=>t.path)??[];
+      $('close-description').textContent=['Updating stops TX.',working.length?`These AIs are still working and will stop: ${working.join(', ')}.`:'',waiting.length?`These AIs are waiting for an answer and will stop: ${waiting.join(', ')}.`:'','Local checkpoints and existing handoffs will be saved.',unsaved.length?`Unsaved files: ${unsaved.join(', ')}.`:''].filter(Boolean).join(' ');
+    }
     const choice = await new Promise<string>(resolve => {
       for (const action of ['keep', 'save', 'discard', 'cancel']) $(`close-${action}`).onclick = () => dialog.close(action);
       dialog.addEventListener('close', () => resolve(dialog.returnValue), { once: true });
@@ -778,6 +787,7 @@ async function confirmClose(): Promise<boolean> {
       $('close-discard').hidden = !dirty();
       $('close-keep').hidden = !desktop || session === null || wslDisconnected; $('close-save').classList.toggle('primary', !!$('close-keep').hidden);
       if (!$('close-keep').hidden) dialog.querySelector('h2')!.textContent = 'Keep this project running?';
+      if(update){dialog.querySelector('h2')!.textContent='Update and restart TX?';$('close-keep').hidden=true;$('close-discard').hidden=true;$('close-save').textContent=keep?'Keep drafts and update':'Save and update';$('close-save').classList.add('primary');}
       dialog.returnValue = 'cancel'; dialog.showModal();
     });
     if (choice === 'keep') { await keepRunning(); return false; }
@@ -789,6 +799,30 @@ async function confirmClose(): Promise<boolean> {
     return okay;
   })().finally(() => { closePrompt = undefined; });
   return closePrompt;
+}
+/** Shared by closing and the updater; cancellation is decided before this starts. */
+async function finishClosing(update=false){
+  if(update)await continuity?.saveAll();
+  if (!recoveryUndecided) {
+    // Normal close can continue after a recovery failure when all files are saved.
+    // An update must preserve recovery before replacing the running version.
+    if (discardOnClose) await recovery.discard().catch(e => notice(`Draft cleanup failed: ${e}`, true));
+    else await recovery.flush().catch(e => { if (update||dirty()) throw e; notice(`Draft recovery failed: ${e}`, true); });
+  }
+  await remote.leave(); await machines.leave();
+  const left = await secrets.forget();
+  if(update&&left)throw Error(`${left} TX stays open. Resolve the secret cleanup before updating.`);
+  // With the window gone nobody would learn of it.
+  if (left && !await confirmDiscard(`${left} A secret may still be on this PC.`, 'Close anyway', 'Secret files are left')) throw Error('TX stays open. Try “Delete all secret files” in the secret dialog, then close again.');
+}
+let updateClosing=false;
+async function closeForUpdate():Promise<boolean>{
+ if(closeInFlight||closing||recoveryUndecided){notice('Finish restoring or closing this window first.',true);return false;}
+ closeInFlight=true;updateClosing=true;
+ try{
+  if(!await confirmClose(true))return false;
+  await finishClosing(true);recovery.suspend();allowUnload=true;return true;
+ }catch(e){notice(e,true);return false;}
 }
 /** Hidden in the background. The page itself cannot tell: its web view stays active so that output keeps flowing. */
 let away = false;
@@ -813,15 +847,7 @@ if (desktop) {
       if (recoveryUndecided || await confirmClose()) {
         closing = true; $('source').inert = true; buttons();
         try {
-          if (!recoveryUndecided) {
-            // A failed recovery store must not trap a user who saved or explicitly discarded.
-            if (discardOnClose) await recovery.discard().catch(e => notice(`Draft cleanup failed: ${e}`, true));
-            else await recovery.flush().catch(e => { if (dirty()) throw e; notice(`Draft recovery failed: ${e}`, true); });
-          }
-          await remote.leave(); await machines.leave();
-          const left = await secrets.forget();
-          // With the window gone nobody would learn of it.
-          if (left && !await confirmDiscard(`${left} A secret may still be on this PC.`, 'Close anyway', 'Secret files are left')) throw Error('TX stays open. Try “Delete all secret files” in the secret dialog, then close again.');
+          await finishClosing();
           recovery.suspend(); allowUnload = true; await appWindow.destroy();
         }
         catch(e) { allowUnload = false; discardOnClose=false; if(!recoveryUndecided)recovery.enable(); recovery.schedule(); closing = false; $('source').inert = false; buttons(); notice(e, true); }
@@ -1545,3 +1571,5 @@ function renderWelcome(){
 }
 const clock=()=>{const now=new Date();$('status-clock').textContent=now.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',hour12:false});setTimeout(clock,60000-now.getSeconds()*1000);};clock();
 setInterval(paintAiStatus,1000);setInterval(()=>secrets.sweep(),3600_000);showProject();renderWelcome();buttons();talk.paint();challenge.paint();
+
+if(desktop){updater=createUpdates({notice,close:closeForUpdate,finished:()=>{if(!updateClosing)return;updateClosing=false;closeInFlight=false;if(!closing)return;allowUnload=false;discardOnClose=false;if(!recoveryUndecided)recovery.enable();recovery.schedule();closing=false;$('source').inert=false;buttons();}});updater.configure(appSettings.get().updates?.enabled??true);}

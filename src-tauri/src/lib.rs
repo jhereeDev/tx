@@ -48,3 +48,4 @@ pub mod machines;
 pub mod machines_store;
 pub mod machines_net;
 pub mod machines_transport;
+pub mod updates;

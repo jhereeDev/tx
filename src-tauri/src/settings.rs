@@ -49,6 +49,8 @@ pub struct Settings {
     pub language: LanguageSettings,
     #[serde(default)]
     pub editor: EditorSettings,
+    #[serde(default, skip_serializing_if = "UpdateSettings::is_default")]
+    pub updates: UpdateSettings,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -80,6 +82,12 @@ pub struct EditorSettings {
     pub vim_mode: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateSettings { pub enabled: bool }
+impl UpdateSettings { fn is_default(&self) -> bool { self.enabled } }
+impl Default for UpdateSettings { fn default() -> Self { Self { enabled: true } } }
+
 impl Default for Settings {
     fn default() -> Self {
         let profile = |id: &str, label: &str| Profile {
@@ -91,6 +99,7 @@ impl Default for Settings {
         Self {
             version: 1,
             editor: EditorSettings::default(),
+            updates: UpdateSettings::default(),
             terminal: TerminalSettings {
                 scrollback: 3000,
                 max_sessions: MAX_SESSIONS,
@@ -479,6 +488,19 @@ mod tests {
         value.to_string()
     }
 
+    #[test]
+    fn default_updates_do_not_change_the_old_settings_contract() {
+        let mut settings=Settings::default();
+        let text=serde_json::to_string(&settings).unwrap();
+        assert!(serde_json::from_str::<serde_json::Value>(&text).unwrap().get("updates").is_none());
+        assert!(Settings::parse(&text).unwrap().updates.enabled);
+        settings.updates.enabled=false;
+        let text=serde_json::to_string(&settings).unwrap();
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&text).unwrap()["updates"]["enabled"],false);
+        assert!(!Settings::parse(&text).unwrap().updates.enabled);
+        settings.updates.enabled=true;
+        assert!(serde_json::from_str::<serde_json::Value>(&serde_json::to_string(&settings).unwrap()).unwrap().get("updates").is_none());
+    }
     #[test]
     fn older_settings_without_editor_default_to_standard_keys() {
         let mut value = serde_json::to_value(Settings::default()).unwrap();

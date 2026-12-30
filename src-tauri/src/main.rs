@@ -1587,6 +1587,12 @@ async fn archive_user_file(
 }
 
 /// Detach at once, so terminals of a reloaded page are unaffected, then stop on a worker.
+#[tauri::command]
+async fn updates(app: tauri::AppHandle, window: tauri::Webview, state: State<'_, lean_ide::updates::desktop::Updates>, action: String) -> Result<Value,String> {
+    if window.label() != "main" { return Err("Main window only.".into()); }
+    lean_ide::updates::desktop::action(app,state,action,cleanup).await
+}
+
 fn cleanup(app: &tauri::AppHandle) {
     machines_left(app);
     let (machine_app,(sender,closed))=(app.clone(),std::sync::mpsc::sync_channel(1));
@@ -1651,6 +1657,8 @@ fn main() {
         if base.is_some_and(|base| windows::last_hidden(&base).is_some_and(|w| windows::front(&base, &w))) { return; }
     }
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(lean_ide::updates::desktop::Updates::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .setup(|app| {
@@ -1685,7 +1693,7 @@ fn main() {
         .manage(agent_commands::AgentState::default())
         .manage(agent_commands::chat::ChatState::default())
         .invoke_handler(tauri::generate_handler![
-            autostart_state, autostart_set,
+            updates, autostart_state, autostart_set,
             agent_commands::agent_accounts_list,
             agent_commands::agent_accounts_save,
             agent_commands::agent_accounts_delete,

@@ -140,3 +140,12 @@ test('types what the other PC sent, once and only while it may',async({page})=>{
  await input('a','OTHER');await expect.poll(done).toEqual([['a','refused']]);await set(page,{may:false});await input('b');await expect.poll(done).toEqual([['a','refused'],['b','refused']]);expect(await typed()).not.toContain('hello');
  await set(page,{may:true});await input('c');await expect.poll(done,{timeout:9000}).toHaveLength(3);expect((await done())[2][0]).toBe('c');expect(['sent','pasted']).toContain((await done())[2][1]);expect((await typed()).split('hello c')).toHaveLength(2);
 });
+test('an update closes the sharing after the user agrees and before the installer, and Cancel leaves it on',async({page})=>{
+ await ready(page,{remembered:true});await expect(page.locator('#machines-badge')).toBeVisible();
+ await page.evaluate(()=>{const w=window as any,i=w.__TAURI_INTERNALS__,old=i.invoke;i.invoke=async(c:string,a:any)=>{if(c!=='updates')return old(c,a);w.calls.push({c,a});return a.action==='status'?{enabled:true}:a.action==='check'?{version:'1.12.0',notes:''}:null;};});
+ const offs=async()=>(await asked(page,'host_off')).length,update=async()=>(await calls(page,'updates')).map((a:any)=>a.action);
+ await page.locator('#settings-open').click();await page.locator('#settings-update-check').click();await page.locator('#settings-cancel').click();
+ await page.locator('#update-install').click();await page.locator('#close-cancel').click();await expect.poll(update).toContain('discard');expect(await offs()).toBe(0);expect(await update()).not.toContain('install');
+ await page.locator('#update-install').click();await page.locator('#close-save').click();await expect.poll(update).toContain('install');
+ const log=await page.evaluate(()=>(window as any).calls.map((x:any)=>x.c==='updates'?x.a.action:x.c==='machines'?x.a.given.action:x.c));expect(log.indexOf('host_off')).toBeGreaterThan(-1);expect(log.indexOf('host_off')).toBeLessThan(log.lastIndexOf('install'));
+});
