@@ -10,7 +10,7 @@ type Machine={id:string;name:string};
 type Project={id:string;name:string;shared:boolean;/** Shared again after TX starts. */remember:boolean;/** What this PC may do there. */permission?:Grant['permission']};
 type Peer=Machine&{address:string;state:'paired'|'unreachable'|'revoked';/** False: TX forgets the connection when it closes. */persistent:boolean};
 type Grant={project_id:string;permission:'view'|'control';start:boolean};
-type Request={ticket:string;machine:Machine;expires_in:number;/** Six, the same on both screens. */confirmation?:string};
+type Request={ticket:string;machine:Machine;expires_in:number;/** Six, the same on both screens. */digits?:string};
 type Overview={machine:Machine;on:boolean;address:string|null;network_id:string|null;projects:Project[];/** Which of them this window has open. */current_project_id?:string|null;peers:Peer[];requests:Request[];grants:{peer_id:string;name:string;grants:Grant[]}[]};
 type Ai={id:string;project_id:string;name:string;provider:string;status:string;screen:number;/** Begins the number of everything that is sent there now, so that the other PC knows how old it is. */request_epoch?:string|number};
 type Snapshot=Ai&{text:string;/** The question is longer than what is here. */incomplete?:boolean};
@@ -31,7 +31,7 @@ async function call<T>(action:string,more:object={}):Promise<T>{
 }
 const WORDS:Record<string,string>={starting:'Starting',working:'Working',waiting:'Needs you',ready:'Ready',unknown:'Open',exited:'Stopped'};
 /** With these the other PC surely typed nothing. With every other error nobody knows. */
-const NOT_TYPED=new Set(['invalid_request','unsupported','not_shared','not_paired','denied','expired','stale_screen','busy','host_busy','network_changed']);
+const NOT_TYPED=new Set(['invalid_request','unsupported','not_shared','not_paired','denied','expired','restarted','stale_screen','busy','host_busy','network_changed']);
 const KEYS:[string,string,string?][]=[['1','1'],['2','2'],['3','3'],['4','4'],['5','5'],['6','6'],['7','7'],['8','8'],['9','9'],['y','y'],['n','n'],['↑','up','Up arrow'],['↓','down','Down arrow'],['Enter','enter'],['Esc','esc']];
 const LINES=200,LONGEST=32*1024,/** Longer text was cut already by the terminal's own snapshot. */SNAPSHOT=23_000;
 const short=(text:string,most:number)=>{let s=text.replace(/\p{Cc}/gu,' ').trim();while(bytes(s)>most)s=[...s].slice(0,-1).join('');return s;};
@@ -189,7 +189,7 @@ export function createMachines(badge:HTMLButtonElement,hooks:Hooks){
  function wants(r:Request){
   const box=node('section','','machines-sure machines-wants'),shared=view!.projects.filter(p=>p.shared),picks:[Project,HTMLSelectElement][]=[],warn=node('p','An AI that works without asking can change and delete files here. Whoever may type to it can make it do that.','machines-warn');
   box.append(node('h3',`${r.machine.name} wants to use the AIs on this PC`));
-  const same=digits(r.confirmation);if(same)box.append(node('p',`Look at ${r.machine.name}. Does it show the same six digits? If not, choose No.`),node('output',same,'machines-code'));
+  const same=digits(r.digits);if(same)box.append(node('p',`Look at ${r.machine.name}. Does it show the same six digits? If not, choose No.`),node('output',same,'machines-code'));
   // Without them nobody can tell whose request this is.
   else box.append(node('p','The six digits to compare are missing. Choose No and connect again with a new code.','machines-warn'));
   const yes=button('Let it in',()=>act('pair_decide',{ticket:r.ticket,allow:true,grants:picks.filter(([,s])=>s.value).map(([p,s])=>({project_id:p.id,permission:s.value,start:false}))}),'machines-allow','primary');
@@ -213,10 +213,10 @@ export function createMachines(badge:HTMLButtonElement,hooks:Hooks){
   const form=node('form','','machines-form'),field=(name:string,id:string,value='')=>{const l=node('label',name),i=node('input');i.id=id;i.autocomplete='off';i.spellcheck=false;i.value=drafts.get(id)??value;i.oninput=()=>drafts.set(id,i.value);l.append(i);form.append(l);return i;};
   const address=field('Address','machines-address-in'),key=field('Code','machines-code-in'),connect=button('Connect',async()=>{
    const mine=turn,folder=hooks.project(),secret=key.value.replace(/[\s-]/g,'').toUpperCase();if(!address.value.trim()||!/^[A-Z0-9]{8,32}$/.test(secret))throw Error('Enter the address and the whole code.');
-   const got=await call<{ticket:string;host:Machine;confirmation?:string}>('pair_request',{address:address.value.trim(),code:secret,name:view?.machine.name||'TX'}).catch(e=>{
+   const got=await call<{ticket:string;host:Machine;digits?:string}>('pair_request',{address:address.value.trim(),code:secret,name:view?.machine.name||'TX'}).catch(e=>{
     // Its own words are about requests and permissions. Here only the code can be meant.
     throw e instanceof Refused&&['denied','expired'].includes(e.code)?Error('This code is wrong, used or too old. Get a new one on the other PC.'):e;});if(mine!==turn)return;
-   drafts.delete('machines-code-in');drafts.delete('machines-address-in');joined='';joining={ticket:got.ticket,host:got.host.name,digits:digits(got.confirmation),folder};draw();},'machines-connect','primary');
+   drafts.delete('machines-code-in');drafts.delete('machines-address-in');joined='';joining={ticket:got.ticket,host:got.host.name,digits:digits(got.digits),folder};draw();},'machines-connect','primary');
   form.onsubmit=e=>{e.preventDefault();connect.click();};if(view?.machine.name)form.append(node('p',`The other PC sees this one as ${view.machine.name}.`,'machines-note'));form.append(row(connect));body.append(form);
  }
  let polling=false;
@@ -237,7 +237,7 @@ export function createMachines(badge:HTMLButtonElement,hooks:Hooks){
   /** One action of the user has one number, also when it is asked again. */
   async function write(){
    const w=open.get(key);if(!w||busy.has(key))return;busy.add(key);notes.delete(key);round++;paint();let got:Delivery;
-   try{got=await w.run();}catch(e){if(w.tried&&e instanceof Refused&&e.code==='expired')w.old=true;got=e instanceof Refused&&!w.tried&&NOT_TYPED.has(e.code)?{state:'refused',why:plain(e)}:{state:'uncertain',why:e instanceof Refused&&e.code==='unreachable'?`${peer.name} did not answer.`:plain(e)};}
+   try{got=await w.run();}catch(e){if(w.tried&&e instanceof Refused&&['expired','restarted'].includes(e.code))w.old=true;got=e instanceof Refused&&!w.tried&&NOT_TYPED.has(e.code)?{state:'refused',why:plain(e)}:{state:'uncertain',why:e instanceof Refused&&e.code==='unreachable'?`${peer.name} did not answer.`:plain(e)};}
    busy.delete(key);
    w.tried=true;if(got.state==='uncertain')w.why=got.why??'';
    else{open.delete(key);if(w.prompt!==undefined&&got.state!=='refused'&&drafts.get(key)===w.prompt)drafts.delete(key);notes.set(key,got.state==='sent'?`Sent to ${peer.name}.`:got.state==='pasted'?`It is in the prompt on ${peer.name}, but not sent. Press Enter there.`:got.why||`${peer.name} refused it.`);}

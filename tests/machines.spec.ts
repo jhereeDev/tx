@@ -1,3 +1,4 @@
+import {readFileSync} from 'node:fs';
 import {expect,test,type Page} from '@playwright/test';
 import {calls,opened,say} from './shell-fixture';
 /** The Rust side of machines-contract.md, whose rules are tested there. Here: what the user sees, and what is typed. */
@@ -11,7 +12,7 @@ async function ready(page:Page,o:object={}){
    const over=()=>({ok:true,value:structuredClone({machine:{id:'me',name:m.name??'Laptop'},...(m.current===undefined?{}:{current_project_id:m.current}),on:m.on,address:null,network_id:null,projects:m.projects,peers:m.peers,requests:m.requests,grants:m.grants,capabilities:{start:false},transport:m.transport})}),ok=(value:any)=>({ok:true,value:structuredClone(value)});
    switch(g.action){case'view':return over();case'network':return ok({id:'T1',host:'laptop.tail1.ts.net',owner:'me@example.com',name:'me@example.com'});case'host_on':m.on=true;return over();case'host_off':m.on=false;return over();case'restore':if(m.remembered){m.on=true;m.projects=[{id:'L1',name:'fixture',shared:true,remember:true}];}return over();
     case'rename':m.name=g.name;return over();case'project':m.projects=[{id:'L1',name:g.name,shared:g.shared,remember:g.remember}];return over();case'publish':return ok({on:m.on});case'pair_code':return ok({code:'0A1B2C3D4E5F',expires_in:120,address:'http://laptop.tail1.ts.net:47900'});
-    case'pair_request':return ok({ticket:'t1',host:{id:'pc',name:'Big PC'},confirmation:'402917'});case'pair_poll':if(m.poll==='paired')m.peers=[peer];return ok({state:m.poll,...(m.poll==='paired'?{peer}:{})});
+    case'pair_request':return ok({ticket:'t1',host:{id:'pc',name:'Big PC'},digits:'402917'});case'pair_poll':if(m.poll==='paired')m.peers=[peer];return ok({state:m.poll,...(m.poll==='paired'?{peer}:{})});
     case'pair_decide':{const r=m.requests.shift();if(g.allow)m.grants.push({peer_id:r.machine.id,name:r.machine.name,grants:g.grants});return over();}
     case'revoke':m.grants=[];return over();case'forget':m.peers=[];return over();case'list':return ok({machine:{id:'pc',name:'Big PC'},...m.far,capabilities:{start:false}});
     case'session':{const x=m.snap[g.session_id];return ok({...m.far.ais.find((y:any)=>y.id===g.session_id),request_epoch:m.epoch??3000001,...x});}case'chat':return ok(m.chat&&g.seen===m.chat.rev?{rev:m.chat.rev,messages:[]}:m.chat);
@@ -21,12 +22,20 @@ const show=async(page:Page)=>{await page.keyboard.press('Control+Shift+P');await
 const asked=async(page:Page,action:string)=>(await calls(page,'machines')).map((c:any)=>c.given).filter((g:any)=>g.action===action);
 const set=(page:Page,o:object)=>page.evaluate(o=>Object.assign((window as any).m,o),o);
 
+test('the window uses the names that Rust really sends and reads',()=>{
+ // The other tests answer in the place of Rust, so they pass also when both sides call one thing by two names.
+ const rust=readFileSync('src-tauri/src/machines.rs','utf8').split('#[cfg(test)]')[0],near=(from:string,to:string)=>{const a=rust.indexOf(from),b=rust.indexOf(to,a);expect(a,from).toBeGreaterThan(-1);expect(b,to).toBeGreaterThan(a);return rust.slice(a,b);};
+ const has=(text:string,names:string)=>{for(const n of names.split(' '))expect(text,n).toContain(`"${n}":`);};
+ has(near('let requests:Vec<Value>','.collect()'),'ticket machine digits expires_in');has(near('json!({"machine":s.saved.machine,"current_project_id"','}))')+'}','machine current_project_id on address network_id projects peers requests grants');
+ has(near('let result = json!({"ticket":ticket','});'),'ticket host digits');has(near('json!({"id":id,"project_id":project,"name":label','})'),'id project_id name provider status screen request_epoch text incomplete');has(near('json!({"code":code','})'),'code expires_in address');
+ for(const action of ['rename','project','publish','pair_code','pair_decide','revoke','forget','still','complete'])expect(rust,action).toContain(`"${action}" =>`);for(const code of ['expired','restarted'])expect(rust).toContain(`fail("${code}")`);
+});
 test('opens this PC, shares the project, and lets one machine in only as chosen',async({page})=>{
  await ready(page);await show(page);await page.locator('#machines-on').click();await expect(page.locator('.machines dl')).toContainText('me@example.com');expect(await asked(page,'host_on')).toHaveLength(0);
  await page.locator('#machines-on-yes').click();await expect(page.locator('#machines-share')).not.toBeChecked();await expect(page.locator('#machines-badge')).toBeVisible();expect(await asked(page,'host_on')).toEqual([{action:'host_on',network_id:'T1'}]);
  await page.locator('#machines-share').click();await expect(page.locator('#machines-share')).toBeChecked();await expect(page.locator('#machines-remember')).not.toBeChecked();
  await page.locator('#machines-code-new').click();await expect(page.locator('output')).toHaveText('0A1B 2C3D 4E5F');
- await set(page,{requests:[{ticket:'t9',machine:{id:'tab',name:'<b>Old laptop</b>'},confirmation:'402917',expires_in:100}]});const box=page.locator('.machines-wants');await expect(box).toContainText('<b>Old laptop</b> wants to use the AIs on this PC');
+ await set(page,{requests:[{ticket:'t9',machine:{id:'tab',name:'<b>Old laptop</b>'},digits:'402917',expires_in:100}]});const box=page.locator('.machines-wants');await expect(box).toContainText('<b>Old laptop</b> wants to use the AIs on this PC');
  await expect(box.locator('output')).toHaveText('402 917');await expect(box.locator('select')).toHaveValue('view');await expect(box.locator('.machines-warn')).toBeHidden();await box.locator('select').selectOption('control');await expect(box.locator('.machines-warn')).toBeVisible();
  await page.waitForTimeout(2500);await expect(box.locator('select')).toHaveValue('control');await page.locator('#machines-allow').click();
  await expect(page.locator('#machines-own')).toContainText('may type');expect((await asked(page,'pair_decide'))[0]).toEqual({action:'pair_decide',ticket:'t9',allow:true,grants:[{project_id:'L1',permission:'control',start:false}]});await expect(page.locator('#machines-badge')).toHaveText('Open to 1 machine');
@@ -60,7 +69,7 @@ test('the AIs of another PC are shown only in the folders where that was chosen'
 });
 test('nobody is let in without the six digits to compare',async({page})=>{
  await ready(page,{on:true,projects:[{id:'L1',name:'fixture',shared:true,remember:false}],requests:[{ticket:'t9',machine:{id:'tab',name:'Tablet'},expires_in:100}]});await show(page);
- for(const confirmation of [undefined,'12345','<b>1</b>']){await set(page,{requests:[{ticket:'t9',machine:{id:'tab',name:'Tablet'},confirmation,expires_in:100}]});await page.waitForTimeout(2200);await expect(page.locator('.machines-wants')).toContainText('digits to compare are missing');await expect(page.locator('#machines-allow')).toBeDisabled();}
+ for(const digits of [undefined,'12345','<b>1</b>']){await set(page,{requests:[{ticket:'t9',machine:{id:'tab',name:'Tablet'},digits,expires_in:100}]});await page.waitForTimeout(2200);await expect(page.locator('.machines-wants')).toContainText('digits to compare are missing');await expect(page.locator('#machines-allow')).toBeDisabled();}
  await page.locator('#machines-deny').click();expect((await asked(page,'pair_decide'))[0]).toMatchObject({allow:false,grants:[]});
 });
 test('the name of this PC can be changed, and typing it is not disturbed',async({page})=>{
@@ -78,10 +87,10 @@ test('the open project is found by its number, not by its name',async({page})=>{
  await ready(page);await set(page,{on:true,current:'L2',projects:[{id:'L1',name:'fixture',shared:true,remember:false},{id:'L2',name:'fixture',shared:false,remember:false}]});await show(page);await expect(page.locator('#machines-share')).not.toBeChecked();await page.waitForTimeout(2500);expect(await asked(page,'publish')).toHaveLength(0);
  await set(page,{current:'L1'});await expect(page.locator('#machines-share')).toBeChecked();await expect.poll(async()=>(await asked(page,'publish')).at(-1)?.project_id).toBe('L1');
 });
-test('what the other PC no longer remembers is not asked again, but sent anew by the user',async({page})=>{
+for(const code of ['expired','restarted'])test(`what the other PC no longer remembers (${code}) is not asked again, but sent anew by the user`,async({page})=>{
  await ready(page,{paired:true,reply:{state:'uncertain',why:'Connection ended.'}});await expect(page.locator('#ai-list .ai-far')).toHaveCount(2,{timeout:9000});await page.locator('#ai-list .ai-far').last().click();await expect(page.locator('.by-you')).toBeVisible();await page.locator('#far-prompt').fill('Delete it');await page.locator('#far-send').click();await expect(page.locator('.machines-sure')).toContainText('Nobody knows');
  // The number stays the one it was sent with, whatever the other PC counts now.
- await set(page,{epoch:3000003,fail:{prompt:['expired','This request expired.']}});await page.waitForTimeout(1500);await page.locator('#far-again').click();await expect(page.locator('.machines-sure')).toContainText('Big PC cannot say any more whether this arrived');await expect(page.locator('#far-again')).toBeHidden();await expect(page.locator('#far-send')).toBeDisabled();
+ await set(page,{epoch:3000003,fail:{prompt:[code,'Not known here.']}});await page.waitForTimeout(1500);await page.locator('#far-again').click();await expect(page.locator('.machines-sure')).toContainText('Big PC cannot say any more whether this arrived');await expect(page.locator('#far-again')).toBeHidden();await expect(page.locator('#far-send')).toBeDisabled();
  await set(page,{fail:{},reply:{state:'sent'}});await page.waitForTimeout(1500);expect(await asked(page,'prompt')).toHaveLength(2);
  await page.locator('#far-looked').click();await expect(page.locator('#far-prompt')).toHaveValue('Delete it');await page.locator('#far-send').click();await expect(page.locator('.far-note')).toHaveText('Sent to Big PC.');
  const [a,b,c]=(await asked(page,'prompt')).map((x:any)=>x.request_id);expect(b).toBe(a);expect(c).not.toBe(a);expect(c).toMatch(/^3000003:/);
