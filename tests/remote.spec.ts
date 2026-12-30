@@ -63,6 +63,12 @@ test('a key that had to wait does not answer another question',async({page})=>{
  await page.locator('.xterm-helper-textarea').first().focus();await page.keyboard.press('ArrowDown');await page.waitForTimeout(2600);const screen=(await did(page,'publish')).at(-1).screens[id].screen,answer=ask(page,{kind:'key',id:String(id),key:'1',screen,device:'d1'});await page.waitForTimeout(400);
  await say(page,0,'\x1b[2J\x1b[HDelete everything?\r\n❯ 1. Yes\r\n  2. No\r\n');await page.waitForTimeout(300);await page.evaluate(()=>(window as any).letGo());expect(await answer).toMatchObject({state:'refused'});expect(await typed(page,id)).not.toMatch(/1$/);
 });
+test('a prompt from the phone starts a new exchange between the AIs, like one typed on the PC',async({page})=>{
+ await ready(page);await show(page);await page.locator('#remote-start').click();await page.locator('#remote-close').click();const [id]=(await calls(page,'start_terminal')).map((a:any)=>a.id);await page.waitForTimeout(2200);
+ await page.keyboard.press('Control+Shift+P');await page.locator('#palette-input').fill('AIs can talk');await page.keyboard.press('Enter');
+ const entered=async()=>(await calls(page,'terminal_talk')).flatMap((a:any)=>a.given.members??[]).filter((m:any)=>m.id===id&&m.entered).length;await page.waitForTimeout(1200);const before=await entered();
+ expect(await ask(page,{kind:'send',id:String(id),text:'hello',device:'d1'})).toMatchObject({state:'sent'});await expect.poll(entered).toBe(before+1);
+});
 test('no Enter follows a text that did not arrive whole',async({page})=>{
  await ready(page);await show(page);await page.locator('#remote-start').click();await page.locator('#remote-close').click();const [id]=(await calls(page,'start_terminal')).map((a:any)=>a.id);await page.waitForTimeout(2200);
  await page.evaluate(()=>{const w=window as any,t=w.__TAURI_INTERNALS__,old=t.invoke;w.tried=[];t.invoke=async(c:string,a:any)=>{if(c==='terminal_write'){w.tried.push(a.data);if(a.data.includes('hello'))throw Error('gone');}return old(c,a);};});

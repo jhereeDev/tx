@@ -31,7 +31,9 @@ export function createRemote(badge:HTMLButtonElement,hooks:Hooks){
   const item=hooks.ais().find(t=>String(t.id)===w.id);if(!on||!item)return{state:'refused',why:'This AI is not open any more.'};
   const {still,wanted}=allowed(w.device);
   if(w.kind==='key'){const why=await hooks.press(item.id,w.key!,()=>screenOf(item).n===w.screen,wanted,still);return why?{state:'refused',why}:{state:'sent'};}
-  const state=await hooks.deliver(item.id,w.text!,wanted,still);return state==='refused'?{state,why:item.status==='waiting'?'This AI asks something. Answer that first.':'This AI is busy, or there is text in its prompt on the PC.'}:{state};
+  const state=await hooks.deliver(item.id,w.text!,wanted,still);
+  // The user's own prompt, as if typed here: the AIs may start a new exchange.
+  if(state==='sent')item.entered=true;return state==='refused'?{state,why:item.status==='waiting'?'This AI asks something. Answer that first.':'This AI is busy, or there is text in its prompt on the PC.'}:{state};
  }
  void listen<{token:number;wish:Wish}>('remote-ask',async e=>{let result:object;try{result=await wish(e.payload.wish);}catch(x){result={state:'refused',why:plain(x)};}void call({action:'answer',token:e.payload.token,result}).catch(()=>{});}).catch(()=>{});
  void listen<string>('remote-closed',e=>closed(e.payload)).catch(()=>{});
