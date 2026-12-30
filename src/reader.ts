@@ -50,10 +50,10 @@ export function readNews(text:string):News|undefined{
  end();return stories.length>1?{stories,quiet}:undefined;
 }
 export const openLink=(url:string,failed:(e:unknown)=>void)=>void invoke('open_link',{url}).catch(failed);
-/** Markdown as an article. Links open in the user's browser, and only when clicked. */
-export function article(text:string,failed:(e:unknown)=>void){
+/** Markdown as an article. Links open in the user's browser, and only when clicked. In a conversation each line stays its own line, as in the terminal. */
+export function article(text:string,failed:(e:unknown)=>void,breaks=false){
  const box=node('div','','reader-article');
- const clean=DOMPurify.sanitize(marked.parse(text,{async:false}),{RETURN_DOM_FRAGMENT:true,ALLOWED_TAGS:['p','br','hr','pre','code','em','strong','del','ul','ol','li','blockquote','h1','h2','h3','h4','h5','h6','table','thead','tbody','tr','th','td','a'],ALLOWED_ATTR:['href','start'],ALLOWED_URI_REGEXP:/^https?:\/\//i,ALLOW_DATA_ATTR:false,ALLOW_ARIA_ATTR:false}) as DocumentFragment|null;if(clean)box.append(clean);
+ const clean=DOMPurify.sanitize(marked.parse(text,{async:false,breaks}),{RETURN_DOM_FRAGMENT:true,ALLOWED_TAGS:['p','br','hr','pre','code','em','strong','del','ul','ol','li','blockquote','h1','h2','h3','h4','h5','h6','table','thead','tbody','tr','th','td','a'],ALLOWED_ATTR:['href','start'],ALLOWED_URI_REGEXP:/^https?:\/\//i,ALLOW_DATA_ATTR:false,ALLOW_ARIA_ATTR:false}) as DocumentFragment|null;if(clean)box.append(clean);
  for(const a of box.querySelectorAll('a'))if(a.getAttribute('href'))a.title=a.href;
  const go=(e:MouseEvent)=>{const a=(e.target as Element).closest('a');if(!a)return;e.preventDefault();if(a.getAttribute('href')&&e.button<2)openLink(a.href,failed);};box.onclick=go;box.onauxclick=go;return box;
 }

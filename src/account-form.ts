@@ -78,7 +78,7 @@ export function openAccountForm(options:Options){
   endpoint.parentElement!.hidden=cli;config.parentElement!.hidden=!cli||auth.value!=='cli-isolated';secret.parentElement!.hidden=cli||auth.value!=='api-key';env.parentElement!.hidden=cli||auth.value!=='env';
   hint.textContent=!cli?'The service bills each use of this key. TX keeps the key encrypted for your Windows user and never shows it again. Open it under Agents, Chat. It can read your project’s files there; it changes some only if you allow it.'
    :bypass.checked?'It can edit files and run commands without asking, so use it on projects you trust. TX peer review is not offered from a terminal in this mode.'
-   :'It asks before editing files or running commands.';
+   :'It asks before it edits files or runs commands that can change something.';
   suggest();models?.destroy();models=attachSuggestions(model,offered.length?offered:accounts.filter(a=>a.provider===provider.value&&a.model).map(a=>a.model));
   const signIn=dialog?.element.querySelector<HTMLElement>('#agents-account-signin'),save=dialog?.element.querySelector<HTMLElement>('#agents-account-save');
   if(signIn&&save){signIn.hidden=!!old||!cli||auth.value!=='cli-isolated';save.className='ax-button ax-button-'+(signIn.hidden?'primary':'secondary');save.textContent=signIn.hidden?(old?'Save account':'Add account'):'Add without signing in';}

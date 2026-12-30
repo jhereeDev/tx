@@ -1236,7 +1236,14 @@ mod tests {
         assert_eq!(other.claim_host("Other").unwrap_err().code, "host_busy");
         f.host.stop();
         f.host.release_host();
-        other.claim_host("Other").unwrap();
+        // Other parallel tests fork children: CLOEXEC closes inherited descriptors at exec,
+        // not in the short interval after fork. Only wait after our holder was released.
+        let until=std::time::Instant::now()+std::time::Duration::from_secs(1);
+        loop {match other.claim_host("Other") {
+            Ok(())=>break,
+            Err(e) if e.code=="host_busy" && std::time::Instant::now()<until=>std::thread::sleep(std::time::Duration::from_millis(5)),
+            Err(e)=>panic!("released sharing lock did not become available: {}",e.code),
+        }}
         let saved = f.host.store.transaction().unwrap().load().unwrap().unwrap();
         assert_eq!(saved["machine"]["id"], id);
     }

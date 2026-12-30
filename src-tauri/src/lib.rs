@@ -1,3 +1,4 @@
+pub mod easy_setup;
 pub mod build;
 pub mod builds;
 pub mod language;
@@ -24,6 +25,8 @@ mod agent_terminal_tests;
 
 pub mod terminal_bridge;
 pub mod terminal_chat;
+pub mod terminal_conversation;
+pub mod terminal_live;
 pub mod terminal_talk;
 pub mod asks;
 pub mod awake;

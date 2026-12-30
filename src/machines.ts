@@ -47,7 +47,7 @@ function bubble(m:Said,failed:(e:unknown)=>void){
  if(who==='steps'){box.append(node('span',many===1?'1 step':`${many} steps`),node('small',m.text));return box;}
  if(who==='other'){const more=node('details');more.append(node('summary','Message from another AI'),node('p',m.text.replace(/^\[TX\]\s*/,'')));box.append(more);return box;}
  if(many)box.append(node('small',many===1?'1 picture':`${many} pictures`));
- if(who==='you'){if(m.text)box.append(node('p',m.text));}else box.append(article(m.text,failed));
+ if(who==='you'){if(m.text)box.append(node('p',m.text));}else box.append(article(m.text,failed,true));
  return box;
 }
 

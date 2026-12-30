@@ -149,7 +149,7 @@ pub fn hold_folder(base:&Path,folder:&Path)->Option<fs::File>{
 /// Call only once the CLI and its child processes are confirmed stopped, or never started.
 #[cfg(test)]
 pub fn own_for_test(id:u64){let path=std::env::temp_dir().join(format!("tx-own-{}-{id}",std::process::id()));let file=fs::File::create(&path).unwrap();let _=fs::remove_file(path);OWNED.lock().unwrap().push((id,"test".into(),file));}
-pub fn release(id:u64){if let Ok(mut owned)=OWNED.lock(){owned.retain(|(owner,_,file)|{if *owner==id{let _=file.set_len(0);}*owner!=id});}}
+pub fn release(id:u64){crate::terminal_live::remove(id);if let Ok(mut owned)=OWNED.lock(){owned.retain(|(owner,_,file)|{if *owner==id{let _=file.set_len(0);}*owner!=id});}}
 /// True when the conversation this terminal moved to is also open somewhere else.
 fn conflicts(base:&Path,id:u64,conversation:&str)->bool{
     if !owns(id){return false;}
@@ -280,6 +280,7 @@ fn prepare(base: &Path, id: u64, workspace: &Path, folder: Option<&Path>, work: 
                 let fresh=json!({"type":"command","command":command,"args":["--ax-fresh",tool_args[1]],"timeout":15});
                 let allow:Vec<_>=["save_handoff"].iter().chain(&crate::terminal_talk::TOOLS).chain(&crate::terminal_board::TOOLS).chain(&crate::terminal_plan::TOOLS).map(|t|format!("mcp__ax_terminal__{t}")).collect();
                 let mut settings=json!({"permissions":{"allow":allow},"hooks":{"StopFailure":[{"matcher":"rate_limit","hooks":[{"type":"command","command":command,"args":["--ax-usage",tool_args[1]],"timeout":10}]}],"SessionStart":[{"hooks":[{"type":"command","command":command,"args":["--ax-session-hook",tool_args[1]],"timeout":10},wait]}],"PostToolUse":[{"hooks":[fresh]}],"UserPromptSubmit":[{"hooks":[wait,fresh]}],"Stop":[{"hooks":[wait,fresh]}]}});
+                if let Some(display)=crate::terminal_live::hook(base,&config){settings["hooks"]["MessageDisplay"]=json!([{ "hooks":[display] }]);}
                 if !crate::terminal_usage::has_status_line(config.at(),config.home.as_deref()){if let Some(line)=crate::terminal_usage::status_line(&command,&tool_args[1]){settings["statusLine"]=line;}}
                 settings}.to_string()).map_err(error)?;
             extra.extend(["--settings".into(),dunce::simplified(&hooks).to_string_lossy().into_owned()]);
@@ -345,7 +346,7 @@ fn prepare(base: &Path, id: u64, workspace: &Path, folder: Option<&Path>, work: 
             extra.extend(["-c".into(),"tui.terminal_title=['activity','project-name','session-id']".into()]);
         }
         // A profile that starts with a subcommand has already chosen what to open.
-        if resume.is_some()&&args.first().is_none_or(|a|a.starts_with('-')) {
+        if resume.is_some()&&crate::agent_cli::own_args(args).first().is_none_or(|a|a.starts_with('-')) {
             first.push("resume".to_owned());
             if let Some(kept)=previous {first.push(kept.id.clone());conversation=Some(kept);}
             else {note=Some("Codex did not report which conversation this was. Choose it from the list.".to_owned());}
@@ -577,13 +578,13 @@ mod tests{
     }
     #[test]fn attach_preserves_user_args_and_survives_shell_validation(){
         let root=std::env::temp_dir().join(format!("ax-attach-{}",std::process::id()));fs::create_dir_all(&root).unwrap();
-        for (id,provider) in [(1,"claude"),(2,"codex")] {
+        for (id,provider) in [(100_101,"claude"),(100_102,"codex")] {
             let mut args=vec!["--model".into(),"test".into()];
             attach(&root,id,&root,None,provider,None,vec![],None,&mut args).unwrap();
             assert_eq!(&args[..2],&["--model","test"]);
-            crate::terminal::launch_line(provider,&args).unwrap();
+            crate::terminal::launch_line(provider,&args).unwrap();release(id);
         }
-        let mut args=vec!["%".into()];assert!(attach(&root,3,&root,None,"codex",None,vec![],None,&mut args).is_err());assert_eq!(args,vec!["%"]);
+        let mut args=vec!["%".into()];assert!(attach(&root,100_103,&root,None,"codex",None,vec![],None,&mut args).is_err());assert_eq!(args,vec!["%"]);
         fs::remove_dir_all(root).unwrap();
     }
     #[test]fn grok_gets_hooks_tools_and_its_conversation_without_touching_its_settings(){
@@ -653,6 +654,9 @@ mod tests{
         let mut args=vec![];start(8,&one,"codex",Some("c"),None,&mut args).unwrap();
         assert!(state(&root,8,&one,Some(&first[..29])).unwrap()["conversation"].is_null());
         release(8);let mut args=vec!["--yolo".to_owned()];assert!(start(9,&one,"codex",Some("c"),Some(8),&mut args).unwrap().is_some());assert_eq!(&args[..2],&["resume","--yolo"]);
+        // Told to ask first, it is reopened the same way, and a profile that chose what to open still decides.
+        release(9);let mut args=vec![];crate::agent_cli::ask_first("codex",&mut args);start(31,&one,"codex",Some("c"),Some(8),&mut args).unwrap();assert_eq!(&args[..5],&["resume","--sandbox","read-only","--ask-for-approval","on-request"]);
+        release(31);let mut args=vec!["resume".to_owned(),"--last".to_owned()];crate::agent_cli::ask_first("codex",&mut args);start(32,&one,"codex",Some("c"),Some(8),&mut args).unwrap();assert_eq!(args.iter().filter(|a|*a=="resume").count(),1);assert_eq!(&args[4..6],&["resume","--last"]);release(32);
         let day=codex.join("sessions/2026/12/28");fs::create_dir_all(&day).unwrap();
         for id in [first,second] {fs::write(day.join(format!("rollout-2026-12-28T12-51-57-{id}.jsonl")),json!({"payload":{"id":id,"cwd":one}}).to_string()+"\n{}").unwrap();}
         let foreign="01a2bb0d-425b-7ef2-91ad-1889f85deec8";fs::write(day.join(format!("rollout-x-{foreign}.jsonl")),json!({"payload":{"id":foreign,"cwd":two}}).to_string()).unwrap();
@@ -667,7 +671,7 @@ mod tests{
         let mut moved=named("c");moved.config_dir=Some("/elsewhere".into());assert!(attach(&root,12,&one,None,"codex",Some(&moved),vec![],Some(10),&mut vec![]).unwrap_err().contains("another login"));
         // A conversation of a separate copy continues only there.
         let copy=root.join("copy");let at=|id,folder:Option<&Path>,resume|attach(&root,id,&one,folder,"claude",None,vec![],resume,&mut vec![]);
-        at(60,Some(&copy),None).unwrap();assert!(hold_folder(&root,&copy).is_none()&&at(63,Some(&copy),None).unwrap_err().contains("already works"));release(63);release(60);let held=hold_folder(&root,&copy).unwrap();assert!(at(64,Some(&copy),None).is_err());release(64);drop(held);assert!(at(61,None,Some(60)).unwrap_err().contains("another copy"));at(62,Some(&copy),Some(60)).unwrap();assert_eq!(config(&root,62).unwrap().at(),copy);release(62);
+        at(60,Some(&copy),None).unwrap();assert!(hold_folder(&root,&copy).is_none()&&at(63,Some(&copy),None).unwrap_err().contains("already works"));release(63);release(60);let held={let until=std::time::Instant::now()+std::time::Duration::from_secs(1);loop{if let Some(held)=hold_folder(&root,&copy){break held;}assert!(std::time::Instant::now()<until,"released folder lock did not become available");std::thread::sleep(std::time::Duration::from_millis(5));}};assert!(at(64,Some(&copy),None).is_err());release(64);drop(held);assert!(at(61,None,Some(60)).unwrap_err().contains("another copy"));at(62,Some(&copy),Some(60)).unwrap();assert_eq!(config(&root,62).unwrap().at(),copy);release(62);
         assert_eq!((civil(0),civil(20_815),civil(11_016)),((1970,1,1),(2026,12,28),(2000,2,29)));
         // Conversation and settings chosen in a profile's own arguments are left alone.
         let mut args=vec!["--continue".to_owned(),"--settings=x".to_owned()];start(11,&one,"claude",None,None,&mut args).unwrap();
@@ -688,7 +692,7 @@ mod tests{
     fn a_conversation_stays_locked_until_a_crashed_owner_is_cleaned_up(){
         let dir=std::env::temp_dir().join(format!("ax-survivor-{}",std::process::id()));let _=fs::remove_dir_all(&dir);
         let value=format!("test-{}",std::process::id());let entry=format!("LEAN_IDE_TERMINAL={value}");
-        let crash=||OWNED.lock().unwrap().retain(|(owner,_,_)|*owner!=901);
+        let crash=||OWNED.lock().unwrap().retain(|(owner,_,_)|*owner!=99901);
         // First only the supervisor is left, and nothing visible carries the mark. Then only a marked program is left.
         for marked in [false,true] {
             let mut command=std::process::Command::new("sleep");command.arg("30").env_clear().env("PATH","/usr/bin:/bin");
@@ -696,13 +700,13 @@ mod tests{
             let mut left=command.spawn().unwrap();
             // Wait for the program itself, whose environment is the one that counts.
             while fs::read_to_string(format!("/proc/{}/comm",left.id())).unwrap()!="sleep\n"{std::thread::sleep(std::time::Duration::from_millis(5));}
-            mark(901,if marked{u32::MAX}else{left.id()},&entry);own(&dir,901,"terminal-901",true).unwrap();crash();
-            let refused=own(&dir,902,"terminal-901",true);left.kill().unwrap();left.wait().unwrap();
+            mark(99901,if marked{u32::MAX}else{left.id()},&entry);own(&dir,99901,"terminal-99901",true).unwrap();crash();
+            let refused=own(&dir,99902,"terminal-99901",true);left.kill().unwrap();left.wait().unwrap();
             assert!(refused.unwrap_err().contains("still open"),"marked: {marked}");
-            own(&dir,902,"terminal-901",true).unwrap();release(902);
+            own(&dir,99902,"terminal-99901",true).unwrap();release(99902);
         }
         // A confirmed stop frees it at once, although the supervisor goes on.
-        mark(901,std::process::id(),&entry);own(&dir,901,"terminal-901",true).unwrap();release(901);
-        own(&dir,902,"terminal-901",false).unwrap();release(902);fs::remove_dir_all(&dir).unwrap();
+        mark(99901,std::process::id(),&entry);own(&dir,99901,"terminal-99901",true).unwrap();release(99901);
+        own(&dir,99902,"terminal-99901",false).unwrap();release(99902);fs::remove_dir_all(&dir).unwrap();
     }
 }

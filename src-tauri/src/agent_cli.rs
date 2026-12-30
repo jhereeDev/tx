@@ -200,6 +200,51 @@ pub fn runtime_environment() -> BTreeMap<String, String> {
 /// The CLIs TX can open as a terminal. Workflows, chats and peer reviews take only the ones `build_request` knows.
 pub const CLIS: [&str; 3] = ["claude", "codex", "grok"];
 pub fn is_cli(provider: &str) -> bool { CLIS.contains(&provider) }
+/// Whether these arguments already say what the AI may do, so TX must not add to them. The window calls such a
+/// profile Custom, never Asks first: keep this in step with OTHER in src/permissions.ts.
+fn says_access(provider: &str, args: &[String]) -> bool {
+    const FLAGS: [&str; 19] = ["--dangerously-skip-permissions", "--dangerously-bypass-approvals-and-sandbox", "--yolo", "--always-approve", "--approve-for-me", "--not-so-yolo", "--permission-mode", "--permission-prompts", "--allow-dangerously-skip-permissions", "--sandbox", "--ask-for-approval", "--full-auto", "-a", "--allow", "--deny", "--allowedTools", "--allowed-tools", "--disallowedTools", "--disallowed-tools"];
+    const KEYS: [&str; 5] = ["ask_for_approval", "approval_policy", "sandbox_mode", "permission_mode", "default_permissions"];
+    args.iter().take_while(|a| *a != "--").any(|a| {
+        let name = a.split('=').next().unwrap_or(a);
+        // -s means a session for Grok, not a sandbox.
+        FLAGS.contains(&name) || name == "--settings" || (name == "-s" && provider != "grok") || (a.contains('=') && KEYS.iter().any(|k| a.contains(k)))
+    })
+}
+const CODEX_ASKS: [&str; 4] = ["--sandbox", "read-only", "--ask-for-approval", "on-request"];
+/// The arguments of the user, behind what `ask_first` put before them.
+pub fn own_args(args: &[String]) -> &[String] {
+    if args.len() >= CODEX_ASKS.len() && args.iter().zip(CODEX_ASKS).all(|(a, b)| a == b) { &args[CODEX_ASKS.len()..] } else { args }
+}
+/// An AI that asks first is told so. Without this the CLI follows its own default, and Claude starts in Auto mode.
+/// Codex has no mode that always asks: with read-only access it has to ask before it changes anything.
+pub fn ask_first(provider: &str, args: &mut Vec<String>) {
+    let own: &[&str] = match provider {
+        "claude" | "grok" => &["--permission-mode", "default"],
+        "codex" => &CODEX_ASKS,
+        _ => return,
+    };
+    if !says_access(provider, args) { args.splice(0..0, own.iter().map(|a| a.to_string())); }
+}
+#[cfg(test)]
+mod ask_first_tests {
+    use super::ask_first;
+    fn run(provider: &str, args: &[&str]) -> Vec<String> { let mut all: Vec<String> = args.iter().map(|a| a.to_string()).collect(); ask_first(provider, &mut all); all }
+    #[test]
+    fn an_ai_that_asks_first_is_told_so() {
+        assert_eq!(run("claude", &["--model", "opus"]), ["--permission-mode", "default", "--model", "opus"]);
+        assert_eq!(run("codex", &[]), ["--sandbox", "read-only", "--ask-for-approval", "on-request"]);
+        assert_eq!(run("grok", &["-s", "one"]), ["--permission-mode", "default", "-s", "one"]);
+        // Words after -- are text, not options.
+        assert_eq!(run("claude", &["--", "--yolo"]), ["--permission-mode", "default", "--", "--yolo"]);
+    }
+    #[test]
+    fn a_choice_that_is_already_there_stays_as_it_is() {
+        for (provider, args) in [("claude", vec!["--dangerously-skip-permissions"]), ("codex", vec!["--model", "m", "--yolo"]), ("grok", vec!["--always-approve"]), ("claude", vec!["--permission-mode=plan"]), ("claude", vec!["--settings", "mine.json"]), ("codex", vec!["-s", "workspace-write"]), ("codex", vec!["--not-so-yolo"]), ("codex", vec!["--approve-for-me"]), ("codex", vec!["-c", "approval_policy=\"never\""]), ("powershell", vec![])] {
+            assert_eq!(run(provider, &args), args, "{provider}");
+        }
+    }
+}
 /// The variable that points a CLI at another login folder.
 pub fn home_variable(provider: &str) -> &'static str {
     match provider {

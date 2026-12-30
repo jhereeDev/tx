@@ -660,6 +660,34 @@ async fn project_apply(workspace_root: String, git: bool, brief: bool, app: taur
     if remote(&app.state::<AppState>()).is_some() { return remote_change(app, Some(workspace_root), "project_apply", given).await; }
     change(app, Some(workspace_root), move |ws| lean_ide::project::apply(ws, &given)).await
 }
+// Easy setup has no process/URL/environment arguments supplied by the webview.
+#[tauri::command]
+async fn easy_setup_begin(id:String,app:tauri::AppHandle,window:tauri::Webview)->Result<(),String>{
+    if window.label()!="main" || !cfg!(windows){return Err("Easy setup is available in the Windows main window.".into());}
+    tauri::async_runtime::spawn_blocking(move||app.state::<lean_ide::easy_setup::Sessions>().begin(id)).await.map_err(|_|"Could not restart setup.".to_owned())?
+}
+#[tauri::command]
+async fn easy_setup_step(id:String,account_id:String,action:String,confirmed:bool,app:tauri::AppHandle,window:tauri::Webview)->Result<lean_ide::easy_setup::Reply,String>{
+    if window.label()!="main" || !cfg!(windows){return Err("Easy setup is available in the Windows main window.".into());}
+    tauri::async_runtime::spawn_blocking(move||{
+        app.state::<lean_ide::easy_setup::Sessions>().run(&id,|cancel|{
+            let (account,apart)=agent_commands::terminal_account(&app,&account_id,"native")?;
+            lean_ide::agent_cli::separate_logins(&account.provider,&apart)?;
+            lean_ide::easy_setup::run(&account,&action,confirmed,cancel)
+        })
+    }).await.map_err(|_|"Could not finish this setup step.".to_owned())?
+}
+#[tauri::command]
+async fn easy_setup_cancel(id:String,app:tauri::AppHandle,window:tauri::Webview)->Result<(),String>{
+    if window.label()!="main"{return Err("Setup belongs to the main window.".into());}
+    tauri::async_runtime::spawn_blocking(move||app.state::<lean_ide::easy_setup::Sessions>().cancel(Some(&id))).await.map_err(|_|"Could not finish stopping setup.".to_owned())
+}
+#[tauri::command]
+async fn easy_setup_folder(parent:String,name:String,window:tauri::Webview)->Result<String,String>{
+    if window.label()!="main" || !cfg!(windows){return Err("Choose a Windows folder.".into());}
+    tauri::async_runtime::spawn_blocking(move||lean_ide::project::create_plain(&parent,&name).map(|p|dunce::simplified(&p).to_string_lossy().into_owned())).await.map_err(|_|"Could not create the folder.".to_owned())?
+}
+
 /// Make a new project. With a distribution, `parent` is a Linux folder there. Returns what "Open" takes.
 #[tauri::command]
 async fn project_create(distro: Option<String>, parent: String, name: String, goal: String, app: tauri::AppHandle) -> Result<Value, String> {
@@ -724,10 +752,32 @@ async fn checkpoint_restore(workspace_root: String, tree: String, path: String, 
     change(app, Some(workspace_root), move |ws| lean_ide::snapshots::restore(&base, ws, &tree, &path, &expected)).await
 }
 #[tauri::command]
-async fn notify_user(title: String, body: String, app: tauri::AppHandle) -> Result<(), String> {
-    use tauri_plugin_notification::NotificationExt;
+async fn notify_user(title: String, body: String, id: Option<u32>, app: tauri::AppHandle) -> Result<(), String> {
     let short = |text: String| text.chars().filter(|c| !c.is_control()).take(120).collect::<String>();
+    // A click brings this window to the front, and the page then shows the AI it was about.
+    #[cfg(windows)]
+    {
+        use tauri_winrt_notification::Toast;
+        // Windows knows the name of an installed TX only. A build folder borrows another one, as the plugin does.
+        let built = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.ends_with("target/debug") || d.ends_with("target/release"))).unwrap_or(false);
+        let name = if built { Toast::POWERSHELL_APP_ID.to_string() } else { app.config().identifier.clone() };
+        let shown = app.clone();
+        return tauri::async_runtime::spawn_blocking(move || {
+            Toast::new(&name).title(&short(title)).text1(&short(body)).sound(None).on_activated(move |_| {
+                let app = shown.clone();
+                let _ = shown.run_on_main_thread(move || {
+                    if show_window(&app, false) { if let (Some(id), Some(page)) = (id, app.get_webview("main")) { let _ = page.emit("tx-notice", id); } }
+                });
+                Ok(())
+            }).show().map_err(|e| e.to_string())
+        }).await.map_err(|e| e.to_string())?;
+    }
+    #[cfg(not(windows))]
+    {
+    use tauri_plugin_notification::NotificationExt;
+    let _ = id;
     app.notification().builder().title(short(title)).body(short(body)).show().map_err(|e| e.to_string())
+    }
 }
 /// Whether Windows has to stay awake for work in this window.
 #[tauri::command]
@@ -1194,7 +1244,9 @@ async fn start_terminal(
         let folder=match &copy{None=>None,Some(name)=>match data_dir(&app).and_then(|base|lean_ide::copies::folder(&base,&workspace(&state)?,name)){Ok(at)=>Some(at),Err(e)=>{app.state::<agent_commands::AgentState>().terminals.lock().unwrap().remove(&id);agent_commands::forget_peers(&app.clone(),id);return Err(e);}}};
         let account_ref=account.clone();
         if let Some(account)=account {match agent_commands::native_terminal(&account,&apart,workspace(&state)?.root(),login.unwrap_or(false)){Ok((given,env))=>{args=given;environment=Some(env);},Err(e)=>{app.state::<agent_commands::AgentState>().terminals.lock().unwrap().remove(&id);agent_commands::forget_peers(&app.clone(),id);return Err(e);}}}
+        if profile=="claude" && !login.unwrap_or(false){lean_ide::terminal_live::local_environment(&mut environment);}
         if !login.unwrap_or(false){
+            lean_ide::agent_cli::ask_first(&profile,&mut args);
             let attached=data_dir(&app).and_then(|directory|lean_ide::terminal_bridge::attach_for(&directory.join("terminal-sessions"),id,workspace(&state)?.root(),folder.as_deref(),work.as_deref(),&profile,account_ref.as_ref(),peers,resume,&mut args));
             match attached{
                 Ok(note)=>tools_warning=note.or(tools_warning),
@@ -1541,6 +1593,31 @@ async fn terminal_usage(ids:Vec<u64>,app:tauri::AppHandle)->Result<Value,String>
     if let Some(r)=remote(&state){return r.client.call("terminal_usage",json!({"ids":ids}));}
     lean_ide::terminal_usage::view(&data_dir(&app)?.join("terminal-sessions"),workspace(&state)?.root(),&ids,lean_ide::terminal_talk::now())}).await.map_err(|e|e.to_string())?
 }
+/// Rich transcript data is available only to this project's main window, never to remote clients.
+#[tauri::command]
+async fn terminal_conversation(id:u64,seen:String,app:tauri::AppHandle,window:tauri::Webview)->Result<Option<lean_ide::terminal_conversation::Conversation>,String>{
+    if window.label()!="main"{return Err("Main window only.".into());}
+    tauri::async_runtime::spawn_blocking(move||{
+        let state=app.state::<AppState>();
+        if remote(&state).is_some(){return Ok(None);}
+        let ws=workspace(&state)?; let root=ws.root().to_path_buf();
+        let answer=lean_ide::terminal_conversation::read(&data_dir(&app)?.join("terminal-sessions"),&root,id,&seen);
+        if remote(&state).is_some() || workspace(&state)?.root()!=root{return Ok(None);}
+        Ok(answer)
+    }).await.map_err(|_|"Could not read this conversation.".to_string())?
+}
+#[tauri::command]
+async fn terminal_picture(id:u64,key:String,app:tauri::AppHandle,window:tauri::Webview)->Result<tauri::ipc::Response,String>{
+    if window.label()!="main"{return Err("Main window only.".into());}
+    tauri::async_runtime::spawn_blocking(move||{
+        let state=app.state::<AppState>();
+        if remote(&state).is_some(){return Err("Chat pictures are not available in WSL yet.".into());}
+        let ws=workspace(&state)?;let root=ws.root().to_path_buf();
+        let bytes=lean_ide::terminal_conversation::picture(&data_dir(&app)?.join("terminal-sessions"),&root,id,&key).ok_or("This picture is no longer available.")?;
+        if remote(&state).is_some() || workspace(&state)?.root()!=root{return Err("Another project is open now.".into());}
+        Ok(tauri::ipc::Response::new(bytes))
+    }).await.map_err(|_|"Could not read this picture.".to_string())?
+}
 /// How full the chats are, and the handoff to a fresh session.
 #[tauri::command]
 async fn terminal_fresh(given:Value,app:tauri::AppHandle,window:tauri::Webview)->Result<Value,String>{
@@ -1594,6 +1671,7 @@ async fn updates(app: tauri::AppHandle, window: tauri::Webview, state: State<'_,
 }
 
 fn cleanup(app: &tauri::AppHandle) {
+    if let Some(setup)=app.try_state::<lean_ide::easy_setup::Sessions>(){setup.cancel(None);}
     machines_left(app);
     let (machine_app,(sender,closed))=(app.clone(),std::sync::mpsc::sync_channel(1));
     std::thread::spawn(move||{
@@ -1663,6 +1741,13 @@ fn main() {
         .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             let base = app.path().app_data_dir()?;
+            let live=app.handle().clone();
+            lean_ide::terminal_live::install(Arc::new(move|project,event|{
+                let state=live.state::<AppState>();
+                if !state.cleaning.load(Ordering::Acquire) && remote(&state).is_none() && workspace(&state).is_ok_and(|ws|ws.root()==project) {
+                    let _=live.emit_to("main","conversation-live",event);
+                }
+            }));
             let slot = if std::env::args().any(|a| a == "--recover") {
                 Slot::recover(&base)
             } else if requested_folder(std::env::args()).is_some_and(|p| !p.is_empty()) {
@@ -1690,6 +1775,7 @@ fn main() {
         })
         .manage(Startup(Mutex::new(requested_folder(std::env::args()))))
         .manage(AppState::default())
+        .manage(lean_ide::easy_setup::Sessions::default())
         .manage(agent_commands::AgentState::default())
         .manage(agent_commands::chat::ChatState::default())
         .invoke_handler(tauri::generate_handler![
@@ -1769,12 +1855,15 @@ fn main() {
             asks,
             terminal_board,
             terminal_usage,
+            terminal_conversation,
+            terminal_picture,
             terminal_fresh,
             challenge,
             project_look,
             copies,
             project_apply,
             project_create,
+            easy_setup_begin, easy_setup_step, easy_setup_cancel, easy_setup_folder,
             read_recovery,
             write_recovery
         ])

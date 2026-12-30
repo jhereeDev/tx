@@ -23,7 +23,7 @@ static LAST: Mutex<Vec<(PathBuf, Instant, Chat)>> = Mutex::new(vec![]);
 const REST: Duration = Duration::from_millis(1800);
 
 /// Where the CLI of this terminal keeps its conversation, when TX knows the format.
-fn file(base: &Path, workspace: &Path, id: u64) -> Option<(bool, PathBuf)> {
+pub(crate) fn file(base: &Path, workspace: &Path, id: u64) -> Option<(bool, PathBuf)> {
     if !bridge::owns(id) { return None; }
     let config = bridge::config(base, id).filter(|c| c.workspace == workspace)?;
     let path = match config.provider.as_str() {
@@ -131,7 +131,7 @@ fn of_codex(entry: &Value, all: &mut Vec<Message>) {
     }
 }
 /// What stands in the user's place in the file and is worth showing. The CLIs also put notes for the AI there.
-fn given(text: &str) -> Option<(Who, String)> {
+pub(crate) fn given(text: &str) -> Option<(Who, String)> {
     let mut text = text.to_owned();
     while let Some(start) = text.find("<system-reminder>") {
         let end = text[start..].find("</system-reminder>").map_or(text.len(), |n| start + n + "</system-reminder>".len());

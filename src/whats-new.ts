@@ -1,11 +1,15 @@
 import {createDialog} from './ui';
-export const release={version:'1.10.0',title:"What's new in TX",points:[
- 'Reading: news as cards you can filter, open and save. Documents and summaries of Local AI open as articles and are kept.',
- 'One AI leads. With “AIs can talk” on, the first AI of a project hands out work to the others, and they start on it at once. Right-click a terminal to choose another lead, or none.',
- 'Every AI that is asked can answer, however many were asked.',
- 'A prompt from your phone counts like one typed on the PC.',
- 'Links in news and answers open in your browser.'
-],command:'press Ctrl+Shift+P and type “Reading” or “lead”.'};
+export const release={version:'1.11.0',title:"What's new in TX",points:[
+ 'Chat: read and answer Claude and Codex as messages, with pictures, links and file cards. “Chat” at the top of an AI switches, and “Terminal” brings the terminal back. Settings has the choice for all.',
+ 'Questions of an AI, and lists such as /model, are buttons in the chat.',
+ 'Set up Claude or Codex without typing in a terminal.',
+ 'An AI set to “Asks first” now really asks before it changes something. It counts from its next start. AIs that work without asking stay as they are.',
+ 'Notifications say what an AI works on. Click one to go there.',
+ 'At a usage limit the message box closes until the reset, or you go on in another AI.',
+ 'See the AIs of your other PC over your own Tailscale network. Off until you switch it on. New, and not tried much yet.',
+ 'TX tells you when a new version is out, from the next release on. It never installs by itself, and Settings can switch it off.',
+ 'TX fits small windows.'
+],command:'click “Chat” at the top of a Claude or Codex.'};
 export const VERSION_KEY='tx.whats-new.version';
 export function createWhatsNew(ready:()=>boolean){
  // Capture prior use before this launch opens a workspace or records recent projects.

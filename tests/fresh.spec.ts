@@ -67,7 +67,9 @@ test('switched off while the new session starts: the handoff waits for a click',
 });
 test('two clicks insert the handoff once',async({page})=>{
  await claude(page);await full(page);await page.evaluate(()=>{(window as any).firstScreen='\x1b[?2004h\x1b[2J\x1b[HDo you trust the files in this folder?\r\n❯ 1. Yes\r\n  2. No\r\n';});await page.locator('.pane-fresh').click({timeout:8000});await expect.poll(async()=>(await started(page)).length,{timeout:8000}).toBe(2);
- const more=page.locator('.pane-fresh');await expect(more).toHaveText('Insert handoff',{timeout:8000});await say(page,1,BOX);await expect(page.locator('.pane-status')).toHaveText('Ready');await more.evaluate(b=>{(b as HTMLButtonElement).click();(b as HTMLButtonElement).click();});
+ const more=page.locator('.pane-fresh');await expect(more).toHaveText('Insert handoff',{timeout:8000});
+ // In one go: TX also inserts it by itself as soon as the message box is there.
+ await more.evaluate((b,box)=>{(Object.values((window as any).terms)[1] as any).output.onmessage(new TextEncoder().encode(box).buffer);(b as HTMLButtonElement).click();(b as HTMLButtonElement).click();},BOX);
  await page.waitForTimeout(3000);expect((await typed(page)).split('HANDOFF TEXT')).toHaveLength(2);
 });
 test('the faint suggestion in an empty message box is not something the user typed',async({page})=>{

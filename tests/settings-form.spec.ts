@@ -13,7 +13,7 @@ test('a profile shows one plain permission choice and keeps every other argument
  await access.selectOption('normal');expect(await given()).toEqual(['--model','chosen','--','--yolo']);await access.selectOption('bypass');expect(await given()).toEqual(['--model','chosen','--yolo','--','--yolo']);
  await card.getByLabel('Command').selectOption('claude');expect(await given()).toEqual(['--model','chosen','--dangerously-skip-permissions','--','--yolo']);await expect(access).toHaveValue('bypass');
  // Another flag decides here, so TX must not claim that it asks first.
- for(const other of ['["--permission-mode","bypassPermissions"]','["--sandbox=danger-full-access"]','["-c","approval_policy=never"]']){await raw.fill(other);await expect(access).toHaveValue('custom');await expect(access).toBeDisabled();}
+ for(const other of ['["--permission-mode","bypassPermissions"]','["--sandbox=danger-full-access"]','["-c","approval_policy=never"]','["--not-so-yolo"]']){await raw.fill(other);await expect(access).toHaveValue('custom');await expect(access).toBeDisabled();}
  await raw.fill('[broken');await expect(access).toBeDisabled();await raw.fill('[]');await expect(access).toHaveValue('normal');await expect(access).toBeEnabled();
  await card.getByLabel('Command').selectOption('powershell');await expect(access).toBeHidden();
 });

@@ -1786,6 +1786,7 @@ pub mod helper {
             crate::terminal_bridge::mark(a.id, unsafe { libc::getppid() } as u32, &format!("{VARIABLE}={}", terminal.mark));
             let mut tools_warning=None;
             if !a.login && crate::agent_cli::is_cli(&profile) {
+                crate::agent_cli::ask_first(&profile, &mut launch_args);
                 let workspace=self.open_workspace(&Value::Null)?;
                 let distro=std::env::var("WSL_DISTRO_NAME").unwrap_or_default();
                 let peers=a.peers.into_iter().filter(|p|p.runtime==format!("wsl:{distro}")).take(8).collect();

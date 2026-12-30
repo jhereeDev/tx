@@ -277,6 +277,19 @@ Reach: palette “Local AI…”; hold F11 or the chosen key in a terminal to ta
 Drive: `#local-skill`, `#local-model`, `#local-input`, `#local-run`, `#local-output`, `#local-send`; `#local-whisper`, `#local-speech` and `#local-key` under the speech section. `#local-voice` shows Listening and Writing.
 Traps: needs Ollama and whisper.cpp on this PC. Models that run on Ollama's servers are not listed on purpose.
 
+## An AI as a chat
+
+What: the conversation of a Claude or Codex terminal as messages, over that terminal.
+Reach: `.pane-view` in the title of a pane; palette “Show this AI as a chat” and “Show all AIs as a chat”; `#settings-view` in Settings (`chat` / `terminal`) for all. `.ai-chat` holds `.ai-talk`, `.ai-ask` and the form.
+Check: `.ai-said.by-you|by-ai|by-other|by-steps`, `.ai-file`, `.ai-picture`, `.ai-choice`; `.ai-live` is text that is not in the file yet.
+Traps: `terminal_conversation.rs` reads the file and is for the main window only. The phone uses `terminal_chat.rs`. Live text comes from Claude's MessageDisplay hook (`terminal_live.rs`), from 2.1.358 on. Codex shows whole messages.
+
+## Setting up Claude or Codex
+
+Reach: a button on the welcome page before the first project, and palette “Set up Claude or Codex…”. Windows only.
+Check: `#easy-view-chat` and `#easy-view-terminal` in the last step; the first choice of a new user counts for all AIs.
+Traps: “Install” runs the maker's installer and “Sign in” opens the browser for real. Do not drive these two in a test.
+
 ## What is new, and starting with Windows
 
 Reach: palette “What’s new in TX” and “Start TX with Windows”. The second exists only in the installed app and writes one value under the Run key of the user.

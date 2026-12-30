@@ -10,7 +10,7 @@ test('closing with AIs open can keep them running, and nothing is stopped',async
  await expect.poll(()=>page.evaluate(()=>(window as any).hidden)).toBe('TX · fixture · 2 AIs');expect((await calls(page,'notify_user')).length).toBe(1);
  expect(await calls(page,'stop_terminal')).toEqual([]);expect(await calls(page,'plugin:window|destroy')).toEqual([]);
  // Nobody is watching a hidden window, whatever the page believes about its focus.
- await say(page,1,'\r\nDo you want to proceed?\r\n❯ 1. Yes\r\n');await expect.poll(async()=>(await calls(page,'notify_user')).at(-1)?.body).toBe('Needs your answer.');
+ await say(page,1,'\r\nDo you want to proceed?\r\n❯ 1. Yes\r\n');await expect.poll(async()=>(await calls(page,'notify_user')).at(-1)?.body).toMatch(/needs your input to continue$/);
  await page.evaluate(()=>{const w=window as any;for(const x of w.calls.filter((x:any)=>x.c==='plugin:event|listen'&&x.a.event==='tx-shown'))w.__TAURI_INTERNALS__.callbacks.get(x.a.handler)({event:'tx-shown',id:2,payload:null});});
  // Shown again: everything still works, and the explanation is not repeated.
  await say(page,0,'still here');await expect(page.locator('.terminal-pane')).toHaveCount(2);

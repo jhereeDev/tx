@@ -1,6 +1,6 @@
 # Signed TX updates
 
-Updating is deliberately disabled while `plugins.updater.pubkey` in `src-tauri/tauri.conf.json` is `TX_UPDATER_PUBLIC_KEY_NOT_CONFIGURED`. Test identities and non-Windows builds are also disabled. No real signing key is supplied by this change.
+TX 1.11.0 is the first version that can look for updates. Older versions must be updated by hand. The public half of the update key stands in `plugins.updater.pubkey` of `src-tauri/tauri.conf.json`; the private half is outside the repository. Test identities and non-Windows builds do not update. The update signature is not a Windows certificate: the installer is still unsigned for Windows.
 
 ## Release address
 

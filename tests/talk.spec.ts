@@ -38,11 +38,20 @@ test('a project open in another window is shown instead of opened twice',async({
  await page.evaluate(()=>{(window as any).elsewhere=[];});await page.locator('.recent-project').first().click();await expect(page.locator('#workspace-name')).toContainText('shop');
  expect((await calls(page,'announce_project')).at(-1)).toEqual({path:'wsl://archlinux/home/me/shop'});
 });
+test('a notification names the task, and a click on it shows that AI',async({page})=>{
+ await opened(page,{accounts:2});await page.keyboard.press('F10');await expect(page.locator('.terminal-pane')).toHaveCount(2);await page.evaluate(()=>{document.hasFocus=()=>false;});
+ await say(page,1,'\x1b]0;✳ Fix the login page\x07\r\nDo you want to proceed?\r\n❯ 1. Yes\r\n');await expect.poll(async()=>(await calls(page,'notify_user')).length).toBe(1);
+ const told=(await calls(page,'notify_user'))[0];expect(told).toMatchObject({title:'Fix the login page · fixture',body:'Claude Two needs your input to continue'});
+ const click=(id:number)=>page.evaluate(id=>{const w=window as any;for(const x of w.calls.filter((x:any)=>x.c==='plugin:event|listen'&&x.a.event==='tx-notice'))w.__TAURI_INTERNALS__.callbacks.get(x.a.handler)({event:'tx-notice',id:3,payload:id});},id);
+ const panes=page.locator('.terminal-pane');await panes.nth(0).getByRole('button',{name:/^Expand/}).click();await expect(panes.nth(1)).toBeHidden();await click(told.id);await expect(panes.nth(1)).toBeVisible();
+ // An AI that is gone changes nothing.
+ await click(9999);await expect(panes.nth(1)).toBeVisible();
+});
 test('Windows is told when an unseen AI needs an answer, unless that is off',async({page})=>{
  await opened(page,{accounts:1});await page.keyboard.press('F10');await expect(page.locator('.pane-status')).toHaveText('Ready');
  await page.evaluate(()=>{document.hasFocus=()=>false;});
  const ask='\r\nDo you want to proceed?\r\n❯ 1. Yes\r\n',clear='\x1b[2J\x1b[H❯ ';
- await say(page,0,ask);await expect.poll(async()=>(await calls(page,'notify_user')).length).toBe(1);expect((await calls(page,'notify_user'))[0]).toEqual({title:'Claude One · fixture',body:'Needs your answer.'});
+ await say(page,0,ask);await expect.poll(async()=>(await calls(page,'notify_user')).length).toBe(1);expect((await calls(page,'notify_user'))[0]).toEqual({title:'fixture',body:'Claude One needs your input to continue',id:expect.any(Number)});
  // A short answer does not interrupt.
  await say(page,0,clear+'\x1b]0;\u2802 busy\x07');await expect(page.locator('.pane-status')).toHaveText('Working');await say(page,0,'\x1b]0;done\x07');await expect(page.locator('.pane-status')).toHaveText('Ready');expect((await calls(page,'notify_user')).length).toBe(1);
  await page.evaluate(()=>localStorage.setItem('ax.notify.v1','off'));await say(page,0,ask);await expect(page.locator('.pane-status')).toHaveText('Needs you');await page.waitForTimeout(300);expect((await calls(page,'notify_user')).length).toBe(1);
@@ -157,7 +166,7 @@ test('the first AI leads until the user chooses another one or none',async({page
 });
 test('of two terminals with one account, the chosen one leads',async({page})=>{
  await opened(page,{accounts:3});await page.keyboard.press('F10');await expect(page.locator('.terminal-pane')).toHaveCount(3);await page.locator('#talk-toggle').click();await expect(page.locator('#talk-toggle')).toHaveText('AIs can talk: on');
- await page.keyboard.press('Control+Shift+P');await page.locator('#palette-input').fill('New terminal: Claude One');await page.keyboard.press('Enter');await expect(page.locator('.terminal-pane')).toHaveCount(4);
+ await page.keyboard.press('Control+Shift+P');await page.locator('#palette-input').fill('New terminal: Claude One');await page.keyboard.press('Enter');await expect(page.locator('.terminal-pane')).toHaveCount(4);await expect.poll(async()=>(await calls(page,'start_terminal')).length).toBe(4);
  const all=await calls(page,'start_terminal'),lead=async()=>(await given(page)).at(-1).lead??null;expect(all[3].accountId).toBe(all[0].accountId);await expect.poll(lead).toBe(all[0].id);
  await page.locator('.terminal-pane').nth(3).locator('.xterm-screen').click({button:'right'});await page.getByRole('menuitemradio',{name:'Let this AI lead the others'}).click();
  await expect.poll(lead).toBe(all[3].id);await page.waitForTimeout(1500);expect(await lead()).toBe(all[3].id);await expect(page.locator(`.ai-row[data-ai="${all[3].id}"] .ai-lead`)).toHaveCount(1);await expect(page.locator('.ai-lead')).toHaveCount(1);

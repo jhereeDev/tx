@@ -261,6 +261,11 @@ mod tests {
         }
     }
     #[test]
+    fn the_key_in_the_config_is_a_real_one() {
+        let config: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        assert!(configured(config["identifier"].as_str().unwrap(), config["plugins"]["updater"]["pubkey"].as_str().unwrap()));
+    }
+    #[test]
     fn placeholder_and_test_identity_disable_updates() {
         assert!(!configured(IDENTITY, PLACEHOLDER));
         assert!(!configured("dev.test.tx", PLACEHOLDER));

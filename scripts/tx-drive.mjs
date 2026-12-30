@@ -27,6 +27,12 @@ Look
   screenshot <file.png>
   snapshot [selector]           The page as roles and names. Good for finding things.
   log                           What the stand-ins were given.
+  chat-lag <terminal> [count]    Send "lines <count>" to a Claude stand-in (default 40, max 200).
+                                Wall-clock ms from its stdout write to first chat DOM observation,
+                                per line. Negative values mean the hook reached chat before stdout.
+                                This is not physical paint timing. Missing lines are reported, not zero.
+                                Requires a test app with Chat and a disposable native project.
+                                Stand-in prompts also accept edit (choose 1/2), picture, long (Esc).
 
 Act
   open-ai <claude|codex|grok>   Add an account and open it. Real ones use the existing login.
@@ -154,6 +160,40 @@ const commands={
  async screenshot([file]){if(!/\.png$/i.test(file??''))stop('Name a .png file.');const {page}=await connect(),to=resolve(file);await page.screenshot({path:to});return {saved:to};},
  async snapshot([selector]){return {page:await (await connect()).page.locator(selector??'body').first().ariaSnapshot()};},
  async log(){const now=state();if(!now)stop('No test app is running.');try{return readFileSync(join(now.base,'tx-drive.jsonl'),'utf8').trim().split('\n').map(line=>JSON.parse(line));}catch{return [];}},
+ async 'chat-lag'([name,count='40'],options){
+  const n=Number(count);if(!Number.isInteger(n)||n<1||n>200)stop('Choose 1 to 200 lines.');
+  const {page,now}=await connect();await clear(page);
+  if(!ours(now)||now.real.length||/^[\w.-]+:\//.test(now.project))stop('chat-lag needs a native test run with stand-ins only.');
+  const t=await terminal(page,name),logFile=join(now.base,'tx-drive.jsonl');
+  const logs=()=>{try{return readFileSync(logFile,'utf8').split('\n').filter(Boolean).flatMap(l=>{try{return[JSON.parse(l)];}catch{return[];}});}catch{return[];}};
+  const started=logs().findLast(e=>e.cli==='claude'&&e.kind==='started'&&e.value?.txSession===t.id&&alive(e.pid));
+  if(!started)stop('This terminal is not a known running Claude stand-in.','Open one with open-ai claude; never use a real account for this measurement.');
+  const all=await terminals(page),pane=page.locator('.terminal-pane').nth(all.findIndex(x=>x.id===t.id));
+  if(await tab(page,t).isVisible())await tab(page,t).click();else if(await page.locator(`.ai-row[data-ai="${t.id}"]`).isVisible())await page.locator(`.ai-row[data-ai="${t.id}"]`).click();
+  if(await pane.getAttribute('data-view')!=='chat')await pane.locator('.pane-view').click();
+  await pane.locator('.ai-chat').waitFor({state:'visible'});
+  if((await terminal(page,t.id)).state!=='ready')stop('Wait until the stand-in is ready before measuring.');
+  const offset=logs().length;
+  await pane.evaluate(p=>{
+   if(document.visibilityState!=='visible')throw Error('Keep the test window visible.');
+   const seen={},scan=()=>{for(const e of p.querySelectorAll('.ai-talk .by-ai'))for(const m of e.textContent.matchAll(/W\d+ \[[\da-f-]{36}\]/g))seen[m[0]]??=Date.now();};
+   const observer=new MutationObserver(scan);observer.observe(p,{subtree:true,childList:true,characterData:true});
+   window.__txDriveLag={seen,stop:()=>observer.disconnect()};
+  });
+  try{
+   await pane.locator('.ai-box textarea').fill(`lines ${n}`);await pane.locator('.ai-box button[type=submit]').click();
+   let burst,printed=[],seen={},ended=false;const end=Date.now()+seconds(options);
+   do{
+    const events=logs().slice(offset).filter(e=>e.pid===started.pid);burst??=events.find(e=>e.kind==='burst');
+    if(burst){printed=events.filter(e=>e.kind==='printed'&&e.value.run===burst.value.run);ended=events.some(e=>e.kind==='burst-end'&&e.value.run===burst.value.run);}
+    seen=await page.evaluate(()=>window.__txDriveLag.seen);
+    if(ended&&printed.length===n&&printed.every(e=>seen[e.value.text]!==undefined))break;
+    await delay(50);
+   }while(Date.now()<end);
+   const lines=Array.from({length:n},(_,i)=>{const e=printed.find(e=>e.value.index===i),text=e?.value.text??(burst?`W${i+10} [${burst.value.run}]`:null),shownAt=text?seen[text]??null:null,printedAt=e?.value.printedAt??null;return{line:i+10,text,printedAt,shownAt,lagMs:shownAt!==null&&printedAt!==null?shownAt-printedAt:null};});
+   return{terminal:t.name,measurement:'stdout write to first chat DOM observation; wall-clock; not physical paint',liveHookConfigured:started.value.live,hookResults:burst?logs().slice(offset).filter(e=>e.pid===started.pid&&e.kind==='display-hook'&&e.value.message===burst.value.message).map(e=>({index:e.value.index,ok:e.value.ok})):[],complete:ended&&lines.every(l=>l.lagMs!==null),lines};
+  }finally{await page.evaluate(()=>{window.__txDriveLag?.stop();delete window.__txDriveLag;}).catch(()=>{});}
+ },
  async 'open-ai'([cli],options){
   const label={claude:'Claude',codex:'Codex',grok:'Grok'}[cli]??stop('Choose claude, codex or grok.');const {page,now}=await connect(),wsl=/^[\w.-]+:\//.test(now.project),real=now.real.includes(cli);
   // The stand-ins are Windows programs. Never fall back to the real ones: they use somebody's plan and may change files.

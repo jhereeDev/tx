@@ -1,0 +1,48 @@
+/* Screen overrides kept together so tests can compare against the shipped base styles. */
+@media screen {
+ /* Wrap only when the controls cannot share their original row. */
+ @media(max-width:1250px){
+  .topbar{height:auto;min-height:46px;flex-wrap:wrap;row-gap:4px;padding-block:4px}
+  .topbar .workspace-crumb{min-width:40px;flex:1 1 100px}
+  .topbar #quick-open{min-width:0;flex-shrink:0}
+  .topbar .window-controls{flex-shrink:0;margin-left:auto;align-self:stretch}
+ }
+ .terminal-toolbar{height:auto;min-height:42px;flex-wrap:wrap}
+ .terminal-toolbar>.terminal-tabs{max-width:100%}
+ .terminal-toolbar>.terminal-actions{flex-wrap:wrap;max-width:100%;margin-left:auto}
+ .terminal-body{container:terminal-body / inline-size}
+ @container terminal-body (max-width:600px){
+  #terminal[data-split=grid]{grid-template-columns:repeat(2,minmax(0,1fr))!important;grid-template-rows:none!important;grid-auto-rows:minmax(100px,1fr)}
+ }
+ @container terminal-body (max-width:360px){#terminal[data-split=grid]{grid-template-columns:minmax(0,1fr)!important}}
+ /* Long names must not cover neighbouring controls or increase row heights. */
+ .ai-row strong{overflow:hidden;text-overflow:ellipsis}
+ #status-project,#status-branch{display:block;max-width:25vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ #status-branch{position:relative;padding-left:26px}
+ #status-branch .ui-icon{position:absolute;left:9px;top:50%;transform:translateY(-50%)}
+ #update-line:not([hidden]){flex-wrap:wrap;flex-shrink:0}
+ #update-line span{min-width:0;overflow-wrap:anywhere}
+ .command-list,.ax-menu{max-width:calc(100vw - 16px);max-height:calc(100dvh - 80px);overflow-y:auto}
+ .command-list button,.ax-menu button{white-space:normal;overflow-wrap:anywhere}
+ #whats-new-dialog{max-width:min(560px,calc(100vw - 32px))}
+ @media(max-width:700px){
+  #review-bar{flex-wrap:wrap}
+  .topbar{padding-inline:6px;gap:2px}
+  .topbar .command-menu summary{padding-inline:6px}
+  .topbar .window-controls{margin-right:-6px}
+  .topbar .window-controls button{width:32px;min-width:32px}
+ }
+ @media(max-height:500px){
+  #command-palette,#quick-dialog{margin-top:min(72px,8dvh);max-height:calc(100dvh - 32px)}
+  .sidebar,.source-panel{overflow-y:auto}
+  .source-panel #editor-surface{flex:1 0 80px}
+  .file-list{flex:1 0 64px}
+  .terminal-toolbar>.terminal-tabs:empty{display:none}
+  /* One row, so the terminal below keeps the height. */
+  .terminal-toolbar{flex-wrap:nowrap}
+  .terminal-toolbar>.terminal-tabs:not(:empty){flex:1 1 45%;min-width:0}
+  .terminal-toolbar>.terminal-actions{flex:0 1 auto;min-width:0;flex-wrap:nowrap;overflow-x:auto;min-height:42px}
+  #terminal-empty{overflow:auto;justify-content:safe center;text-align:center;gap:4px}
+  #terminal-empty>*{flex-shrink:0}
+ }
+}
