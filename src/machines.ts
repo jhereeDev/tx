@@ -10,9 +10,9 @@ type Machine={id:string;name:string};
 type Project={id:string;name:string;shared:boolean;/** Shared again after TX starts. */remember:boolean;/** What this PC may do there. */permission?:Grant['permission']};
 type Peer=Machine&{address:string;state:'paired'|'unreachable'|'revoked';/** False: TX forgets the connection when it closes. */persistent:boolean};
 type Grant={project_id:string;permission:'view'|'control';start:boolean};
-type Request={ticket:string;machine:Machine;expires_in:number;/** The same on both screens. */words?:string};
+type Request={ticket:string;machine:Machine;expires_in:number;/** Six, the same on both screens. */confirmation?:string};
 type Overview={machine:Machine;on:boolean;address:string|null;network_id:string|null;projects:Project[];/** Which of them this window has open. */current_project_id?:string|null;peers:Peer[];requests:Request[];grants:{peer_id:string;name:string;grants:Grant[]}[]};
-type Ai={id:string;project_id:string;name:string;provider:string;status:string;screen:number};
+type Ai={id:string;project_id:string;name:string;provider:string;status:string;screen:number;/** Begins the number of everything that is sent there now, so that the other PC knows how old it is. */request_epoch?:string|number};
 type Snapshot=Ai&{text:string;/** The question is longer than what is here. */incomplete?:boolean};
 type Said={who:string;text:string;count?:number};
 type Chat={rev:string;messages:Said[]};
@@ -35,6 +35,8 @@ const NOT_TYPED=new Set(['invalid_request','unsupported','not_shared','not_paire
 const KEYS:[string,string,string?][]=[['1','1'],['2','2'],['3','3'],['4','4'],['5','5'],['6','6'],['7','7'],['8','8'],['9','9'],['y','y'],['n','n'],['↑','up','Up arrow'],['↓','down','Down arrow'],['Enter','enter'],['Esc','esc']];
 const LINES=200,LONGEST=32*1024,/** Longer text was cut already by the terminal's own snapshot. */SNAPSHOT=23_000;
 const short=(text:string,most:number)=>{let s=text.replace(/\p{Cc}/gu,' ').trim();while(bytes(s)>most)s=[...s].slice(0,-1).join('');return s;};
+/** 123 456, or nothing when that is not what came. */
+const digits=(d:unknown)=>typeof d==='string'&&/^\d{6}$/.test(d)?`${d.slice(0,3)} ${d.slice(3)}`:'';
 const bytes=(text:string)=>new TextEncoder().encode(text).length;
 const plain=(e:unknown)=>String(e instanceof Error?e.message:e).replace(/^Error: /,'');
 const unique=()=>{const h=[...crypto.getRandomValues(new Uint8Array(16))].map((b,i)=>(i===6?b&15|64:i===8?b&63|128:b).toString(16).padStart(2,'0')).join('');return`${h.slice(0,8)}-${h.slice(8,12)}-${h.slice(12,16)}-${h.slice(16,20)}-${h.slice(20)}`;};
@@ -57,10 +59,10 @@ function unchoose(peer:string){for(const folder of Object.keys(choices()))choose
 
 export function createMachines(badge:HTMLButtonElement,hooks:Hooks){
  let view:Overview|undefined,page:Page={at:'list'},dialog:ReturnType<typeof createDialog>|undefined,body=node('div','','machines'),live:{paint:()=>void;tick:()=>void}|undefined;
- let trouble='',drawn='',/** What the user is asked to confirm. */sure='',code:{code:string;address:string;until:number}|undefined,joining:{ticket:string;host:string;words?:string;/** Where the user asked. Its AIs are shown there at once. */folder:string}|undefined,joined='',/** Grows with every page, so that a late answer never lands on another one. */turn=0;
+ let trouble='',drawn='',/** What the user is asked to confirm. */sure='',/** The new name of this PC while it is typed. */naming:string|undefined,code:{code:string;address:string;until:number}|undefined,joining:{ticket:string;host:string;digits:string;/** Where the user asked. Its AIs are shown there at once. */folder:string}|undefined,joined='',/** Grows with every page, so that a late answer never lands on another one. */turn=0;
  const far=new Map<string,Far>(),/** When a machine last answered. */seen=new Map<string,number>(),lost=new Map<string,string>(),asking=new Set<string>(),told=new Set<string>(),choice=new Map<string,string>(),drafts=new Map<string,string>(),notes=new Map<string,string>();
  /** Sent, and nobody knows yet whether it arrived. Asking again uses the same number, so nothing is typed twice. */
- const open=new Map<string,{run:()=>Promise<Delivery>;prompt?:string;why:string;/** Asked before. An error now says nothing about that time. */tried?:boolean}>(),busy=new Set<string>();
+ const open=new Map<string,{run:()=>Promise<Delivery>;prompt?:string;why:string;/** Asked before. An error now says nothing about that time. */tried?:boolean;/** The other PC does not remember it any more, so asking again is over. */old?:boolean}>(),busy=new Set<string>();
 
  // --- What this PC lets others do ---
  let epoch=0,publishing=false;const gone=new Set<string>(),screens=new Map<number,{n:number;text:string;cut:boolean}>();
@@ -129,7 +131,7 @@ export function createMachines(badge:HTMLButtonElement,hooks:Hooks){
   b.onclick=async()=>{if(b.disabled)return;b.disabled=true;dialog?.setError('');try{await run();}catch(e){dialog?.setError(plain(e));}finally{b.disabled=false;}};return b;
  };
  const row=(...parts:Node[])=>{const r=node('div','','machines-row');r.append(...parts);return r;};
- const go=(next:Page)=>{turn++;page=next;drawn='';sure='';dialog?.setError('');draw();};
+ const go=(next:Page)=>{turn++;page=next;drawn='';sure='';naming=undefined;dialog?.setError('');draw();};
  const back=()=>{const b=button('‹ All machines',()=>go({at:'list'}));b.classList.add('machines-back');return b;};
  const ask=(id:string,text:string,yes:string,run:()=>Promise<void>)=>{const box=node('div','','machines-sure');box.append(node('p',text),row(button(yes,async()=>{await run();sure='';drawn='';draw();},`${id}-yes`,'danger'),button('Keep it',()=>{sure='';draw();},`${id}-no`)));return box;};
 
@@ -156,7 +158,13 @@ export function createMachines(badge:HTMLButtonElement,hooks:Hooks){
  function ownBox(v:Overview){
   const box=node('section','','machine'),head=node('div','','machine-head'),text=node('div','','machine-words'),path=hooks.project(),mine=own();box.id='machines-own';
   text.append(node('strong',`This PC${v.machine.name?` · ${v.machine.name}`:''}`),node('small',v.on?'Your other machines can use what you share below.':'No other machine can use its AIs.'));
-  head.append(text,v.on?button('Stop sharing',()=>act('host_off'),'machines-off'):button('Let another PC use its AIs…',()=>go({at:'open'}),'machines-on'));box.append(head);if(!v.on)return box;
+  head.append(text,v.on?button('Stop sharing',()=>act('host_off'),'machines-off'):button('Let another PC use its AIs…',()=>go({at:'open'}),'machines-on'));box.append(head);
+  if(naming!==undefined){
+   const form=node('form','','machines-form'),l=node('label','Name of this PC, as your other machines see it'),i=node('input');i.id='machines-name';i.maxLength=60;i.autocomplete='off';i.spellcheck=false;i.value=naming;i.oninput=()=>{naming=i.value;};l.append(i);
+   const save=button('Save',async()=>{const name=short(naming??'',120);if(!name)throw Error('Enter a name.');await act('rename',{name});naming=undefined;draw();},'machines-name-save','primary');
+   form.onsubmit=e=>{e.preventDefault();save.click();};form.append(l,row(save,button('Cancel',()=>{naming=undefined;draw();},'machines-name-no')));box.append(form);
+  }else{const change=button('Change name…',()=>{naming=v.machine.name;draw();document.querySelector<HTMLInputElement>('#machines-name')?.select();},'machines-rename');change.classList.add('machines-back');text.append(change);}
+  if(!v.on)return box;
   const others=v.projects.filter(p=>p.shared&&p.id!==mine?.id);
   if(path){
    const name=hooks.name(path),share=(shared:boolean,remember:boolean)=>act('project',{project:path,name,shared,remember});box.append(check(`Share the AIs of ${name}`,!!mine?.shared,'machines-share',on=>share(on,on&&!!mine?.remember)));
@@ -169,7 +177,7 @@ export function createMachines(badge:HTMLButtonElement,hooks:Hooks){
    line.append(words,button('Remove…',()=>{sure=id;draw();document.getElementById(`${id}-no`)?.focus();},id));box.append(line);
    if(sure===id)box.append(ask(id,`${g.name} can no longer see or use anything on this PC. AIs that are working here go on.`,'Remove',async()=>act('revoke',{peer_id:g.peer_id})));
   }
-  if(code)box.append(node('p','On the other PC, open Your machines, choose “Use the AIs of another PC” and enter both. The code works once, for two minutes.'),node('code',code.address,'machines-address'),node('output',code.code.replace(/^(.{4})(.{4})$/,'$1 $2'),'machines-code'));
+  if(code)box.append(node('p','On the other PC, open Your machines, choose “Use the AIs of another PC” and enter both. The code works once, for two minutes.'),node('code',code.address,'machines-address'),node('output',code.code.replace(/(.{4})(?=.)/g,'$1 '),'machines-code'));
   else{const add=button('Connect a machine…',async()=>{const mine=epoch,got=await call<{code:string;expires_in:number;address:string}>('pair_code');if(mine!==epoch)return;code={code:got.code,address:got.address,until:Date.now()+got.expires_in*1000};draw();},'machines-code-new');box.append(row(add));}
   return box;
  }
@@ -181,9 +189,11 @@ export function createMachines(badge:HTMLButtonElement,hooks:Hooks){
  function wants(r:Request){
   const box=node('section','','machines-sure machines-wants'),shared=view!.projects.filter(p=>p.shared),picks:[Project,HTMLSelectElement][]=[],warn=node('p','An AI that works without asking can change and delete files here. Whoever may type to it can make it do that.','machines-warn');
   box.append(node('h3',`${r.machine.name} wants to use the AIs on this PC`));
-  if(r.words)box.append(node('p','Are the same words on its screen?'),node('output',r.words,'machines-code'));else box.append(node('p','Is that you, right now? If not, choose No.'));
+  const same=digits(r.confirmation);if(same)box.append(node('p',`Look at ${r.machine.name}. Does it show the same six digits? If not, choose No.`),node('output',same,'machines-code'));
+  // Without them nobody can tell whose request this is.
+  else box.append(node('p','The six digits to compare are missing. Choose No and connect again with a new code.','machines-warn'));
   const yes=button('Let it in',()=>act('pair_decide',{ticket:r.ticket,allow:true,grants:picks.filter(([,s])=>s.value).map(([p,s])=>({project_id:p.id,permission:s.value,start:false}))}),'machines-allow','primary');
-  const sum=()=>{yes.disabled=!picks.some(([,s])=>s.value);warn.hidden=!picks.some(([,s])=>s.value==='control');};
+  const sum=()=>{yes.disabled=!same||!picks.some(([,s])=>s.value);warn.hidden=!picks.some(([,s])=>s.value==='control');};
   for(const p of shared){const key=`${r.ticket} ${p.id}`,label=node('label','','machines-pick'),pick=node('select');pick.id=`pick-${p.id}`;for(const [text,value] of [['Not this project',''],['Look only','view'],['May type','control']])pick.add(new Option(text,value));pick.value=choice.get(key)??(shared.length===1?'view':'');pick.onchange=()=>{choice.set(key,pick.value);sum();};label.append(node('strong',p.name),pick);box.append(label);picks.push([p,pick]);}
   if(!shared.length)box.append(node('p','Share a project below first.','machines-warn'));
   box.append(warn,row(yes,button('No',()=>act('pair_decide',{ticket:r.ticket,allow:false,grants:[]}),'machines-deny')));sum();return box;
@@ -197,15 +207,17 @@ export function createMachines(badge:HTMLButtonElement,hooks:Hooks){
  }
  function joinPage(){
   body.append(back());
-  if(joining){body.append(node('p',`Now go to ${joining.host} and choose there what this PC may do.`));if(joining.words)body.append(node('p','Both PCs have to show the same words:'),node('output',joining.words,'machines-code'));body.append(node('p','Waiting…','machines-note'),row(button('Stop waiting',()=>{joining=undefined;draw();},'machines-stop')));return;}
+  if(joining){body.append(node('p',`Now go to ${joining.host} and choose there what this PC may do.`));if(joining.digits)body.append(node('p','Both PCs have to show the same six digits:'),node('output',joining.digits,'machines-code'));body.append(node('p','Waiting…','machines-note'),row(button('Stop waiting',()=>{joining=undefined;draw();},'machines-stop')));return;}
   if(joined)body.append(node('p',joined,'machines-warn'));
   body.append(node('p','On the other PC, open Your machines in TX. Choose “Let another PC use its AIs”, share a project, then “Connect a machine”. It shows an address and a code.'));
   const form=node('form','','machines-form'),field=(name:string,id:string,value='')=>{const l=node('label',name),i=node('input');i.id=id;i.autocomplete='off';i.spellcheck=false;i.value=drafts.get(id)??value;i.oninput=()=>drafts.set(id,i.value);l.append(i);form.append(l);return i;};
-  const address=field('Address','machines-address-in'),key=field('Code','machines-code-in'),name=field('Name of this PC','machines-name',view?.machine.name??''),connect=button('Connect',async()=>{
-   const mine=turn,folder=hooks.project(),secret=key.value.replace(/[\s-]/g,'').toUpperCase();if(!address.value.trim()||secret.length!==8||!name.value.trim())throw Error('Enter the address, the 8 characters of the code and a name.');
-   const got=await call<{ticket:string;host:Machine;words?:string}>('pair_request',{address:address.value.trim(),code:secret,name:name.value.trim()});if(mine!==turn)return;
-   drafts.delete('machines-code-in');drafts.delete('machines-address-in');joined='';joining={ticket:got.ticket,host:got.host.name,words:got.words,folder};draw();},'machines-connect','primary');
-  form.onsubmit=e=>{e.preventDefault();connect.click();};form.append(row(connect));body.append(form);
+  const address=field('Address','machines-address-in'),key=field('Code','machines-code-in'),connect=button('Connect',async()=>{
+   const mine=turn,folder=hooks.project(),secret=key.value.replace(/[\s-]/g,'').toUpperCase();if(!address.value.trim()||!/^[A-Z0-9]{8,32}$/.test(secret))throw Error('Enter the address and the whole code.');
+   const got=await call<{ticket:string;host:Machine;confirmation?:string}>('pair_request',{address:address.value.trim(),code:secret,name:view?.machine.name||'TX'}).catch(e=>{
+    // Its own words are about requests and permissions. Here only the code can be meant.
+    throw e instanceof Refused&&['denied','expired'].includes(e.code)?Error('This code is wrong, used or too old. Get a new one on the other PC.'):e;});if(mine!==turn)return;
+   drafts.delete('machines-code-in');drafts.delete('machines-address-in');joined='';joining={ticket:got.ticket,host:got.host.name,digits:digits(got.confirmation),folder};draw();},'machines-connect','primary');
+  form.onsubmit=e=>{e.preventDefault();connect.click();};if(view?.machine.name)form.append(node('p',`The other PC sees this one as ${view.machine.name}.`,'machines-note'));form.append(row(connect));body.append(form);
  }
  let polling=false;
  async function poll(){
@@ -225,16 +237,17 @@ export function createMachines(badge:HTMLButtonElement,hooks:Hooks){
   /** One action of the user has one number, also when it is asked again. */
   async function write(){
    const w=open.get(key);if(!w||busy.has(key))return;busy.add(key);notes.delete(key);round++;paint();let got:Delivery;
-   try{got=await w.run();}catch(e){got=e instanceof Refused&&!w.tried&&NOT_TYPED.has(e.code)?{state:'refused',why:plain(e)}:{state:'uncertain',why:e instanceof Refused&&e.code==='unreachable'?`${peer.name} did not answer.`:plain(e)};}
-   busy.delete(key);w.tried=true;
-   if(got.state==='uncertain')w.why=got.why??'';
+   try{got=await w.run();}catch(e){if(w.tried&&e instanceof Refused&&e.code==='expired')w.old=true;got=e instanceof Refused&&!w.tried&&NOT_TYPED.has(e.code)?{state:'refused',why:plain(e)}:{state:'uncertain',why:e instanceof Refused&&e.code==='unreachable'?`${peer.name} did not answer.`:plain(e)};}
+   busy.delete(key);
+   w.tried=true;if(got.state==='uncertain')w.why=got.why??'';
    else{open.delete(key);if(w.prompt!==undefined&&got.state!=='refused'&&drafts.get(key)===w.prompt)drafts.delete(key);notes.set(key,got.state==='sent'?`Sent to ${peer.name}.`:got.state==='pasted'?`It is in the prompt on ${peer.name}, but not sent. Press Enter there.`:got.why||`${peer.name} refused it.`);}
    if(mine!==turn){if(live)live.paint();return;}if(w.prompt!==undefined)text.value=drafts.get(key)??'';snap=undefined;nextChat=0;paint();tick();
   }
-  const begin=(run:()=>Promise<Delivery>,prompt?:string)=>{if(open.has(key)||busy.has(key)||!snap)return;open.set(key,{run,prompt,why:''});void write();};
-  for(const [name,value,spoken] of KEYS){const b=node('button',name,'ax-button ax-button-secondary');b.type='button';b.dataset.key=value;if(spoken)b.setAttribute('aria-label',spoken);b.onclick=()=>{const at=snap?.screen,request_id=unique();begin(()=>call('answer',{...ids,request_id,screen:at,key:value}));};keys.append(b);}
+  const number=()=>`${snap?.request_epoch??''}:${unique()}`;
+  const begin=(run:()=>Promise<Delivery>,prompt?:string)=>{if(open.has(key)||busy.has(key)||!snap)return;if(snap.request_epoch===undefined){notes.set(key,`TX on ${peer.name} is another version. Update both.`);paint();return;}open.set(key,{run,prompt,why:''});void write();};
+  for(const [name,value,spoken] of KEYS){const b=node('button',name,'ax-button ax-button-secondary');b.type='button';b.dataset.key=value;if(spoken)b.setAttribute('aria-label',spoken);b.onclick=()=>{const at=snap?.screen,request_id=number();begin(()=>call('answer',{...ids,request_id,screen:at,key:value}));};keys.append(b);}
   text.oninput=()=>{drafts.set(key,text.value);paint();};text.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();form.requestSubmit();}};
-  form.onsubmit=e=>{e.preventDefault();const words=text.value,request_id=unique();if(send.disabled||!words.trim())return;if(bytes(words)>LONGEST){notes.set(key,'This prompt is too long. Shorten it first.');paint();return;}begin(()=>call('prompt',{...ids,request_id,text:words}),words);};
+  form.onsubmit=e=>{e.preventDefault();const words=text.value,request_id=number();if(send.disabled||!words.trim())return;if(bytes(words)>LONGEST){notes.set(key,'This prompt is too long. Shorten it first.');paint();return;}begin(()=>call('prompt',{...ids,request_id,text:words}),words);};
   const pane=()=>talk.hidden?screen:talk;for(const p of [talk,screen])p.onscroll=()=>{if(!p.hidden)follow=p.scrollHeight-p.clientHeight-p.scrollTop<24;};
   function paint(){
    const p=view?.peers.find(p=>p.id===peer.id),got=far.get(peer.id),ai=got?.ais.find(a=>a.id===first.id),on=!!p&&here(p)&&!!ai&&!stopped,status=snap?.status??ai?.status??'unknown',chatting=!!chat&&!raw,doubtful=open.has(key)&&!busy.has(key),looks=got?.projects.find(x=>x.id===first.project_id)?.permission==='view',locked=busy.has(key)||open.has(key)||!snap||!on;if(snap)asks=status==='waiting';
@@ -243,7 +256,7 @@ export function createMachines(badge:HTMLButtonElement,hooks:Hooks){
    swap.hidden=!chat;swap.textContent=raw?'Chat':'Screen';talk.hidden=!chatting;screen.hidden=chatting||chat===undefined&&!snap;
    if(snap){if(screen.textContent!==snap.text)screen.textContent=snap.text;const q=asks?snap.text.trim():'';if(question.textContent!==q){question.textContent=q;question.scrollTop=question.scrollHeight;}}
    question.hidden=!asks||!chatting||!question.textContent;keys.hidden=!asks||looks;for(const b of keys.querySelectorAll('button'))b.disabled=locked||!!snap?.incomplete;
-   form.hidden=asks||looks;look.hidden=!looks;send.disabled=locked||status==='exited'||!text.value.trim();text.readOnly=busy.has(key);doubt.hidden=!doubtful;why.textContent=doubtful?`Nobody knows whether this arrived. ${open.get(key)!.why} Look at what ${first.name} is doing. “Ask again” never types it twice.`.replace(/\s+/g,' '):'';repeat.disabled=!on;
+   form.hidden=asks||looks;look.hidden=!looks;send.disabled=locked||status==='exited'||!text.value.trim();text.readOnly=busy.has(key);doubt.hidden=!doubtful;const w=open.get(key);why.textContent=doubtful?w!.old||!ai&&w!.tried?`${peer.name} cannot say any more whether this arrived. Look at what ${first.name} did. If it is not there, send it again.`:`Nobody knows whether this arrived. ${w!.why} Look at what ${first.name} is doing. “Ask again” never types it twice.`.replace(/\s+/g,' '):'';repeat.disabled=!on;repeat.hidden=!!w?.old||!ai;
    note.textContent=busy.has(key)?'Sending…':asks&&snap?.incomplete?`This question is too long to show here. Answer it on ${peer.name}.`:notes.get(key)??'';
    if(follow)pane().scrollTop=pane().scrollHeight;
   }
@@ -269,7 +282,7 @@ export function createMachines(badge:HTMLButtonElement,hooks:Hooks){
   if(!dialog)return;const p=page;
   if(p.at==='session'&&live){live.paint();return;}
   if(p.at==='open'&&drawn)return;
-  const now=JSON.stringify([p,trouble,sure,p.at==='join'?[joining,joined]:[{...view,requests:view?.requests.map(({expires_in,...r})=>r)},code,own()?.id,view?.peers.map(p=>[shown(p.id),reach(p),far.get(p.id)])]]);if(now===drawn)return;
+  const now=JSON.stringify([p,trouble,sure,naming!==undefined,p.at==='join'?[joining,joined]:[{...view,requests:view?.requests.map(({expires_in,...r})=>r)},code,own()?.id,view?.peers.map(p=>[shown(p.id),reach(p),far.get(p.id)])]]);if(now===drawn)return;
   const active=document.activeElement instanceof HTMLElement&&body.contains(document.activeElement)?document.activeElement.id:'';drawn=now;live=undefined;body.replaceChildren();body.dataset.page=p.at;
   if(trouble)body.append(node('p',trouble,'machines-warn'));
   if(!view){if(!trouble)body.append(node('p','Looking…','machines-note'));return;}
