@@ -7,7 +7,7 @@ import type {Item} from './terminals';
 type Device={id:string;name:string;may:'look'|'type';last:number;here:boolean};
 type View={on:boolean;address?:string;network?:string;asking?:{id:string;name:string}|null;code?:string|null;devices?:Device[];log?:{at:number;what:string;device:string}[]};
 type Wish={kind:'send'|'key';id:string;text?:string;key?:string;screen?:number;device:string};
-type Hooks={project:()=>string;ais:()=>Item[];screen:(id:number)=>string;deliver:(id:number,text:string,wanted:()=>Promise<boolean>,/** The same, known here and now. */still:()=>boolean)=>Promise<'refused'|'pasted'|'sent'>;press:(id:number,key:string,same:()=>boolean,wanted:()=>Promise<boolean>,still:()=>boolean)=>Promise<string|undefined>;notice:(message:unknown,error?:boolean)=>void;attention:(text:string,run:()=>void)=>void};
+type Hooks={project:()=>string;ais:()=>Item[];screen:(id:number)=>string;deliver:(id:number,text:string,wanted:()=>Promise<boolean>,/** The same, known here and now. */still:()=>boolean)=>Promise<'refused'|'pasted'|'sent'>;/** What TX does before a prompt of the user goes out, such as a checkpoint. */before:(item:Item)=>Promise<void>|undefined;/** The user's prompt arrived. */submitted:(id:number)=>void;press:(id:number,key:string,same:()=>boolean,wanted:()=>Promise<boolean>,still:()=>boolean)=>Promise<string|undefined>;notice:(message:unknown,error?:boolean)=>void;attention:(text:string,run:()=>void)=>void};
 const LINES=200,call=<T>(given:object)=>invoke<T>('remote_access',{given}),plain=(e:unknown)=>String(e).replace(/^Error: /,'');
 export function createRemote(badge:HTMLButtonElement,hooks:Hooks){
  let on=false,opening=false,busy=false,/** Grows whenever everything on its way has to stop. */turn=0;const gone=new Set<string>();let view:View={on:false},asked='',dialog:ReturnType<typeof createDialog>|undefined,redraw=()=>{};
@@ -31,9 +31,10 @@ export function createRemote(badge:HTMLButtonElement,hooks:Hooks){
   const item=hooks.ais().find(t=>String(t.id)===w.id);if(!on||!item)return{state:'refused',why:'This AI is not open any more.'};
   const {still,wanted}=allowed(w.device);
   if(w.kind==='key'){const why=await hooks.press(item.id,w.key!,()=>screenOf(item).n===w.screen,wanted,still);return why?{state:'refused',why}:{state:'sent'};}
+  if(item.status==='ready'&&still())await hooks.before(item);
   const state=await hooks.deliver(item.id,w.text!,wanted,still);
   // The user's own prompt, as if typed here: the AIs may start a new exchange.
-  if(state==='sent')item.entered=true;return state==='refused'?{state,why:item.status==='waiting'?'This AI asks something. Answer that first.':'This AI is busy, or there is text in its prompt on the PC.'}:{state};
+  if(state==='sent')hooks.submitted(item.id);return state==='refused'?{state,why:item.status==='waiting'?'This AI asks something. Answer that first.':'This AI is busy, or there is text in its prompt on the PC.'}:{state};
  }
  void listen<{token:number;wish:Wish}>('remote-ask',async e=>{let result:object;try{result=await wish(e.payload.wish);}catch(x){result={state:'refused',why:plain(x)};}void call({action:'answer',token:e.payload.token,result}).catch(()=>{});}).catch(()=>{});
  void listen<string>('remote-closed',e=>closed(e.payload)).catch(()=>{});

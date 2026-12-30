@@ -69,6 +69,14 @@ test('a prompt from the phone starts a new exchange between the AIs, like one ty
  const entered=async()=>(await calls(page,'terminal_talk')).flatMap((a:any)=>a.given.members??[]).filter((m:any)=>m.id===id&&m.entered).length;await page.waitForTimeout(1200);const before=await entered();
  expect(await ask(page,{kind:'send',id:String(id),text:'hello',device:'d1'})).toMatchObject({state:'sent'});await expect.poll(entered).toBe(before+1);
 });
+test('a prompt from the phone counts like one typed here, once, and an answer key does not',async({page})=>{
+ const points=async(page:Page)=>(await calls(page,'checkpoints')).map((a:any)=>a.given).filter((g:any)=>g.action==='take').map((g:any)=>g.label);
+ await ready(page);await show(page);await page.locator('#remote-start').click();await page.locator('#remote-close').click();const [id]=(await calls(page,'start_terminal')).map((a:any)=>a.id);await page.waitForTimeout(2200);
+ // The checkpoint comes first, then the text.
+ expect(await points(page)).toEqual([]);expect(await ask(page,{kind:'send',id:String(id),text:'hello',device:'d1'})).toMatchObject({state:'sent'});expect(await points(page)).toEqual(['Before you asked Claude One']);
+ const order=await page.evaluate(()=>(window as any).calls.map((c:any)=>c.c==='terminal_write'&&c.a.data.includes('hello')?'text':c.c==='checkpoints'&&JSON.stringify(c.a).includes('Before you asked')?'checkpoint':'').filter(Boolean));expect(order).toEqual(['checkpoint','text']);
+ await say(page,0,'\x1b[2J\x1b[HDo you want to proceed?\r\n❯ 1. Yes\r\n  2. No\r\n');await page.waitForTimeout(1500);const screen=(await did(page,'publish')).at(-1).screens[id].screen;expect(await ask(page,{kind:'key',id:String(id),key:'1',screen,device:'d1'})).toMatchObject({state:'sent'});await page.waitForTimeout(500);expect(await points(page)).toHaveLength(1);
+});
 test('no Enter follows a text that did not arrive whole',async({page})=>{
  await ready(page);await show(page);await page.locator('#remote-start').click();await page.locator('#remote-close').click();const [id]=(await calls(page,'start_terminal')).map((a:any)=>a.id);await page.waitForTimeout(2200);
  await page.evaluate(()=>{const w=window as any,t=w.__TAURI_INTERNALS__,old=t.invoke;w.tried=[];t.invoke=async(c:string,a:any)=>{if(c==='terminal_write'){w.tried.push(a.data);if(a.data.includes('hello'))throw Error('gone');}return old(c,a);};});
