@@ -20,6 +20,11 @@ Not checked for TX 2.0.0:
 - A display crash while an AI works, and a PC that really runs out of memory.
 - A real local AI download, a real GitHub pull request and a real Deepgram key.
 
+Known faults in TX 2.0.0, found by the automatic Codex review on GitHub. Both stop with a message and change nothing:
+
+- A Challenge in the main project can stop with "Another builder joined the folder after sealing" when another AI works in a separate copy of that project. Start it again when the other AI has finished.
+- The way back in Git refuses when a saved folder has since been replaced by a file of the same name. Move that file aside first.
+
 ## TX 1.11.0
 
 

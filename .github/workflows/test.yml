@@ -35,6 +35,16 @@ jobs:
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: "browser-test-results-${{ matrix.part }}", path: test-results, retention-days: 7 }
+  # One result for all five parts. The main branch asks for a check with this name.
+  browser-result:
+    name: Browser tests
+    needs: browser
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - env: { RESULT: "${{ needs.browser.result }}" }
+        run: test "$RESULT" = success
   # Later steps run also after a failed one, so that one run shows every fault.
   rust:
     name: Rust tests (${{ matrix.name }})

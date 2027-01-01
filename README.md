@@ -6,6 +6,8 @@ TX is a Windows workspace for coding with Claude Code, Codex and Grok. It puts y
 
 **TX 2.0 is an open-source Windows preview, licensed under MIT.** TX has no subscription; AI providers may require their own subscriptions or charge for API use. TX is not affiliated with Anthropic, OpenAI or xAI.
 
+[![TX in thirty seconds](docs/media/tx-2.gif)](https://github.com/jhereeDev/tx/releases/download/v2.0.0/tx-2.mp4)
+
 ## Install in three steps
 
 1. Download the Windows installer and matching checksum file from the [GitHub release of 2.0.0](https://github.com/jhereeDev/tx/releases). Check the release version and checksum. The installer is unsigned, so Windows may show a publisher warning.
