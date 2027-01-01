@@ -1,10 +1,11 @@
-/* Origin-scoped pairing key; no external assets, HTML insertion or write retries. */
+/* Phone app. Every PC call goes through Link. Text is set as text. */
 'use strict';
 const $ = id => document.getElementById(id);
-const keyStorage = 'tx-remote-key';
-let pageKey = '';
-try { pageKey = localStorage.getItem(keyStorage) || ''; } catch { /* Pair for this visit if storage is unavailable. */ }
+const labels = {starting:'Starting', working:'Working', waiting:'Needs you', ready:'Ready', unknown:'Unknown', exited:'Stopped'};
+const pages = ['pair', 'needs', 'ais', 'chat', 'tasks', 'usage', 'details'];
 let state = null;
+let pcAt = 0;
+let page = 'pair';
 let selected = null;
 let shown = null;
 let ticket = null;
@@ -28,28 +29,76 @@ let listSignature = '';
 const drafts = new Map();
 const actionNotices = new Map();
 const uncertain = new Set();
-// The conversation of the open AI: undefined until asked, null when the PC cannot read it. Then its screen is shown.
 let chat;
 let chatRev = '';
 let nextChat = 0;
 let readingChat = false;
 let rawScreen = false;
 let drawn = [];
-const labels = {starting:'Starting', working:'Working', waiting:'Needs you', ready:'Ready', unknown:'Unknown', exited:'Closed'};
+let tasks = [];
+let usage = [];
+let seenStatus = new Map();
+let cameFrom = 'needs';
+const waitedAt = new Map();
+const waitingScreens = new Map();
 
 function notice(text, connection = false) {
-  $('notice').textContent = text;
+  $('notice').textContent = text || '';
   connectionNotice = connection;
 }
 function actionNotice(id, text, show = true) {
   actionNotices.set(id, text);
   if (show && selected === id && !connectionNotice) notice(text);
 }
+function showSeen() {
+  const at = Link.lastSeen();
+  const lost = !connected && !!at;
+  $('link-dot').dataset.on = connected ? 'yes' : 'no';
+  $('seen').hidden = !lost;
+  if (lost) $('seen').textContent = 'Last seen ' + new Date(at).toLocaleString([], {hour:'2-digit', minute:'2-digit', day:'numeric', month:'short'});
+}
+function mark(provider) {
+  const paths = (typeof marks === 'object' && marks[provider]) || [];
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.classList.add('mark');
+  for (const d of paths) {
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', d);
+    svg.append(path);
+  }
+  return svg;
+}
+function choices(text) {
+  const found = [];
+  for (const line of question(text || '').split('\n')) {
+    const match = /^\s*(?:❯\s*)?([1-9])[.)]\s+(\S.*)$/.exec(line);
+    if (match) found.push({key: match[1], word: match[2].trim()});
+  }
+  return found;
+}
+function askedText(text) {
+  const known = new Set(choices(text).map(item => item.key));
+  return question(text).split('\n').filter(line => {
+    const match = /^\s*(?:❯\s*)?([1-9])[.)]\s+/.exec(line);
+    return !(match && known.has(match[1]));
+  }).join('\n').trim();
+}
+function waited(id) {
+  const at = waitedAt.get(id);
+  if (!at) return 'Waiting';
+  const minutes = Math.floor((Date.now() - at) / 60000);
+  if (minutes < 1) return 'Waiting just now';
+  if (minutes === 1) return 'Waiting 1 min';
+  return 'Waiting ' + minutes + ' min';
+}
 function focusHome() {
-  if (!$('detail').hidden) {
+  if (page === 'chat') {
     if (!$('send-form').hidden && !$('prompt').disabled) $('prompt').focus();
     else pane().focus();
-  } else if (!$('list').hidden) $('list-title').focus();
+  } else if (page === 'needs') $('needs-title').focus();
+  else if (page === 'ais') $('ais-title').focus();
   else $('pair-title').focus();
 }
 function recovered() {
@@ -59,15 +108,19 @@ function recovered() {
   if (retryFocused) queueMicrotask(focusHome);
   if (connectionNotice && Date.now() >= cooldown) notice(actionNotices.get(selected) || '');
 }
-function view(name) {
-  for (const id of ['pair', 'list', 'detail']) $(id).hidden = id !== name;
-  document.body.dataset.view = name;
+function show(name) {
+  page = name;
+  for (const id of pages) $(id).hidden = id !== name;
+  $('nav').hidden = name === 'pair' || name === 'chat' || name === 'details';
+  for (const button of $('nav').querySelectorAll('button')) {
+    if (button.dataset.page === name) button.setAttribute('aria-current', 'page');
+    else button.removeAttribute('aria-current');
+  }
+  document.body.dataset.page = name;
 }
 const chatting = () => !!chat && !rawScreen;
-const pane = () => $(chatting() ? 'chat' : 'screen');
-/** Rules drawn over the whole width of a PC would fill many lines of a phone. */
+const pane = () => $(chatting() ? 'messages' : 'screen');
 const narrow = text => text.replace(/[─━═╌┄▔▁_-]{12,}/g, '────────');
-/** The screen as readable text, all of it: its keys answer exactly this screen, so nothing of the question may be missing. */
 function question(text) {
   const lines = narrow(text).split('\n').map(line => line.replace(/^\s*[│┃]\s?/, '').replace(/\s*[│┃]?\s*$/, ''));
   while (lines.length && !lines.at(-1)) lines.pop();
@@ -77,10 +130,32 @@ function question(text) {
   return kept.join('\n').trimEnd();
 }
 function toEnd() { const p = pane(); p.scrollTop = p.scrollHeight; }
+function toNewest() {
+  const p = pane();
+  if (p === $('messages')) {
+    const last = p.querySelector('.said:last-child');
+    if (last && last.offsetHeight > p.clientHeight) {
+      p.scrollTop += last.getBoundingClientRect().top - p.getBoundingClientRect().top;
+      return;
+    }
+  }
+  toEnd();
+}
+function atNewest() {
+  const p = pane();
+  const atEnd = p.scrollHeight - p.clientHeight - p.scrollTop < 24;
+  if (p !== $('messages')) return atEnd;
+  const last = p.querySelector('.said:last-child');
+  if (last && last.offsetHeight > p.clientHeight) {
+    const gap = last.getBoundingClientRect().top - p.getBoundingClientRect().top;
+    return gap >= -4 && gap <= 16;
+  }
+  return atEnd;
+}
 function panes() {
   const asks = shown && shown.id === selected && shown.status === 'waiting';
-  const was = pane() === $('chat') ? $('chat').hidden : $('screen').hidden;
-  $('chat').hidden = !chatting();
+  const was = pane() === $('messages') ? $('messages').hidden : $('screen').hidden;
+  $('messages').hidden = !chatting();
   $('screen').hidden = chatting();
   $('screen').classList.toggle('wrap', !chat);
   $('swap').hidden = !chat;
@@ -88,7 +163,7 @@ function panes() {
   $('question').hidden = !(asks && chatting());
   const words = asks && chatting() ? question(shown.text) : '';
   if ($('question').textContent !== words) { $('question').textContent = words; $('question').scrollTop = $('question').scrollHeight; }
-  if (was || follow) toEnd();
+  if (was || follow) toNewest();
 }
 function controls() {
   const canType = state?.may === 'type';
@@ -99,19 +174,31 @@ function controls() {
   $('send-form').hidden = !canType;
   $('look-note').hidden = canType;
   $('keys').hidden = !canType || !live || shown.status !== 'waiting';
+  $('quick').hidden = true;
   $('send').disabled = locked || shown?.status === 'waiting' || shown?.status === 'exited' || !$('prompt').value.trim();
   $('prompt').disabled = !canType;
   $('prompt').readOnly = busy || uncertain.has(selected);
   for (const button of $('keys').querySelectorAll('button')) button.disabled = locked;
-  $('ai-state').dataset.status = (live && shown.status) || state?.ais.find(ai=>ai.id === selected)?.status || '';
+  for (const button of $('quick').querySelectorAll('button')) button.disabled = locked;
+  const working = live && (shown.status === 'working' || shown.status === 'starting');
+  $('stop').hidden = !canType || !working;
+  $('stop').disabled = !canType || busy || !selected || !working;
+  const known = live && shown.status === 'waiting' ? choices(shown.text) : [];
+  for (const button of $('keys').querySelectorAll('button')) {
+    const choice = known.find(item => item.key === button.dataset.key);
+    if (choice) button.textContent = choice.word;
+    else if (/^[1-9]$/.test(button.dataset.key || '')) button.textContent = button.dataset.key;
+    if (/^[1-9]$/.test(button.dataset.key || '')) button.hidden = known.length > 0 && !choice;
+  }
+  $('quick').hidden = true;
+  $('chat-state').dataset.status = (live && shown.status) || state?.ais.find(ai => ai.id === selected)?.status || '';
   panes();
   $('uncertain').hidden = !uncertain.has(selected);
   $('checked').disabled = !connected || !live || busy;
   if ((!canType && promptFocused) || ($('keys').hidden && keyFocused && !busy && !pendingFocus)) queueMicrotask(focusHome);
 }
 function unpair() {
-  pageKey = '';
-  try { localStorage.removeItem(keyStorage); } catch { /* Already cleared in memory. */ }
+  Link.clearKey();
   epoch++;
   state = null;
   selected = null;
@@ -122,50 +209,27 @@ function unpair() {
   pendingFocus = null;
   paused = true;
   listSignature = '';
-  $('projects').replaceChildren();
+  $('needs-list').replaceChildren();
+  $('ais-list').replaceChildren();
   $('screen').textContent = '';
   forgetChat();
   $('prompt').value = '';
-  $('place').textContent = "Your PC's AIs";
+  $('place').textContent = 'Your PC';
   $('permission').textContent = '';
   $('retry').hidden = true;
   $('pair-form').hidden = false;
   $('pair-wait').hidden = true;
-  view('pair');
+  show('pair');
   controls();
   $('pair-title').focus();
 }
-class ApiError extends Error {
-  constructor(status, message) { super(message); this.status = status; }
-}
-async function api(path, body) {
-  const controller = new AbortController();
-  const writing = path === '/api/send' || path === '/api/key';
-  const timeout = setTimeout(() => controller.abort(), writing ? 50000 : 10000);
-  try {
-    const headers = body === undefined ? {} : {'Content-Type':'application/json', 'X-TX':'1'};
-    if (!['/api/pair', '/api/pair-wait'].includes(path) && pageKey) headers['X-TX-Key'] = pageKey;
-    const response = await fetch(path, {
-      method: body === undefined ? 'GET' : 'POST',
-      credentials: 'same-origin', cache: 'no-store', signal: controller.signal,
-      headers,
-      ...(body === undefined ? {} : {body:JSON.stringify(body)}),
-    });
-    if (!response.ok) {
-      let message = '';
-      try { message = (await response.json()).error; } catch { /* Status still gives a useful error. */ }
-      throw new ApiError(response.status, typeof message === 'string' ? message : '');
-    }
-    return await response.json();
-  } finally { clearTimeout(timeout); }
-}
 function failure(error, writing = false) {
   if (error.status === 401) {
-    const before = !!pageKey;
+    const before = Link.hasKey();
     unpair();
     notice(before ? 'This device is not paired any more. Get a new code on the PC.' : 'Click “Add a device” in TX on the PC, then enter its code here.', true);
   } else if (error.status === 409) {
-    epoch++; // Discard reads already in flight when remote access switched off.
+    epoch++;
     ticket = null;
     connected = false;
     paused = true;
@@ -178,68 +242,149 @@ function failure(error, writing = false) {
     notice(error.message || 'TX refused this request. Check the PC.', true);
   } else {
     connected = false;
-    notice(writing ? writing + ': the result is unclear. Check its AI screen before trying again.' : 'No connection to the PC. Check that TX and Tailscale are running.', true);
+    notice(writing ? writing + ': the result is unclear. Check its AI screen before trying again.' : 'Your PC cannot be reached. Is it awake?', true);
     $('retry').hidden = false;
+    showSeen();
   }
   controls();
 }
 function node(tag, text, className) {
   const element = document.createElement(tag);
-  element.textContent = text;
+  if (text) element.textContent = text;
   if (className) element.className = className;
   return element;
 }
+function card(ai, waitingCard) {
+  const button = node('button', '', waitingCard ? 'card' : 'card plain');
+  button.type = 'button';
+  button.dataset.ai = ai.id;
+  button.dataset.waiting = String(ai.status === 'waiting');
+  const words = node('span', '');
+  const screen = waitingScreens.get(ai.id);
+  const asked = screen ? askedText(screen.text) : '';
+  if (waitingCard) {
+    words.append(node('strong', asked || ai.title || labels[ai.status] || 'Unknown'));
+    const meta = node('span', '', 'need-meta');
+    meta.append(mark(ai.provider), document.createTextNode(' ' + (ai.name || 'AI') + ' · ' + waited(ai.id)));
+    button.append(words, meta);
+  } else {
+    words.append(node('strong', ai.name || 'AI'));
+    words.append(node('span', (ai.title || labels[ai.status] || 'Unknown') + ' · ' + (labels[ai.status] || 'Unknown')));
+    button.append(mark(ai.provider), words);
+  }
+  button.addEventListener('click', () => openAI(ai.id));
+  if (!waitingCard) return button;
+  const box = node('div', '', 'need');
+  box.append(button);
+  const known = screen ? choices(screen.text) : [];
+  if (known.length && state?.may === 'type') {
+    const answers = node('div', '', 'need-answers');
+    for (const choice of known) {
+      const answer = node('button', choice.word);
+      answer.type = 'button';
+      answer.addEventListener('click', () => { void answerFromCard(ai.id, choice.key, screen.screen); });
+      answers.append(answer);
+    }
+    box.append(answers);
+  }
+  return box;
+}
 function renderList() {
-  const signature = JSON.stringify(state.ais);
-  if (signature === listSignature) return; // Preserve keyboard focus during polling.
+  const signature = JSON.stringify([state.ais, tasks, usage, [...waitingScreens.entries()], [...waitedAt.entries()].map(([id, at]) => [id, Math.floor((Date.now() - at) / 60000)])]);
+  if (signature === listSignature) return;
   listSignature = signature;
   const focused = document.activeElement?.dataset.ai;
-  const groups = new Map();
-  for (const ai of state.ais) {
-    const project = ai.project || state.workspace || 'This project';
-    if (!groups.has(project)) groups.set(project, []);
-    groups.get(project).push(ai);
+  const needs = $('needs-list');
+  needs.replaceChildren();
+  const waiting = state.ais.filter(ai => ai.status === 'waiting');
+  if (!waiting.length) needs.append(node('p', 'Nothing needs you right now.'));
+  for (const ai of waiting) needs.append(card(ai, true));
+  const count = $('needs-count');
+  count.hidden = waiting.length === 0;
+  count.textContent = String(waiting.length);
+  const ais = $('ais-list');
+  ais.replaceChildren();
+  if (!state.ais.length) ais.append(node('p', 'No AIs are open on this PC.'));
+  for (const ai of state.ais) ais.append(card(ai, false));
+  renderTasks();
+  renderUsage();
+  if (focused) [...document.querySelectorAll('button.card')].find(b => b.dataset.ai === focused)?.focus();
+}
+function renderTasks() {
+  const box = $('task-groups');
+  box.replaceChildren();
+  for (const name of ['Waiting', 'Doing', 'Needs you', 'Done']) {
+    const group = node('section', '', 'group');
+    group.append(node('h2', name));
+    const rows = tasks.filter(task => task.state === name);
+    if (!rows.length) group.append(node('p', 'None.'));
+    for (const task of rows) group.append(node('p', task.title));
+    box.append(group);
   }
-  const sorted = [...groups].sort((a,b) => Number(b[1].some(ai=>ai.status==='waiting')) - Number(a[1].some(ai=>ai.status==='waiting')));
-  const fragment = document.createDocumentFragment();
-  for (const [project, ais] of sorted) {
-    fragment.append(node('h2', project));
-    const group = node('div', '', 'project-list');
-    for (const ai of ais.sort((a,b)=>Number(b.status==='waiting')-Number(a.status==='waiting'))) {
-      const button = node('button', '', 'ai');
-      button.type = 'button';
-      button.dataset.ai = ai.id;
-      button.dataset.waiting = String(ai.status === 'waiting');
-      const description = node('div', '');
-      description.append(node('strong', ai.name), node('small', ai.title || ai.provider || ''));
-      const status = node('span', labels[ai.status] || 'Unknown', 'state');
-      status.dataset.status = ai.status;
-      button.append(mark(ai), description, status);
-      button.addEventListener('click', ()=>openAI(ai.id));
-      group.append(button);
-    }
-    fragment.append(group);
+}
+function renderUsage() {
+  const box = $('usage-list');
+  box.replaceChildren();
+  if (!usage.length) { box.append(node('p', 'No usage numbers yet.')); return; }
+  for (const row of usage) {
+    const used = row.used == null ? 'unknown' : row.used + '% used';
+    const reset = row.reset == null ? 'reset unknown' : 'resets in ' + row.reset + ' min';
+    box.append(node('p', row.name + ' · ' + used + ' · ' + reset));
   }
-  if (!state.ais.length) fragment.append(node('p', 'No AIs are open on this PC. Open one in TX.'));
-  $('projects').replaceChildren(fragment);
-  if (focused) [...$('projects').querySelectorAll('button')].find(b=>b.dataset.ai === focused)?.focus();
 }
 function renderState() {
-  $('place').textContent = [state.pc, state.workspace].filter(Boolean).join(' · ');
-  $('permission').textContent = state.may === 'type' ? 'May type' : 'Look only';
+  $('place').textContent = state.pc || 'Your PC';
+  $('link-dot').dataset.on = connected ? 'yes' : 'no';
+  $('permission').hidden = state.may === 'type';
+  $('permission').textContent = state.may === 'type' ? '' : 'Look only';
+  $('details-pc').textContent = [state.pc, state.workspace].filter(Boolean).join(' · ') || 'Your PC';
+  $('details-may').textContent = state.may === 'type' ? 'This phone may type.' : 'This phone may only look.';
+  const seenAt = Link.lastSeen();
+  $('details-seen').hidden = connected || !seenAt;
+  $('details-seen').textContent = !connected && seenAt ? 'Last seen ' + new Date(seenAt).toLocaleString([], {hour:'2-digit', minute:'2-digit', day:'numeric', month:'short'}) : '';
   renderList();
-  if (selected && !state.ais.some(ai=>ai.id === selected)) {
+  if (selected && !state.ais.some(ai => ai.id === selected)) {
     back();
     notice('That AI is no longer open. Choose another AI.');
   }
   if (selected) {
-    const ai = state.ais.find(ai=>ai.id === selected);
-    $('ai-title').textContent = ai.name;
-    if ($('ai-mark').dataset.of !== ai.id) { $('ai-mark').dataset.of = ai.id; $('ai-mark').replaceChildren(mark(ai)); }
-    $('ai-state').textContent = labels[shown?.status || ai.status] || 'Unknown';
+    const ai = state.ais.find(ai => ai.id === selected);
+    $('chat-title').textContent = ai.name;
+    $('chat-state').textContent = labels[shown?.status || ai.status] || 'Unknown';
   }
-  view(selected ? 'detail' : 'list');
+  if (page === 'pair' || page === 'needs' || page === 'ais' || page === 'tasks' || page === 'usage') {
+    if (!selected && (page === 'pair')) show('needs');
+  }
+  if (selected) show('chat');
+  else if (page === 'pair') show('needs');
   controls();
+}
+function rememberStatus() {
+  if (!state) return;
+  for (const ai of state.ais) {
+    const before = seenStatus.get(ai.id);
+    if (before && before !== ai.status) {
+      if (ai.status === 'waiting') tell('needs');
+      if (ai.status === 'ready' && before === 'working') tell('done');
+    }
+    seenStatus.set(ai.id, ai.status);
+    if (ai.status === 'waiting' && !waitedAt.has(ai.id)) waitedAt.set(ai.id, Date.now());
+    if (ai.status !== 'waiting') { waitedAt.delete(ai.id); waitingScreens.delete(ai.id); }
+  }
+}
+function tell(kind) {
+  if (!navigator.serviceWorker?.controller) return;
+  navigator.serviceWorker.controller.postMessage({kind});
+}
+async function readExtras() {
+  try {
+    const got = await Link.tasks();
+    if (Array.isArray(got.tasks)) tasks = got.tasks.filter(task => task && typeof task.title === 'string' && ['Waiting', 'Doing', 'Needs you', 'Done'].includes(task.state)).map(task => ({title: task.title, state: task.state}));
+  } catch { /* Tasks stay as last shown. */ }
+  try {
+    const got = await Link.usage();
+    if (Array.isArray(got.usage)) usage = got.usage.filter(row => row && typeof row.name === 'string').map(row => ({name: row.name, used: row.used == null ? null : row.used, reset: row.reset == null ? null : row.reset}));
+  } catch { /* Usage stays as last shown. */ }
 }
 async function readState() {
   if (readingState) return;
@@ -247,35 +392,47 @@ async function readState() {
   const generation = epoch;
   nextState = Date.now() + 2000;
   try {
-    const result = await api('/api/state');
+    const result = await Link.state();
     if (generation !== epoch) return;
-    if (!Array.isArray(result.ais) || !['look','type'].includes(result.may)) throw new Error('Invalid state');
+    if (!Array.isArray(result.ais) || !['look', 'type'].includes(result.may)) throw new Error('Invalid state');
     state = result;
+    pcAt = Number.isSafeInteger(result.at) && result.at > 0 ? result.at : 0;
+    rememberStatus();
+    await readExtras();
+    await readWaiting();
+    if (generation !== epoch) return;
     stateHealthy = true;
     paused = false;
     recovered();
+    showSeen();
     renderState();
   } catch (error) { if (generation === epoch) { stateHealthy = false; failure(error); } }
   finally { readingState = false; }
 }
-function mark(ai) {
-  const box = node('span', '', 'mark');
-  box.dataset.provider = ai.provider;
-  box.setAttribute('aria-hidden', 'true');
-  const paths = Object.hasOwn(marks, ai.provider) ? marks[ai.provider] : null;
-  if (!paths) { box.textContent = (ai.name || '?').slice(0, 1).toUpperCase(); return box; }
-  const space = 'http://www.w3.org/2000/svg';
-  const svg = document.createElementNS(space, 'svg');
-  for (const [k, v] of Object.entries({viewBox:'0 0 24 24', width:'20', height:'20', fill:'currentColor', 'fill-rule':'evenodd'})) svg.setAttribute(k, v);
-  for (const d of paths) { const path = document.createElementNS(space, 'path'); path.setAttribute('d', d); path.setAttribute('clip-rule', 'evenodd'); svg.append(path); }
-  box.append(svg);
-  return box;
+function grow() {
+  const p = $('prompt');
+  const lines = Math.min(5, Math.max(1, p.value.split('\n').length, Math.ceil(p.value.length / 36)));
+  p.rows = lines;
 }
-/** The box grows with the text, up to its largest height in the styles. */
-function grow() { const p = $('prompt'); p.rows = Math.min(6, Math.max(1, p.value.split('\n').reduce((n, line) => n + Math.max(1, Math.ceil(line.length / 34)), 0))); }
-function forgetChat() { chat = undefined; chatRev = ''; nextChat = 0; rawScreen = false; drawn = []; $('chat').replaceChildren(); }
-
-/* Markdown as elements, never as HTML: an AI may repeat words of any page. */
+async function readWaiting() {
+  if (!state) return;
+  const generation = epoch;
+  for (const ai of state.ais.filter(item => item.status === 'waiting')) {
+    try {
+      const result = await Link.screen(ai.id);
+      if (generation !== epoch) return;
+      if (result.id === ai.id && Number.isSafeInteger(result.screen) && typeof result.text === 'string') waitingScreens.set(ai.id, result);
+    } catch { /* The card still shows the title. */ }
+  }
+  if (generation === epoch && state) { listSignature = ''; renderList(); }
+}
+async function answerFromCard(id, key, screen) {
+  openAI(id);
+  for (let n = 0; n < 40 && (!shown || shown.id !== id); n++) await new Promise(resolve => setTimeout(resolve, 50));
+  if (shown && shown.id === id && shown.screen === screen) await write('key', key);
+  else notice('The screen changed. Look again.');
+}
+function forgetChat() { chat = undefined; chatRev = ''; nextChat = 0; rawScreen = false; drawn = []; $('messages').replaceChildren(); }
 function inline(parent, text) {
   const pattern = /`([^`\n]+)`|\*\*([^*\n]+(?:\*(?!\*)[^*\n]+)*)\*\*|\[([^\]\n]+)\]\(([^()\s]+)\)|(https?:\/\/[^\s<>()"'`*]+)/g;
   let at = 0;
@@ -357,13 +514,12 @@ function drawChat() {
   const next = chat.map(m => JSON.stringify(m));
   let same = 0;
   while (same < drawn.length && same < next.length && drawn[same] === next[same]) same++;
-  const box = $('chat');
-  while (box.children.length > same) box.lastElementChild.remove(); // What stays keeps its selection and open parts.
+  const box = $('messages');
+  while (box.children.length > same) box.lastElementChild.remove();
   for (const m of chat.slice(same)) box.append(bubble(m));
   if (!chat.length) box.append(node('p', 'Nothing said yet.', 'empty'));
   drawn = chat.length ? next : ['empty'];
 }
-/** Never in the way: when it fails, the screen is still there and says what is wrong. */
 async function readChat() {
   if (readingChat || !selected || !state || paused || chat === null || Date.now() < cooldown) return;
   readingChat = true;
@@ -371,7 +527,7 @@ async function readChat() {
   const generation = epoch;
   nextChat = Date.now() + 2000;
   try {
-    const result = await api('/api/chat?id=' + encodeURIComponent(id) + '&seen=' + encodeURIComponent(chatRev));
+    const result = await Link.chat(id, chatRev);
     if (id !== selected || generation !== epoch) return;
     const got = result.chat;
     if (!got) { chat = null; }
@@ -391,14 +547,14 @@ async function readScreen() {
   const screenVersion = screenGeneration;
   nextScreen = Date.now() + 1000;
   try {
-    const result = await api('/api/screen?id=' + encodeURIComponent(id));
+    const result = await Link.screen(id);
     if (id !== selected || generation !== epoch || screenVersion !== screenGeneration) return;
     if (result.id !== id || !Number.isSafeInteger(result.screen) || typeof result.text !== 'string') throw new Error('Invalid screen');
     shown = result;
     const screen = $('screen');
-    const words = chat ? result.text : narrow(result.text);
-    if (screen.textContent !== words) screen.textContent = words;
-    $('ai-state').textContent = labels[result.status] || 'Unknown';
+    const text = chat ? result.text : narrow(result.text);
+    if (screen.textContent !== text) screen.textContent = text;
+    $('chat-state').textContent = labels[result.status] || 'Unknown';
     if (stateHealthy && !paused) recovered();
     controls();
     if (pendingFocus && pendingFocus.id === selected && !busy) {
@@ -415,6 +571,7 @@ async function readScreen() {
   } finally { readingScreen = false; }
 }
 function openAI(id) {
+  if (page === 'ais' || page === 'needs') cameFrom = page;
   pendingFocus = null;
   if (!connectionNotice) notice(actionNotices.get(id) || '');
   screenGeneration++;
@@ -428,8 +585,9 @@ function openAI(id) {
   $('latest').hidden = true;
   nextScreen = 0;
   grow();
+  show('chat');
   renderState();
-  $('ai-title').focus();
+  $('chat-title').focus();
   void readScreen();
   void readChat();
 }
@@ -441,9 +599,14 @@ function back() {
   const previous = selected;
   selected = null;
   shown = null;
-  view('list');
-  const button = [...$('projects').querySelectorAll('button')].find(b=>b.dataset.ai === previous);
-  (button || $('list-title')).focus();
+  const home = cameFrom === 'ais' ? 'ais' : 'needs';
+  show(home);
+  const list = home === 'ais' ? 'ais-list' : 'needs-list';
+  const button = [...$(list).querySelectorAll('button.card')].find(b => b.dataset.ai === previous);
+  (button || $(home === 'ais' ? 'ais-title' : 'needs-title')).focus();
+}
+function once() {
+  return [...crypto.getRandomValues(new Uint8Array(16))].map(byte => byte.toString(16).padStart(2, '0')).join('');
 }
 async function write(kind, key) {
   controls();
@@ -451,63 +614,82 @@ async function write(kind, key) {
   if (kind === 'key' && shown.status !== 'waiting') return;
   const id = selected;
   const generation = epoch;
-  const name = state.ais.find(ai=>ai.id === id)?.name || 'This AI';
+  const name = state.ais.find(ai => ai.id === id)?.name || 'This AI';
   const text = $('prompt').value;
-  if (kind === 'send' && (!text.trim() || ['waiting','exited'].includes(shown.status))) return;
-  let once;
-  try { once = [...crypto.getRandomValues(new Uint8Array(16))].map(byte=>byte.toString(16).padStart(2,'0')).join(''); }
+  if (kind === 'send' && (!text.trim() || ['waiting', 'exited'].includes(shown.status))) return;
+  let token;
+  try { token = once(); }
   catch { notice('This browser cannot safely send commands. Try a newer browser.'); return; }
-  const body = kind === 'key' ? {id, key, screen:shown.screen, once} : {id, text, once};
+  const body = kind === 'key' ? {id, key, screen: shown.screen, once: token} : {id, text, once: token};
   if ((kind === 'send' && new TextEncoder().encode(text).length > 32768) || new TextEncoder().encode(JSON.stringify(body)).length > 64000) { notice('This prompt is too long. Shorten it before sending.'); return; }
-  pendingFocus = {id, element:document.activeElement};
+  pendingFocus = {id, element: document.activeElement};
   busy = true;
-  screenGeneration++; // A read started before this write cannot authorize the next key.
+  screenGeneration++;
   controls();
   actionNotices.delete(id);
   if (!connectionNotice) notice('');
   try {
-    const result = await api('/api/' + kind, body);
-    if (!['sent','pasted','refused'].includes(result.state) || (kind === 'key' && result.state === 'pasted')) throw new Error('Unknown result');
+    const result = kind === 'key' ? await Link.key(id, key, shown.screen, token) : await Link.send(id, text, token);
+    if (!['sent', 'pasted', 'refused'].includes(result.state) || (kind === 'key' && result.state === 'pasted')) throw new Error('Unknown result');
     if (result.state === 'sent' || result.state === 'pasted') {
       if (kind === 'send') {
         drafts.delete(id);
         if (selected === id) { $('prompt').value = ''; grow(); follow = true; nextChat = 0; }
       }
       actionNotice(id, result.state === 'pasted' ? 'It is in the prompt on the PC, not sent.' : 'Sent to the PC.', generation === epoch);
-    } else { actionNotice(id, result.why || 'TX refused this request. Check the AI screen.', generation === epoch); }
+    } else actionNotice(id, result.why || 'TX refused this request. Check the AI screen.', generation === epoch);
   } catch (error) {
     if (!error.status || error.status >= 500) uncertain.add(id);
-    if (error.status >= 400 && error.status < 500 && ![401,409,429].includes(error.status)) {
+    if (error.status >= 400 && error.status < 500 && ![401, 409, 429].includes(error.status)) {
       actionNotice(id, error.message || 'TX refused this request. Check its AI screen.', generation === epoch);
     } else if (generation === epoch) failure(error, name);
   } finally {
     busy = false;
-    // Require a new screen before another key, even if the previous answer was refused.
     if (selected === id) { screenGeneration++; shown = null; }
     nextScreen = 0;
     controls();
   }
 }
-$('send-form').addEventListener('submit', event=>{event.preventDefault(); void write('send');});
-$('prompt').addEventListener('input', ()=>{grow(); controls();});
-for (const button of $('keys').querySelectorAll('button')) button.addEventListener('click', ()=>void write('key', button.dataset.key));
+async function stopAI() {
+  if (!selected || busy || state?.may !== 'type') return;
+  const ai = state.ais.find(item => item.id === selected);
+  if (!ai || typeof ai.session !== 'string' || !ai.session) { notice('This AI has no session to stop.'); return; }
+  busy = true;
+  controls();
+  try {
+    if (!pcAt) notice('Look again.');
+    else {
+      const result = await Link.stop(selected, once(), ai.session, pcAt);
+      notice(result.state === 'stopped' ? 'Stopped.' : (result.why || 'The PC did not stop that AI.'));
+    }
+  } catch (error) { failure(error, ai.name); }
+  busy = false;
+  controls();
+}
+$('send-form').addEventListener('submit', event => { event.preventDefault(); void write('send'); });
+$('prompt').addEventListener('input', () => { grow(); controls(); });
+for (const button of $('keys').querySelectorAll('button')) button.addEventListener('click', () => void write('key', button.dataset.key));
+for (const button of $('quick').querySelectorAll('button')) button.addEventListener('click', () => void write('key', button.dataset.answer));
 $('back').addEventListener('click', back);
-$('checked').addEventListener('click', ()=>{ if (connected && shown && !busy) { uncertain.delete(selected); actionNotices.delete(selected); notice(''); controls(); focusHome(); } });
-for (const id of ['chat', 'screen']) $(id).addEventListener('scroll', ()=>{
+$('place').addEventListener('click', () => { if (!state) return; selected = null; show('details'); $('details-title').focus(); });
+$('details-back').addEventListener('click', () => { show('needs'); if (state) renderState(); $('needs-title').focus(); });
+$('stop').addEventListener('click', () => { void stopAI(); });
+$('checked').addEventListener('click', () => { if (connected && shown && !busy) { uncertain.delete(selected); actionNotices.delete(selected); notice(''); controls(); focusHome(); } });
+for (const id of ['messages', 'screen']) $(id).addEventListener('scroll', () => {
   const p = $(id);
   if (p !== pane()) return;
-  follow = p.scrollHeight - p.clientHeight - p.scrollTop < 24;
+  follow = atNewest();
   $('latest').hidden = follow;
 });
-$('latest').addEventListener('click', ()=>{follow = true; toEnd(); $('latest').hidden = true; pane().focus();});
-$('swap').addEventListener('click', ()=>{rawScreen = !rawScreen; follow = true; $('latest').hidden = true; if (shown) $('screen').textContent = shown.text; controls(); toEnd();});
-$('retry').addEventListener('click', ()=>{
+$('latest').addEventListener('click', () => { follow = true; toNewest(); $('latest').hidden = true; pane().focus(); });
+$('swap').addEventListener('click', () => { rawScreen = !rawScreen; follow = true; $('latest').hidden = true; if (shown) $('screen').textContent = shown.text; controls(); toNewest(); });
+$('retry').addEventListener('click', () => {
   if (Date.now() < cooldown) return;
   if (ticket) { void waitPair(); return; }
   nextState = 0; nextScreen = 0; void readState();
 });
-$('pair-cancel').addEventListener('click', ()=>{unpair(); notice('Get a new pairing code on the PC.'); $('code').focus();});
-$('pair-form').addEventListener('submit', async event=>{
+$('pair-cancel').addEventListener('click', () => { ticket = null; $('pair-form').hidden = false; $('pair-wait').hidden = true; notice('Get a new pairing code on the PC.'); });
+$('pair-form').addEventListener('submit', async event => {
   event.preventDefault();
   if (busy || Date.now() < cooldown) return;
   const code = $('code').value.replace(/[\s-]/g, '').toUpperCase();
@@ -518,13 +700,12 @@ $('pair-form').addEventListener('submit', async event=>{
   button.disabled = true;
   notice('');
   try {
-    const result = await api('/api/pair', {code, name});
+    const result = await Link.pair(code, name);
     if (result.state !== 'asked' || typeof result.ticket !== 'string') throw new Error('Invalid pairing result');
     ticket = result.ticket;
     $('code').value = '';
     $('pair-form').hidden = true;
     $('pair-wait').hidden = false;
-    $('pair-cancel').focus();
     nextPair = 0;
   } catch (error) {
     failure(error);
@@ -537,51 +718,48 @@ async function waitPair() {
   const current = ticket;
   nextPair = Date.now() + 2000;
   try {
-    const result = await api('/api/pair-wait', {ticket:current});
+    const result = await Link.pairWait(current);
     if (ticket !== current) return;
     if (result.state === 'yes') {
       if (typeof result.key !== 'string' || !result.key) throw new Error('Missing pairing key');
-      pageKey = result.key;
-      let saved = true;
-      try { localStorage.setItem(keyStorage, pageKey); } catch { saved = false; }
+      Link.saveKey(result.key);
       ticket = null;
       paused = false;
-      notice(saved ? 'Connected.' : 'Connected for this visit. Your browser cannot save the pairing; pair again after reloading.');
+      notice('Connected.');
       await readState();
-      if (state) $('list-title').focus();
+      if (state) $('needs-title').focus();
     } else if (result.state === 'no') {
-      unpair();
+      ticket = null;
+      $('pair-form').hidden = false;
+      $('pair-wait').hidden = true;
       notice('The PC did not approve this device. Get a new code to try again.');
-      $('code').focus();
     } else if (result.state === 'asked') {
       $('retry').hidden = true;
       if (connectionNotice) notice('');
-    } else { throw new Error('Invalid pairing result'); }
+    } else throw new Error('Invalid pairing result');
   } catch (error) { if (current === ticket) failure(error); }
   finally { readingPair = false; }
 }
-setInterval(()=>{
+for (const button of $('nav').querySelectorAll('button')) button.addEventListener('click', () => { selected = null; notice(''); show(button.dataset.page); if (state) renderState(); });
+$('notify').addEventListener('click', async () => {
+  if (!('Notification' in window)) { notice('This phone cannot show notices.'); return; }
+  const permission = await Notification.requestPermission();
+  notice(permission === 'granted' ? 'Notices will say only that an AI needs you, or that an AI is done.' : 'Notices stay off.');
+});
+setInterval(() => {
   if (document.hidden || Date.now() < cooldown) return;
   const now = Date.now();
   if (ticket) { if (now >= nextPair) void waitPair(); return; }
   if (paused) return;
-  if (now >= nextState) void readState();
+  if (Link.hasKey() && now >= nextState) void readState();
   if (state && selected && now >= nextScreen && !busy) void readScreen();
   if (state && selected && now >= nextChat) void readChat();
   controls();
 }, 250);
-document.addEventListener('visibilitychange', ()=>{if (!document.hidden) {nextState = 0; nextScreen = 0; nextPair = 0;}});
-// iPhones lay their keyboard over the page. Only then the page takes the height that is left.
-if (window.visualViewport) {
-  const fit = () => {
-    const v = window.visualViewport;
-    if (innerHeight - v.height > 80 && v.scale === 1) { document.body.style.height = v.height + 'px'; scrollTo(0, 0); }
-    else document.body.removeAttribute('style');
-    if (selected && follow) toEnd();
-  };
-  window.visualViewport.addEventListener('resize', fit);
-}
-// An iPhone keeps the pairing of a Home Screen app apart from Safari, so it is better to know this before pairing.
-$('home-hint').hidden = !/iPhone|iPad/.test(navigator.userAgent) || navigator.standalone === true;
-notice('Connecting to the PC…', true);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { nextState = 0; nextScreen = 0; nextPair = 0; } });
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+Link.loadKey();
+showSeen();
+if (Link.hasKey()) { show('needs'); notice('Connecting to the PC…', true); }
+else { show('pair'); notice(''); }
 void readState();

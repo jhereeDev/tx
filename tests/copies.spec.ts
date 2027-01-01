@@ -23,7 +23,7 @@ test('uncommitted work is lost only after a second, plain click',async({page})=>
 });
 test('a terminal in a copy reopens in that copy',async({page})=>{
  await opened(page,{accounts:2});await page.evaluate(()=>{(window as any).copies=[{name:'x',branch:'tx/x',folder:'/x',open:[],commits:0,files:[],missing:false}];document.getElementById('copies-open')!.click();});await page.locator('#copy-open-x').click();await expect(page.locator('.pane-status')).toHaveText('Ready');
- await page.evaluate(()=>document.getElementById('close-project')!.click());await page.locator('#leave-here').click();await expect(page.locator('#workspace-name')).toContainText('No folder open');await page.locator('#welcome-open').click();
+ await page.evaluate(()=>document.getElementById('close-project')!.click());await page.locator('#leave-here').click();await expect(page.locator('#workspace-name')).toContainText('No project open');await page.locator('#welcome-open').click();
  await expect(page.locator('#terminal .pane-label')).toHaveText('Claude One · x');expect((await calls(page,'start_terminal')).at(-1).copy).toBe('x');
 });
 test('AIs in a copy are not offered as makers of a change in the project',async({page})=>{

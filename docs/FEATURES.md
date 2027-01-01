@@ -1,6 +1,6 @@
-# What TX can do, and how to drive it
+# Every feature, with where to find and how to drive it
 
-For people and AIs that check a change in the real app. Each part says what a feature is, how to reach it, what to hold on to, how to see that it worked, and what goes wrong easily.
+This file is for a stranger who opens TX, and for the AIs that work in it. AIs can read this file. That is part of TX. Each part says what a feature is, where to find it, and how to drive it. It also says what to hold on to, how to see that it worked, and what goes wrong easily.
 
 `scripts/tx-drive.mjs` does the common steps on a test build with accounts and data of its own, never on the TX you work with:
 
@@ -103,7 +103,7 @@ Traps: only Claude so far. “I start it” leaves the Enter to the user; “by 
 ## Status and usage
 
 What: report whether an AI appears ready, working, waiting or stopped, plus available usage information.
-Reach: terminal pane headers, footer, Team, and `#status-usage` / palette “AI usage and limits”.
+Reach: terminal pane headers, footer, Team, and `#status-usage`. Palette “AI usage and limits” opens the year overview, not this older dialog. `#status-usage` still opens `#usage-dialog`.
 Drive/check: `.terminal-pane[data-status]`, `#terminal-tabs [data-terminal][data-status]`, `.pane-status`, `#status-ai [data-status]`, `#session-state`, `#session-detail`, `#status-usage`. Status values include `starting`, `ready`, `working`, `waiting`, `unknown`, `exited`.
 Traps: CLI statuses are inferred from screen contents, not proof of task success. Read the actual prompt/output for questions and completion. Unknown usage is not zero usage. F8 or a toast's `Show` finds the terminal needing attention; limit offers do not themselves start a replacement account.
 Evidence: `src/agent-status.ts`, `src/terminals.ts`, `src/usage.ts`, `src/main.ts`; `tests/agent-status.spec.ts`, `tests/usage.spec.ts`, `tests/board.spec.ts`.
@@ -119,11 +119,12 @@ Evidence: `src/resume.ts`, `src/awake.ts`, `src/usage.ts`, `src/board.ts`, `src-
 
 ## Plan
 
-What: one AI proposes steps for a goal, the user approves, TX hands out one step at a time, another AI reviews the fixed result and the user accepts it.
+What: one AI proposes steps for a goal. The user changes and approves them. TX then hands out one step at a time. With a second AI, that AI reviews the step. The user accepts it.
 Reach: `#plan-open` above the AI list, or palette “Plan: one AI hands out the work…”.
-Drive: `#plan-goal`, `#plan-lead`, `#plan-ask`; a proposal has `.plan-edit li` and `#plan-approve`; a running plan has `.plan-columns` with `[data-column=you]` and `[data-step="1"]`.
-Check: `#plan-open` says the step and has `data-attention=true` when the user is needed.
-Traps: needs Git with a first commit and AI terminals that have the TX tools. The rules are in `terminal_plan.rs`. A step waits until its AI is idle with an empty message box.
+Drive: `#plan-dialog`; `#plan-goal`, `#plan-lead`, `#plan-ask`, `#plan-cost`. A proposal has `.plan-edit` and `#plan-approve`. A running plan has `.plan-columns` with `[data-column=you]` and `[data-step="1"]`. See changes opens `#plan-diff-dialog`. `#plan-close` exits.
+Check: `#plan-open` says the step and has `data-attention=true` when the user is needed. The footer says how many prompts were used. Approving covers work on files in this project, not publishing or paying.
+Traps: needs at least one open AI that is not a sign-in terminal. With one AI, TX runs the check itself when the check text is a command TX allows (`runs` in `src/plan.ts`). A step waits until its AI is idle with an empty message box. Pause stops the next step, not the one already sent. Stop asks twice. The rules are in `terminal_plan.rs`.
+Evidence: `src/plan.ts`, `src/ai-list.ts`, `src/main.ts`; `tests/plan.spec.ts`.
 
 ## AIs can talk and Messages
 
@@ -163,12 +164,21 @@ Evidence: `src/asks.ts`; `tests/asks.spec.ts`.
 
 ## Challenge
 
-What: ask another AI to break a change with a test which TX runs, or request a review only.
-Reach: `#challenge-open`, project setup Challenge, or palette “Challenge this change…”.
-Drive: `#challenge-dialog`; `#challenge-goal`, `#challenge-builder`, `#challenge-rival`; expand “How this project runs tests” for `#challenge-command` and `#challenge-check`. `#challenge-start` tries to break it; `#challenge-review` only reviews. Later: `#challenge-pick`, `#challenge-stop`, `#challenge-fix`, `#challenge-again`, `#challenge-new`, `#challenge-share`, `#challenge-close` as present.
-Check: `.proof-card[data-state]`, test output and findings (`.finding[data-severity]`, optional `data-stale`). Rerunning the same test must support a fixed claim; review-only findings are a different result from failing-test proof.
-Traps: save editor buffers first; Git/first commit and a usable test setup are prerequisites. Commands run on the machine in a copy. Main project changes are challenged; bring separate-copy work in first. Results and action buttons are rebuilt; stale findings refer to files changed since review. “Copy proof as image” needs image clipboard support.
+What: ask another AI to break a change with a test which TX runs, or request a review only. Only a failing test that TX ran itself counts as proof.
+Reach: `#challenge-open` opens “Tested by your AIs” once TX has loaded the task list for this project. “Challenge by hand…” (`#records-hand`) opens the older form. Palette “Challenge this change…” and project setup Challenge open the older form directly.
+Drive: `#challenge-dialog`; `#challenge-goal`, `#challenge-builder`, `#challenge-rival`; expand “How this project runs tests” for `#challenge-command` and `#challenge-check`. `#challenge-start` tries to break it; `#challenge-review` only reviews. Later: `#challenge-pick`, `#challenge-stop`, `#challenge-fix`, `#challenge-again`, `#challenge-new`, `#challenge-share`, `#challenge-rest`, `#challenge-back`, `#challenge-close`, `#challenge-cost` as present.
+Check: `.proof-card[data-state]`, test output and findings (`.finding[data-severity]`, optional `data-stale`). Rerunning the same test must support a fixed claim; review-only findings are a different result from failing-test proof. A held result says it is not a guarantee.
+Traps: save editor buffers first. Without a goal the other AI sees only the change, so the first start asks again. Commands run on this PC in a copy. The copy keeps files apart; it does not lock the test in. Main project changes are challenged; bring separate-copy work in first. Challenge accounts are Claude or Codex. Results and action buttons are rebuilt; stale findings refer to files changed since review. “Copy proof as image” needs image clipboard support. `{test}` in the one-test command is the path of the test file.
 Evidence: `src/challenge.ts`, `src/main.ts`, `src/setup.ts`; `tests/challenge.spec.ts`.
+
+## Tasks and their records
+
+What: TX writes down what the user asked an AI, and what became of it. When one AI finishes, the others can try to break its work. Nobody fills in a form.
+Reach: `#challenge-open` once TX has loaded the task list for this project, or a Challenge toast’s Show.
+Drive: `#records-dialog`, title “Tested by your AIs”; `#records-hand`, `#records-close`, `#challenge-auto-cost`. A task is `.record[data-record]`. Offer buttons: “Yes, by itself”, “Ask me each time”, “Switch off”. A ready task can show “Try to break it” or “Test anyway”.
+Check: the card headline is the state TX recorded, such as “It breaks” or “No defect proven”. “Show the proof” opens the Challenge proof. “This is not a guarantee” stays on a held result.
+Traps: records need a second AI and a way to run this project’s tests. Automatic testing uses the user’s own subscriptions. TX never pushes, publishes or deletes from this window. Forget asks twice and removes the words from TX; the AI’s own history stays. A task tested by an AI that also worked on it says so.
+Evidence: `src/task-records.ts`, `src/challenge.ts`, `src/main.ts`; `tests/task-records.spec.ts`.
 
 ## Separate copies
 
@@ -254,16 +264,17 @@ Evidence: `src/settings.ts`, `src/settings-form.ts`, `src/palette.ts`, `src/main
 What: leave a project, stop a window, or hide it while its work continues.
 Reach: File > `#close-project` leaves the project; `#window-close` requests native window close. `#window-minimize` and `#window-maximize` are separate actions.
 Drive: `#close-dialog`, `#close-description`, `#close-keep`, `#close-save`, `#close-discard`, `#close-cancel`. Read current labels: Save may say Stop and close, Save all and close, or Keep drafts and close. On restart, `#restore-dialog`, `#restore-info`, `#restore-error`, `#restore-yes`, `#restore-no` handle saved work.
-Check: Cancel leaves work intact; Close project yields “No folder open”; Keep running hides the native window and preserves sessions; Stop and close actually ends its window/process. Observe native lifecycle, not merely DOM visibility or CDP disconnection. Restore should show the expected drafts.
+Check: Cancel leaves work intact; Close project yields “No project open”; Keep running hides the native window and preserves sessions; Stop and close actually ends its window/process. Observe native lifecycle, not merely DOM visibility or CDP disconnection. Restore should show the expected drafts.
 Traps: Keep running needs an eligible live terminal and is unavailable while WSL is disconnected; it does not survive restart, sign-out, update or crash. Unsaved/saving buffers can block closing. A hidden window's webview stays active. Dirty drafts and live sessions have different confirmation paths.
 Evidence: `src/main.ts`, `src/recovery.ts`; `tests/keep.spec.ts`, `tests/projects.spec.ts`, `tests/recovery-safety.spec.ts`.
 
 ## Your AIs on another device
 
+What: look at this window’s AIs, and answer them, in the browser of a phone or laptop on the user’s own Tailscale network.
 Reach: palette “Your AIs on your phone or laptop…”, or `#remote-badge` in the footer while it is on.
-Drive: `#remote-start` confirms the network and opens; `#remote-add` shows `.remote-code`; `#remote-type`, `#remote-look`, `#remote-no` answer a device; `#remote-stop` ends it. The page itself is `src-tauri/remote/`.
-The conversation on it comes from `terminal_chat.rs`; `#swap` changes between it and `#screen`, `#question` shows what an AI asks.
-Traps: never switch it on in a network with devices of others; TX refuses that. It needs Tailscale and changes its serve settings. Off at every start of TX. Rules and tests: `remote_access.rs`, `tests/remote.spec.ts`, `tests/remote-page.spec.ts`.
+Drive: `#remote-dialog`; `#remote-start` confirms the network and opens; `#remote-add` shows the code; `#remote-type`, `#remote-look`, `#remote-no` answer a device; `#remote-stop` ends it. The page itself is `src-tauri/remote/`.
+Check: the footer badge appears only while sharing is on. A new device waits for Look only, May type, or No.
+Traps: never switch it on in a network with devices of others; TX refuses that. It needs Tailscale and changes its serve settings. Off at every start of TX. A real phone was not checked for TX 2.0.0. The page for your phone's browser is part of this release. A separate phone app comes later. Rules and tests: `src/remote.ts`, `remote_access.rs`, `tests/remote.spec.ts`, `tests/remote-page.spec.ts`.
 
 ## Reading
 
@@ -273,9 +284,19 @@ Traps: cards are read from what an AI wrote, so an unusual form shows fewer card
 
 ## Local AI and speech
 
-Reach: palette “Local AI…”; hold F11 or the chosen key in a terminal to talk.
+Reach: palette “Local AI…”; hold F11 or the chosen key in a terminal to talk. `#local-setup` on the Local AI notes window opens set-up.
 Drive: `#local-skill`, `#local-model`, `#local-input`, `#local-run`, `#local-output`, `#local-send`; `#local-whisper`, `#local-speech` and `#local-key` under the speech section. `#local-voice` shows Listening and Writing.
-Traps: needs Ollama and whisper.cpp on this PC. Models that run on Ollama's servers are not listed on purpose.
+Traps: needs Ollama and whisper.cpp on this PC. Models that run on Ollama's servers are not listed on purpose. A real microphone was not checked for TX 2.0.0.
+Evidence: `src/local.ts`, `src/local-results.ts`, `src/local-setup.ts`; `tests/local.spec.ts`, `tests/local-setup.spec.ts`.
+
+## Local AI set-up
+
+What: TX can download and set up the local helpers on this Windows PC. Nothing starts until the user says yes.
+Reach: Local AI notes, `#local-setup`, “Set up local AI”.
+Drive: `#local-setup-dialog`, `#local-setup-yes`, `#local-setup-skip-speech`, `#local-setup-close`, `#local-setup-retry`, `#local-setup-refresh`, `#local-setup-remove`, `#local-setup-status`, `#local-setup-progress`.
+Check: before yes, each download shows its source, size in bytes and folder. After yes, status and progress move. Stop cancels. A PC that cannot run it says so and downloads nothing.
+Traps: the close button says Stop while a download or install is running, and Close when nothing is running. A real download was not run for this 2.0.0 note. No cloud models. TX does not ask for administrator rights.
+Evidence: `src/local-setup.ts`, `src/local-results.ts`; `tests/local-setup.spec.ts`.
 
 ## An AI as a chat
 
@@ -294,6 +315,126 @@ Traps: “Install” runs the maker's installer and “Sign in” opens the brow
 
 Reach: palette “What’s new in TX” and “Start TX with Windows”. The second exists only in the installed app and writes one value under the Run key of the user.
 
+
+## Git window
+
+What: save steps of this project, send them online, get the work of others, and look at history, branches and what was put aside.
+Reach: Changes, `#git-open` (“Commit and send…”), or palette “Git: commit, send, history…”.
+Drive: `#git-dialog`; tabs `#git-tab-changes`, `#git-tab-history`, `#git-tab-branches`, `#git-tab-more`. Commit uses `#git-message` and `#git-commit`. Status is `#git-line`. A confirm card is `#git-card`, `#git-card-yes`, `#git-card-no`. `#git-sign-in` appears when Git could not sign in. `#git-close` exits.
+Check: `#git-line` says what finished, such as “Committed. It is saved in the history of this PC.” Ahead and behind counts say “at the last check.” A refused action leaves the files as they were.
+Traps: save open files first. Nothing chosen means commit everything, after one card. Pull, switch, merge and the like change files under open AIs; the card names them. There is no force push. The tabs are buttons, and Left and Right move between them. Tooltips still use Git words such as stash, rebase and cherry-pick; the buttons themselves say Put aside, Rebase onto and Copy here. Sign-in opens Git’s own window. TX never sees the password. Two real online accounts were not used for this note.
+Evidence: `src/git-view.ts`, `src/since.ts`, `src/main.ts`; `tests/git.spec.ts`.
+
+## Pull requests
+
+What: propose the current branch as a GitHub pull request. TX never merges.
+Reach: palette “Propose this change on GitHub”.
+Drive: `#propose-dialog`, `#propose-title`, `#propose-body`, `#propose-checks`, `#propose-untracked`, `#propose-untracked-files`, `#propose-go`, `#propose-own`, `#propose-git`, `#propose-left`, `#propose-cancel`.
+Check: the dialog names the account, the repository and whether it is private, before the click. After the click it says the pull request is open and lists checks. A failed check can put its log in an AI prompt; Enter stays with the user.
+Traps: nothing goes out until the click. On the default branch, TX first offers “Put this on its own branch”. Untracked files are listed and are not part of the request until the user goes on without them. No online place means there is nothing to propose; Git can still commit on this PC. A real GitHub pull request was not opened for this note.
+Evidence: `src/pull-requests.ts`, `src/main.ts`; `tests/pull-requests.spec.ts`.
+
+## Undo a prompt
+
+What: put back the files that changed during one prompt. Files that changed again since then stay as they are. The AI still remembers the prompt.
+Reach: palette “Undo a prompt”.
+Drive: `#undo-dialog`; “See files”, then `#undo-apply`. Result is `#undo-result`. `#undo-close` exits. “Undo this again” puts back what was just put back.
+Check: the result names the files put back and the files left. The next prompt to that same AI carries the note of what was put back.
+Traps: TX remembers files from prompts sent after this feature is on. A prompt typed straight into the terminal may show as “Typed in the terminal”. When TX cannot tell which AI changed the files, nothing is chosen until the user picks. Secret files, ignored files and links are left out. This is not a Git undo of the chat.
+Evidence: `src/undo.ts`, `src/main.ts`; `tests/undo.spec.ts`.
+
+## Protected files and Never do this
+
+What: one plain rule for every AI of this project, and a hold when two AIs want the same file. This catches mistakes. It is not a lock.
+Reach: palette “Never do this”. The older words “Files two AIs want” still find it, because they stay in the palette detail. The dialog title is “Never do this”.
+Drive: `#file-guard-dialog`, `#file-guard-on`, `#file-guard-kind`, `#file-guard-rule`, `#file-guard-board`, `#file-guard-close`. Ready rules: “No force push”, “No deleting whole folders”, “No reading or changing .env”.
+Check: a held edit shows a toast with “Let it edit”. Only that click lets the second AI through. The list says what TX can hold back for Claude, Codex and Grok.
+Traps: off until switched on, and it turns on by itself when two or more AIs are open. Codex cannot be held back before it acts; TX shows afterwards when a protected file was changed. Commands in a terminal that write files cannot be held back. An AI may propose a rule; only the user accepts it.
+Evidence: `src/file-guard.ts`, `src/main.ts`; `tests/file-guard.spec.ts`.
+
+## Went quiet, and runs out
+
+What: mark an AI that is still shown as working but has written nothing for six minutes. Separately, say when a subscription, at the recent pace, will be used up before it resets.
+Reach: `.ai-row` in the AI list, and `.watch-card` on Watch all AIs.
+Drive: no button. The words appear on the row or card.
+Check: quiet text is `no activity for N min`, with N at least 6. Pace text is `at this pace it is used up in …` and names how many readings and minutes it used.
+Traps: quiet shows only while the AI is working, and not while it waits, is at a limit, or a progress command is still writing (for at most 20 minutes without a new word). A spinner alone is not activity. TX never stops the AI. Pace needs at least three readings and at least 10 minutes between the first and the last, and it stays hidden if the plan would reset first. Unknown usage is not zero. Six quiet minutes were not watched live for this note.
+Evidence: `src/quiet.ts`, `src/usage.ts`, `src/ai-list.ts`, `src/watch.ts`, `src/main.ts`; `tests/quiet.spec.ts`, `tests/usage.spec.ts`.
+
+## Dictation
+
+What: hold the talk key and speak. Codex and Grok can write the words live when a Deepgram key is saved. Without a key they keep the speech program on this PC. Claude on a Windows project uses its own dictation. A Claude project in WSL does not take that path.
+Reach: hold F11 or the key chosen in Local AI. Palette “Deepgram dictation…” saves or removes the key.
+Drive: `#live-speech-dialog`, `#live-speech-key`, `#live-speech-save`, `#live-speech-forget`, `#live-speech-close`. The first live use asks in `#live-speech-warn` with `#live-speech-warn-ok` and `#live-speech-warn-cancel`. `#local-voice` shows Listening and Writing.
+Check: the words land in the AI prompt. Enter stays with the user. The key is not shown again.
+Traps: Deepgram sends the voice off this PC and costs money on that account. English only. A real microphone was not checked for TX 2.0.0. Windows must allow the microphone.
+Evidence: `src/live-speech.ts`, `src/local.ts`, `src/main.ts`; `tests/live-speech.spec.ts`, `tests/dictation.spec.ts`.
+
+## Link to another PC
+
+What: see and, if allowed, type to the AIs of another PC that runs TX. Each PC decides what the other may do.
+Reach: palette “Your machines…”, or `#machines-badge` while this PC is sharing.
+Drive: `#machines-dialog`, `#machines-on`, `#machines-join`, `#machines-link-yes`, `#machines-own-network`, `#machines-code-in`, `#machines-address-in`, `#machines-connect`. An open far AI uses `#far-prompt` and `#far-send`. `#machines-done` closes.
+Check: both PCs show the same six digits before Let it in. The other PC is told Look only or May type for each shared project.
+Traps: nothing is shared until the user chooses it. An AI that works without asking can change files; whoever may type can make it do that. The link can go over the internet, or the user can choose their own Tailscale network instead. Two real PCs were not checked for TX 2.0.0.
+Evidence: `src/machines.ts`, `src/main.ts`; `tests/machines.spec.ts`.
+
+## Continue a conversation
+
+What: reopen a saved conversation with its original account, instead of starting a new chat from a hand-over.
+Reach: Switch AI, `#handoff-resume` (“Continue this conversation”). Search everything can offer `#search-all-continue`. An AI can ask for the same action; that waits for the user’s click.
+Drive: `#handoff-resume`. If the original conversation cannot reopen, the dialog “Use a hand-over instead” shows `#continue-copy` and `#continue-close`.
+Check: the notice says “Continued the saved conversation with its original account.”, and that terminal is focused.
+Traps: save editor drafts first. The original account must still be available here. A hand-over is reference text, not a new permission. Enter stays with the user when a hand-over is inserted.
+Evidence: `src/terminal-continuity.ts`, `src/search-all.ts`, `src/main.ts`; `tests/recovery-safety.spec.ts`, `tests/search-all.spec.ts`.
+
+## Hand-over at a limit
+
+What: when an AI reaches its usage limit, hand its work to another idle AI in the same folder that is known to have room.
+Reach: the limit toast, “Continue in another AI”. An AI can ask for “Hand work over at a usage limit”; that waits for the user’s click.
+Drive: the toast button. If no such AI is ready, TX says so and opens Switch AI.
+Check: the notice says “The old AI stopped and its task was sent to the selected AI.”
+Traps: the next AI must be a different account, idle, in the same folder, with usage known and under 95%. Unknown room is not room. A real usage limit was not driven for this note.
+Evidence: `src/limit-handover.ts`, `src/terminal-continuity.ts`, `src/main.ts`; `tests/limit-handover.spec.ts`.
+
+## Search everything
+
+What: find words in conversations, tasks, messages between AIs, and saved Reading. Nothing is sent to an AI.
+Reach: `#search-all` in the explorer, or palette “Search everything”.
+Drive: `#search-all-dialog`, `#search-all-input`, `#search-all-go`, `#search-all-status`, `#search-all-results`, `#search-all-open`, `#search-all-continue`, `#search-all-more`, `#search-all-close`. Filters: Where, AI, Kind.
+Check: `#search-all-status` says how many were found, or “Nothing found.” Opening a hit shows the text. Continue appears only when that conversation can be reopened.
+Traps: after results appear, focus moves to the current hit, so typing more words needs a click back in the search field. Closing stops the search. This project or all projects.
+Evidence: `src/search-all.ts`, `src/main.ts`; `tests/search-all.spec.ts`.
+
+## Usage overview
+
+What: a year of use saved by Claude, Codex and Grok on this computer, plus a way into the subscription limits.
+Reach: palette “AI usage and limits”.
+Drive: `#usage-overview-dialog`, `#usage-overview`, filters Time, Account, Project and AI, `#usage-overview-limits`, `#usage-overview-close`. While it counts, `#usage-overview-count` and `#usage-overview-days`. A day is `.usage-day`.
+Check: the title is “AI usage and limits”. Unknown numbers say “not recorded”. Subscription limits opens the older `#usage-dialog`.
+Traps: only this computer is counted. Input, Output, Cache read, Cache write and tokens are the CLI’s own counts. A day button’s click only focuses that day; the day’s numbers are in its name and tooltip. `#status-usage` still opens the older limits dialog.
+Evidence: `src/usage-overview.ts`, `src/usage.ts`, `src/main.ts`; `tests/usage-overview.spec.ts`, `tests/usage.spec.ts`.
+
+## Shared web tools
+
+What: set rules and connections once. Claude, Codex and Grok get them each time one is opened.
+Reach: palette “Rules and tools for all AIs”.
+Drive: `#shared-setup-dialog`, `#shared-rule`, `#shared-setup-close`. Ready connections: A browser, Current manuals, Linear, Notion, Sentry.
+Check: a switched-on rule or connection stays after reopen. The footer says it counts for AIs opened from now on. An AI already open keeps what it started with.
+Traps: a browser or manuals connection downloads from npm the first time. Linear, Notion and Sentry need sign-in. The connection notes say Grok gets connections through its launch plugin; a live Grok tool run was not checked for this note. An AI can ask to add a rule or connection; that waits for the user’s click. A real sign-in to those services was not checked for this note.
+Evidence: `src/shared-setup.ts`, `src/main.ts`; `tests/shared-setup.spec.ts`.
+
+## AIs changing TX
+
+What: an open AI can ask TX to do what the user can do. Harmless actions run at once. Riskier ones wait for one click. Passwords, keys and sign-in stay with the user.
+Reach: no menu. `#control-cards` appears when an AI asks. Each ask is `.control-card` with Yes, do it and No.
+Drive: the card. Yes stays disabled for a moment so a click meant for something else is not taken.
+Check: a harmless change shows a toast, with Undo where TX can put it back. A refused or expired ask does nothing. The AI is told the result.
+Traps: an AI cannot answer its own card or change the level. A card expires after 10 minutes, or when the project, value or target changed. If a dialog is open, a harmless action waits and is reported as not done. This is an instruction path, not a lock on the AI’s own terminal.
+Evidence: `src/control.ts`, `src/main.ts`; `tests/control.spec.ts`.
+
 ## Not driven yet
 
 No real account login, usage limit, native folder picker, WSL reconnect, voice typing, site webview, tray icon or long schedule was driven with this map. Their parts were read from the source.
+
+For TX 2.0.0 this map was read from the source and checked with the names test. Two real PCs, a real phone, a real microphone and a real update from one installed version to the next were not checked.

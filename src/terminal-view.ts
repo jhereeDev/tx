@@ -6,10 +6,10 @@ import { createFind } from './find';
 import '@xterm/xterm/css/xterm.css';
 
 export const terminalTheme = {
-  background: '#121316', foreground: '#cdd6f4', cursor: '#f5e0dc', cursorAccent: '#121316',
-  selectionBackground: '#585b7088', selectionInactiveBackground: '#585b7055',
-  black: '#45475a', red: '#f38ba8', green: '#a6e3a1', yellow: '#f9e2af', blue: '#89b4fa', magenta: '#cba6f7', cyan: '#94e2d5', white: '#bac2de',
-  brightBlack: '#6c7086', brightRed: '#f5a3ba', brightGreen: '#b9ecb5', brightYellow: '#fbebc6', brightBlue: '#a6c6fb', brightMagenta: '#dcc2fa', brightCyan: '#b0ebe1', brightWhite: '#f5f5ff',
+  background: '#181818', foreground: '#d6d6d6', cursor: '#e4e4e4', cursorAccent: '#181818',
+  selectionBackground: '#ffffff2e', selectionInactiveBackground: '#ffffff1a',
+  black: '#3a3a3a', red: '#e06c75', green: '#8cc28a', yellow: '#d9b95b', blue: '#87b0e0', magenta: '#c49be0', cyan: '#7fc4bd', white: '#c8c8c8',
+  brightBlack: '#7a7a7a', brightRed: '#eb8f96', brightGreen: '#a9d6a7', brightYellow: '#e8cf87', brightBlue: '#a9c8ec', brightMagenta: '#d6b8ea', brightCyan: '#a3d8d3', brightWhite: '#f2f2f2',
 };
 /** The GPU renderer keeps full-screen CLIs smooth. Without WebGL, xterm keeps its DOM renderer. */
 async function accelerate(terminal: Terminal) {

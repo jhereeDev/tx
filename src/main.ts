@@ -1,3 +1,4 @@
+import {displayRecoveryNotice} from './display-recovery';
 import {openEasySetup} from './easy-setup';
 import {createUpdates} from './updates';
 import {createWhatsNew} from './whats-new';
@@ -27,32 +28,48 @@ import type { SourceEditor } from './source-view';
 import { initLayout } from './layout';
 import {createDialog} from './ui';
 import {createPalette,type Command} from './palette';
+import {createControl,fromCommands,type Action} from './control';
 import {createToasts} from './toasts';
 import {createResume} from './resume';
 import {createAwake} from './awake';
-import {recentProjects,rememberProject,forgetProject,projectName,projectPlace} from './projects';
+import {recentProjects,rememberProject,forgetProject,plainPath,projectName,projectPlace} from './projects';
 import {isAi,launchSet,chooseLaunch,includeInLaunch,isAiCommand} from './launch';
 import {loadSession,saveSession,reopens,setReopens,sameTerminal,type SavedTerminal} from './session';
 import {createTalk} from './talk';
 import {createSince} from './since';
 import {createUsage,clock as atTime} from './usage';
+import {quietText} from './quiet';
+import {createSearchAll} from './search-all';
 import {createBoard} from './board';
 import {createAsks} from './asks';
 import {fillLong,resetLong} from './long-list';
 import {openAccountForm,type AccountList} from './account-form';
+import {createResult} from './result-page';
+import {createUsageOverview} from './usage-overview';
+import {createGit} from './git-view';
+import {createLineNotes} from './line-notes';
 import {createChallenge} from './challenge';
+import {createRecords} from './task-records';
 import {createSetup,newProject,setTalksHere,talksHere} from './setup';
 import {createCopies} from './copies';
 import {createRace} from './race';
+import {inProject} from './links';
+import {guide,nextStep,type Step} from './next';
+import {createSharedSetup} from './shared-setup';
+import {createUndo} from './undo';
+import {createFileGuard} from './file-guard';
 import {createSecrets} from './secrets';
 import {createLocal} from './local';
+import {openDeepgram} from './live-speech';
 import {createReader} from './reader';
 import {createBuilds} from './builds';
+import {createPullRequests,watchOpened} from './pull-requests';
 import {createRecording} from './recording';
 import {createSite,quoted,siteAddress} from './site';
 import {getCurrentWebview} from '@tauri-apps/api/webview';
 import './style.css';
 import './theme.css';
+import './look.css';
 import './responsive.css';
 import txIcon from './assets/tx.png';
 
@@ -62,18 +79,18 @@ type Lifecycle = { kind: 'closed'; exit_code: number } | { kind: 'error'; messag
 const desktop = isTauri();
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 $('app').innerHTML = `
-<header class="topbar"><span class="app-name"><img src="${txIcon}" alt="TX" width="22" height="22"></span><button id="new-project">New Project…</button><button id="open-workspace">Open Folder…</button><button id="open-wsl">Open WSL…</button><button id="save-file" disabled>Save</button><button id="quick-open" disabled>Go to File… <kbd>Ctrl P</kbd></button><button id="web-preview-open">Site preview</button><button id="settings-open" title="Settings JSON">⚙ Settings</button><button id="workspace-name" class="workspace-crumb">No folder open</button><button id="toggle-sidebar" title="Toggle explorer (Ctrl+B)" aria-label="Toggle explorer">Explorer</button><button id="toggle-terminal" title="Toggle terminal (Ctrl+J)" aria-label="Toggle terminal">Terminal</button></header>
+<header class="topbar"><span class="app-name"><img src="${txIcon}" alt="TX" width="22" height="22"></span><button id="new-project">New Project…</button><button id="open-workspace">Open Folder…</button><button id="open-wsl">Open WSL…</button><button id="save-file" disabled>Save</button><button id="quick-open" disabled>Go to File… <kbd>Ctrl P</kbd></button><button id="web-preview-open">Site preview</button><button id="settings-open" title="Settings JSON">⚙ Settings</button><button id="workspace-name" class="workspace-crumb">No project open</button><button id="toggle-sidebar" title="Toggle explorer (Ctrl+B)" aria-label="Toggle explorer">Explorer</button><button id="toggle-terminal" title="Toggle terminal (Ctrl+J)" aria-label="Toggle terminal">Terminal</button></header>
 <div id="wsl-connection" role="alert" hidden><span id="wsl-connection-message"></span> <button id="wsl-reconnect">Reconnect</button></div>
 <div id="save-warnings" role="alert" hidden></div>
-<div class="with-rail"><nav id="group-rail" class="rail" aria-label="Projects" hidden></nav><main class="layout" id="layout"><aside class="sidebar" id="sidebar"><div id="group-head" class="group-head" hidden></div><div id="ai-list" class="ai-list" aria-label="AIs" hidden></div><div class="section-head"><span>EXPLORER</span><button id="open-folder" title="Open folder" aria-label="Open folder">…</button></div><div class="sidebar-tabs"><button id="files-tab" class="selected">Files</button><button id="changes-tab">Changes <span id="change-count">0</span></button><button id="refresh" title="Refresh explorer" aria-label="Refresh workspace">↻</button></div><div class="explorer-actions"><button id="new-file" title="New file">+ File</button><button id="new-folder" title="New folder">+ Folder</button><button id="search-workspace" title="Search project (Ctrl+Shift+F)">⌕ Search</button></div><div id="since-bar" class="since-bar" hidden></div><div id="directory-path" class="directory-path"></div><div id="file-list" class="file-list"><p class="aside-note">No folder open.</p></div></aside>
+<div class="with-rail"><nav id="group-rail" class="rail" aria-label="Projects" hidden></nav><main class="layout" id="layout"><aside class="sidebar" id="sidebar"><div id="group-head" class="group-head" hidden></div><div id="ai-list" class="ai-list" aria-label="AIs" hidden></div><div class="section-head"><span>EXPLORER</span><button id="open-folder" title="Open folder" aria-label="Open folder">…</button></div><div class="sidebar-tabs"><button id="files-tab" class="selected">Files</button><button id="changes-tab">Changes <span id="change-count">0</span></button><button id="refresh" title="Refresh explorer" aria-label="Refresh workspace">↻</button></div><div class="explorer-actions"><button id="new-file" title="New file">+ File</button><button id="new-folder" title="New folder">+ Folder</button><button id="search-workspace" title="Search project (Ctrl+Shift+F)">⌕ Search</button><button id="search-all" title="Search everything">Search everything</button></div><div id="since-bar" class="since-bar" hidden></div><div id="directory-path" class="directory-path"></div><div id="file-list" class="file-list"><p class="aside-note">No project open.</p></div></aside>
 <div id="sidebar-resize" class="splitter vertical" role="separator" tabindex="0" aria-label="Resize explorer" aria-orientation="vertical"></div>
 <section class="workbench"><section class="source-panel"><div id="editor-tabs" class="editor-tabs" role="tablist" aria-label="Open files"></div><div class="source-bar"><span id="source-title">Editor</span><span id="file-mode"></span><button id="language-enable" title="Start configured language server">Language</button><button id="send-context" disabled>Send context</button><button id="compare-file" disabled>Compare</button><button id="save-as" disabled>Save As…</button><button id="copy-file" disabled title="Copy the active buffer">Copy my version</button><button id="reload-file" disabled title="Reload the active file from disk">Reload</button><button id="viewer-only" disabled>Viewer only</button><button id="preview-file" disabled title="Toggle rendered preview">Preview</button></div>
-<div id="review-bar" hidden><span id="review-stats"></span><span id="review-position"></span><span class="spacer"></span><button id="review-previous" title="Previous change (Shift+F3)">Previous</button><button id="review-next" title="Next change (F3)">Next</button><button id="review-open">Open file</button><button id="review-stage">Accept</button><button id="review-revert">Revert…</button></div>
-<div id="welcome"><div class="welcome-main"><h1><img class="welcome-logo" src="${txIcon}" alt="TX" width="56" height="56"></h1><p id="welcome-text">Your AI terminals and your code, side by side.</p><div class="welcome-actions"><button id="welcome-open" class="primary">Open a workspace</button><button id="welcome-new">New project</button><button id="welcome-launch" hidden>Launch AIs <kbd>F10</kbd></button></div></div><div id="project-setup" hidden></div><div id="welcome-recent"></div><dl class="shortcuts"><dt>Command palette</dt><dd><kbd>Ctrl Shift P</kbd></dd><dt>Go to file</dt><dd><kbd>Ctrl P</kbd></dd><dt>Send selection to an AI</dt><dd><kbd>Ctrl L</kbd></dd><dt>Projects</dt><dd><kbd>F9</kbd></dd></dl></div>
+<div id="review-bar" hidden><span id="review-stats"></span><span id="review-position"></span><span class="spacer"></span><button id="review-previous" title="Previous change (Shift+F3)">Previous</button><button id="review-next" title="Next change (F3)">Next</button><button id="review-note" title="Say what is wrong at this line. You can also click a line number.">Comment</button><button id="review-send" hidden></button><button id="review-open">Open file</button><button id="review-stage">Accept</button><button id="review-revert">Revert…</button></div>
+<div id="welcome"><div class="welcome-main"><h1><img class="welcome-logo" src="${txIcon}" alt="TX" width="56" height="56"></h1><p id="welcome-text">Your AIs and your files, side by side. Set up Claude or Codex to begin.</p><div class="welcome-actions"><button id="welcome-open" class="primary">Open a project</button><button id="welcome-new">New project</button><button id="welcome-launch" hidden>Launch AIs <kbd>F10</kbd></button></div></div><div id="project-setup" hidden></div><div id="welcome-recent"></div><dl class="shortcuts"><dt>Command palette</dt><dd><kbd>Ctrl Shift P</kbd></dd><dt>Go to file</dt><dd><kbd>Ctrl P</kbd></dd><dt>Send selection to an AI</dt><dd><kbd>Ctrl L</kbd></dd><dt>Projects</dt><dd><kbd>F9</kbd></dd></dl></div>
 <div id="editor-surface" hidden><div id="source"></div><section id="preview-pane" hidden><div class="preview-label">STATIC PREVIEW · scripts and external assets disabled</div><iframe id="preview-frame" title="File preview" sandbox="" referrerpolicy="no-referrer"></iframe></section></div></section>
 <div id="terminal-resize" class="splitter horizontal" role="separator" tabindex="0" aria-label="Resize terminal" aria-orientation="horizontal"></div>
-<section class="terminal-panel" id="terminal-panel"><div class="terminal-toolbar"><div class="terminal-heading"><strong>TERMINAL</strong><span id="session-state">Stopped</span></div><div class="terminal-actions"><label class="sr-only" for="profile">Terminal profile</label><select id="profile"><option value="powershell">PowerShell</option><option value="cmd">Command Prompt</option><option value="claude">Claude Code</option><option value="codex">Codex</option></select><button id="start-terminal" disabled title="New terminal">Start session</button><button id="copies-open">Separate copies…</button><button id="grid-terminal">Grid</button><button id="split-terminal" title="Split terminals side by side">◫</button><button id="stack-terminal" title="Split terminals vertically">⊟</button><button id="stop-terminal" disabled>Stop</button><button id="challenge-open">Challenge</button><button id="talk-toggle" aria-pressed="false">AIs can talk</button><button id="talk-log" hidden>Messages</button><button id="terminal-handoff" title="Checkpoints and switching AI">Switch AI</button><button id="insert-handoff" hidden>Insert handoff</button><button id="maximize-terminals" aria-label="Maximize terminals" title="Maximize terminals" aria-pressed="false">⛶</button><button id="hide-terminal" title="Hide terminal (session keeps running)" aria-label="Hide terminal">×</button></div></div><div id="terminal-tabs" class="terminal-tabs" role="tablist" aria-label="Terminal sessions"></div><div class="terminal-body"><div id="terminal"></div><div id="terminal-empty"><span>Select a shell or agent, then start a session.</span></div></div><div class="terminal-foot"><span id="session-detail">No active session</span><span id="terminal-profile-detail">Profiles configured in Settings</span></div></section></section></main></div>
-<footer class="statusbar"><button id="status-project" title="Projects (F9)">TX</button><button id="status-branch" title="Git changes (F7)" hidden></button><span id="runtime-status">Local</span><span id="notice" role="status">${desktop ? 'Open a folder to begin.' : 'Browser preview — open the desktop app for files and terminal.'}</span><button id="status-news" hidden></button><button id="status-team" hidden></button><button id="status-usage" hidden></button><span id="status-ai"></span><button id="status-finished" hidden></button><span id="cursor-position"></span><span id="render-time" hidden></span><span class="status-keys"><button data-key="F4">F4 Lazygit</button><button data-key="F6">F6 Zoom</button><button data-key="F7">F7 Review</button><button data-key="F8">F8 Next AI</button><button data-key="F9">F9 Projects</button><button data-key="F10">F10 Launch AIs</button></span><time id="status-clock"></time></footer>
+<section class="terminal-panel" id="terminal-panel"><div class="terminal-toolbar"><div class="terminal-heading"><strong>TERMINAL</strong><span id="session-state">Stopped</span></div><div class="terminal-actions"><label class="sr-only" for="profile">Terminal profile</label><select id="profile"><option value="powershell">PowerShell</option><option value="cmd">Command Prompt</option><option value="claude">Claude Code</option><option value="codex">Codex</option></select><button id="start-terminal" disabled title="New terminal">Start session</button><button id="copies-open">Separate copies…</button><button id="watch-terminal">Watch all AIs</button><button id="grid-terminal">Grid</button><button id="split-terminal" title="Split terminals side by side">◫</button><button id="stack-terminal" title="Split terminals vertically">⊟</button><button id="stop-terminal" disabled>Stop</button><div id="layout-picker" role="group" aria-label="How the AIs are shown" hidden><button data-layout="watch" title="Every AI as a card. Click one to open it.">Watch all</button><button data-layout="grid" title="All terminals side by side">Grid</button><button data-layout="none" title="One AI at a time, the others as tabs">One</button></div><button id="challenge-open">Challenge</button><button id="talk-toggle" aria-pressed="false">AIs can talk</button><button id="talk-log" hidden>Messages</button><button id="terminal-handoff" title="Checkpoints and switching AI">Switch AI</button><button id="insert-handoff" hidden>Insert handoff</button><button id="maximize-terminals" aria-label="Maximize terminals" title="Maximize terminals" aria-pressed="false">⛶</button><button id="hide-terminal" title="Hide terminal (session keeps running)" aria-label="Hide terminal">×</button></div></div><div id="terminal-tabs" class="terminal-tabs" role="tablist" aria-label="Terminal sessions"></div><div class="terminal-body"><div id="terminal"></div><div id="terminal-empty"><span>Select a shell or agent, then start a session.</span></div></div><div class="terminal-foot"><span id="session-detail">No active session</span><span id="terminal-profile-detail">Profiles configured in Settings</span></div></section></section></main></div>
+<footer class="statusbar"><button id="status-project" title="Projects (F9)">TX</button><button id="status-branch" title="Git changes (F7)" hidden></button><span id="runtime-status">Local</span><span id="notice" role="status">${desktop ? 'Open a folder to begin.' : 'Browser preview — open the desktop app for files and terminal.'}</span><button id="status-next" hidden></button><button id="status-news" hidden></button><button id="status-team" hidden></button><button id="status-usage" hidden></button><span id="status-ai"></span><button id="status-finished" hidden></button><span id="cursor-position"></span><span id="render-time" hidden></span><span class="status-keys"><button data-key="F4">F4 Lazygit</button><button data-key="F6">F6 Zoom</button><button data-key="F7">F7 Review</button><button data-key="F8">F8 Next AI</button><button data-key="F9">F9 Projects</button><button data-key="F10">F10 Launch AIs</button></span><time id="status-clock"></time></footer>
 <dialog id="wsl-dialog"><h2>Open a WSL project</h2><label>Distribution <select id="wsl-distro"></select></label><label>Linux folder <input id="wsl-path" value="/home/" placeholder="/home/you/project" spellcheck="false"></label><p>Files, Git and agent processes run inside this distribution.</p><p id="wsl-error" role="alert"></p><div class="dialog-actions"><button id="wsl-cancel">Cancel</button><button id="wsl-open" class="primary">Open project</button></div></dialog>
 <dialog id="search-dialog"><input id="search-input" aria-label="Search project" placeholder="Search file contents…"><button id="search-run">Search</button><p id="search-status"></p><div id="search-results"></div></dialog>
 <dialog id="file-dialog"><h2 id="file-dialog-title">File operation</h2><input id="file-path-input" aria-label="File path"><p id="file-dialog-error" role="alert"></p><div class="dialog-actions"><button id="file-dialog-cancel">Cancel</button><button id="file-dialog-submit" class="primary">Create</button></div></dialog>
@@ -110,7 +127,7 @@ for(const [id,label] of [['new-window','New window'],['open-recent','Projects…
 const fileActionsMenu=commandMenu('file-actions','File',['new-window','new-project','open-workspace','open-wsl','open-recent','close-project','new-folder','save-as','reload-file','compare-file','copy-file']);
 const viewMenu=commandMenu('view-actions','View',['viewer-only','web-preview-open','toggle-sidebar','toggle-terminal','language-enable','vim-mode','keyboard-help']);
 {const label=document.createElement('span');label.textContent='Switch AI';$('terminal-handoff').setAttribute('aria-label','Switch AI');$('terminal-handoff').replaceChildren(uiIcon('swap'),label);}
-const terminalMenu=commandMenu('terminal-actions','Terminal',['launch-choose','copies-open','grid-terminal','split-terminal','stack-terminal','stop-terminal']);
+const terminalMenu=commandMenu('terminal-actions','Terminal',['launch-choose','copies-open','watch-terminal','grid-terminal','split-terminal','stack-terminal','stop-terminal']);
 topbar.append(fileActionsMenu,viewMenu,terminalMenu);
 $('stop-terminal').textContent='Stop this terminal';$('split-terminal').textContent='Split side by side';$('stack-terminal').textContent='Split vertically';
 $('settings-open').textContent='Settings';$('quick-open').textContent='Go to file…';
@@ -187,6 +204,7 @@ function buttons() {
 async function ensureEditor() {
   if (!editorLoading) editorLoading = import('./source-view').then(({ createEditor }) => {
     editor = createEditor($('source'), editorChanged, (line, col) => { $('cursor-position').textContent = `Ln ${line}, Col ${col}`; });
+    editor.setNoteHooks({ add: addNote, write: (id, words) => { lineNotes.write(id, words); const n = lineNotes.waiting().length; $('review-send').hidden = !n; $('review-send').textContent = `Send ${n} ${n === 1 ? 'note' : 'notes'}`; }, close: lineNotes.close, edit: lineNotes.edit, remove: lineNotes.remove });
     editor.setVim(!!appSettings.get().editor?.vimMode,()=>void saveFile(),message=>notice(message,true));
     return editor;
   }).catch(e => { editorLoading = undefined; throw e; });
@@ -212,13 +230,15 @@ function editorChanged() {
   if (!active) $('cursor-position').textContent = '';
   buttons(); schedulePreview(); recovery.schedule(); paintReview();
 }
-function activateFile(key: string) { sourceRequest++; editor?.activate(key); void reloadActive(true); }
+/** What is opened must be seen: Accounts lies over the editor. */
+function showSource(){if(agentsHost.hidden)return;agentsHost.hidden=true;agents?.close();agentsButton.setAttribute('aria-pressed','false');}
+function activateFile(key: string) { showSource(); sourceRequest++; editor?.activate(key); void reloadActive(true); }
 let discardPrompt: Promise<boolean> | undefined;
 function confirmDiscard(path: string, action='Discard changes', title='Discard unsaved changes?'): Promise<boolean> {
   if (discardPrompt) return Promise.resolve(false);
   const dialog = $<HTMLDialogElement>('discard-dialog');
   $('discard-description').textContent = path;
-  $('discard-yes').textContent=action;dialog.querySelector('h2')!.textContent=title;
+  $('discard-yes').textContent=action;$('discard-no').textContent=action==='Discard changes'?'Keep editing':'Cancel';dialog.querySelector('h2')!.textContent=title;
   discardPrompt = new Promise<boolean>(resolve => {
     $('discard-yes').onclick = () => dialog.close('discard');
     $('discard-no').onclick = () => dialog.close('keep');
@@ -320,11 +340,11 @@ async function chooseWorkspace(selected?: string, here = false) {
     if (!place) return;
     if (place === 'window') { switching = false; await newWindow(chosen); return 'window'; }
     if(languageClient)await disableLanguage();
-    resume.leave(); race.leave(); await talk.leave(); await challenge.leave(); await asks.leave(); await remote.leave(); await machines.leave(); const left = await secrets.forget(); if (left) notice(left, true);
+    resume.leave(); race.leave(); git.leave(); await talk.leave(); await challenge.leave(); await asks.leave(); await remote.leave(); await machines.leave(); const left = await secrets.forget(); if (left) notice(left, true);
     const opened = await invoke<string>('open_workspace', { path: chosen });
     if(root!==opened)agents?.workspaceChanged();
     sessionReady = ''; openedNow = true; root = opened; wslDisconnected = false; $('wsl-connection').hidden = true; renderProfiles(appSettings.get()); forgetView(); showProject(); rememberProject(root);
-    await refresh(); void startWatch(); recovery.schedule(); void loadAccountProfiles(); projectsOpened++; notice('Folder opened. Select a file to edit.'); void setup.load(); secrets.sweep();
+    await refresh(); void startWatch(); recovery.schedule(); void loadAccountProfiles(); projectsOpened++; notice('Folder opened. Select a file to edit.'); void setup.load(); paintNext(); secrets.sweep();
     if (talksHere(root)) talkSoon = true;
     return true;
   } catch (e) { if (selected && recentProjects().some(p => p.path === selected) && /not found|no longer|does not exist|cannot find/i.test(String(e))) forgetProject(selected); notice(e, true); return false; }
@@ -340,11 +360,11 @@ async function closeProject() {
     $('source').inert = true;
     if (!(await leaveProject())) return;
     if (languageClient) await disableLanguage();
-    resume.leave(); race.leave(); await talk.leave(); await challenge.leave(); await asks.leave(); await remote.leave(); await machines.leave(); const left = await secrets.forget(); if (left) notice(left, true);
+    resume.leave(); race.leave(); git.leave(); await talk.leave(); await challenge.leave(); await asks.leave(); await remote.leave(); await machines.leave(); const left = await secrets.forget(); if (left) notice(left, true);
     await invoke('close_workspace');
     // Nothing unsaved is left here, so the next start must not offer this project's old snapshot.
     sessionReady = ''; root = ''; watchGeneration++; watchAvailable = false; wslDisconnected = false; $('wsl-connection').hidden = true;
-    agents?.workspaceChanged(); forgetView(); renderProfiles(appSettings.get()); showProject(); $('change-count').textContent = '0'; $('directory-path').textContent = ''; $('status-branch').hidden = true; $('file-list').innerHTML = '<p class="aside-note">No folder open.</p>';
+    agents?.workspaceChanged(); forgetView(); renderProfiles(appSettings.get()); showProject(); $('change-count').textContent = '0'; $('directory-path').textContent = ''; $('status-branch').hidden = true; $('file-list').innerHTML = '<p class="aside-note">No project open.</p>';
     layout.toggleTerminalMaximized(false);
     try { await recovery.discard(); } finally { recovery.enable(); } notice('Project closed.');
   } catch (e) { notice(e, true); }
@@ -356,10 +376,10 @@ function showProject() {
   // Lets other windows find this one instead of opening the project twice.
   // Opening, restoring and closing all come through here, so what belongs to a project starts here.
   if (announced !== root) { announced = root; queueMicrotask(()=>{void asks.refresh();}); groups.open(); void invoke('announce_project', { path: root }).catch(() => {}); talk?.paint(); challenge?.changed(); if (site?.shown()) void site.close(); }
-  const crumb = $('workspace-name'), name = root ? projectName(root) : 'No folder open';
+  const crumb = $('workspace-name'), name = root ? projectName(root) : 'No project open';
   crumb.replaceChildren(uiIcon('folder')); const strong = document.createElement('strong'); strong.textContent = name; crumb.append(strong);
   if (root) { const place = document.createElement('span'); place.textContent = projectPlace(root); crumb.append(place); }
-  crumb.append(uiIcon('down')); crumb.title = root ? `${root}\nSwitch project (F9)` : 'Open a project (F9)';
+  crumb.append(uiIcon('down')); crumb.title = root ? `${plainPath(root)}\nSwitch project (F9)` : 'Open a project (F9)';
   $('status-project').textContent = root ? name : 'TX'; $('runtime-status').textContent = root.startsWith('wsl://') ? 'WSL · ' + root.slice(6).split('/')[0] : 'Local';
   if (!root) $('status-branch').hidden = true;
   // The title is cosmetic; it must never interrupt opening a project.
@@ -400,7 +420,7 @@ async function refresh() {
     const changes = await invoke<Change[]>('git_changes').catch(e => { notice(e, true); return null; });
     if (request !== listRequest) return;
     $('change-count').textContent = changes ? String(changes.length) : '—';
-    latestChanges = changes ?? []; explorer.setChanges(latestChanges); paintReview();
+    latestChanges = changes ?? []; explorer.setChanges(latestChanges); paintReview(); paintNext();
     void invoke<string>('git_branch').then(name => { if (request !== listRequest || typeof name !== 'string') return; const b = $('status-branch'); b.hidden = false; b.replaceChildren(uiIcon('branch'), `${name}${latestChanges.length ? ` · ${latestChanges.length}` : ''}`); }).catch(() => { $('status-branch').hidden = true; });
     $('directory-path').textContent = explorerBase || root.split(/[\\/]/).pop() || root; /* At the top the project's name stands in the title already. */ $('directory-path').toggleAttribute('data-root', !explorerBase);
     sinceView.paint();
@@ -436,6 +456,7 @@ const sinceKey = (key?: string) => /^since:([0-9a-f]+):(.*)$/s.exec(key ?? '');
 function paintReview() {
   const tab = editor?.tabs().find(t => t.key === editor?.current()), bar = $('review-bar');
   bar.hidden = !tab?.diff; if (!tab?.diff) return;
+  paintNotes(tab.path);
   const since = sinceKey(tab.key); $('review-stage').hidden = !!since; $('review-revert').textContent = since ? 'Restore…' : 'Revert…';
   const data = editor?.review(), change = latestChanges.find(c => c.path === tab.path), at = latestChanges.findIndex(c => c.path === tab.path);
   const stats = $('review-stats'); stats.replaceChildren();
@@ -454,6 +475,34 @@ function paintReview() {
   $<HTMLButtonElement>('review-open').disabled = !!change?.status.includes('D');
   for (const id of ['review-next', 'review-previous']) $<HTMLButtonElement>(id).disabled = !data?.changes;
 }
+const lineNotes = createLineNotes(() => paintReview());
+function paintNotes(path: string) {
+  lineNotes.project(root); const lines = editor?.noteLines(), count = lineNotes.waiting().length;
+  if (lines) { lineNotes.place(path, lines); editor!.showNotes(lineNotes.of(path)); }
+  $<HTMLButtonElement>('review-note').disabled = !lines;
+  $('review-send').hidden = !count; $('review-send').textContent = `Send ${count} ${count === 1 ? 'note' : 'notes'}`;
+}
+function addNote(line?: number, code = '') {
+  const tab = editor?.tabs().find(t => t.key === editor?.current()); if (!tab?.diff || !editor?.noteLines()) return;
+  const at = line ? { number: line, text: code } : editor.noteLine(); if (!at) return;
+  if (!lineNotes.add(tab.path, at.number, at.text)) notice('There are 50 notes already. Send or remove some first.', true);
+}
+/** AIs in their own copy have other files, so they are not offered. */
+const noteReaders = () => aiSessions().filter(t => t.running && !t.profile.copy);
+async function sendNotes(id: number) {
+  const list = lineNotes.waiting(), text = lineNotes.text(), own = root, to = aiSessions().find(t => t.id === id); if (!text || !to) return;
+  const got = await terminals.deliver(id, text, 'Your notes', () => root === own && !switching && !closing);
+  if (got === 'refused') { notice(`${to.profile.label} cannot take the notes right now. They stay here; send them when it is ready.`, true); return; }
+  if (root === own) lineNotes.sent(list.map(n => n.id), to.profile.label);
+  if (got === 'sent') terminals.submitted(id);
+  notice(got === 'sent' ? `Sent to ${to.profile.label}.` : `The notes are in the prompt of ${to.profile.label}. Press Enter there to send them.`);
+}
+$('review-note').onclick = () => addNote();
+$('review-send').onclick = () => {
+  const list = noteReaders(); if (!list.length) { notice('No AI terminal is open. Press F10 to launch your AIs. Your notes stay here.', true); return; }
+  if (list.length === 1) { void sendNotes(list[0].id); return; }
+  pendingNotes = true; pendingText = ''; palette.open('Send to');
+};
 async function showNextChange(after: string) {
   const at = latestChanges.findIndex(c => c.path === after), rest = latestChanges.filter(c => c.path !== after && (c.status[1] !== ' ' || c.status === '??'));
   const next = rest.find(c => latestChanges.indexOf(c) > at) ?? rest[0];
@@ -522,6 +571,7 @@ async function showFile(path: string, diff: boolean) {
     const source = await ensureEditor();
     if (request !== sourceRequest || root !== openedRoot || switching) return;
     layout.toggleTerminalMaximized(false);
+    showSource();
     source.open(`${diff ? 'diff:' : 'file:'}${pathKey(result.path)}`, result.text, pathKey(result.path), diff, result.original);
     notice(diff ? 'Reviewing changes since the last commit.' : 'File opened.');
   } catch (e) { if (request === sourceRequest) notice(e, true); }
@@ -640,18 +690,21 @@ $('vim-mode').onclick=()=>void appSettings.setVimMode(!appSettings.get().editor?
 let continuity:ReturnType<typeof createTerminalContinuity>|undefined;
 /** A checkpoint before the user's prompt, while no AI is changing files. */
 const checkpointBefore=(item:import('./terminals').Item)=>item.launched&&isAiCommand(item.profile.command)&&!aiSessions().some(t=>t.status==='working')?sinceView.automatic(item.profile.label):undefined;
+/** Everything TX does before a prompt of the user is sent. */
+const beforePrompt=async(item:import('./terminals').Item)=>{const other=item.launched&&isAiCommand(item.profile.command)?undo.before(item):undefined;await Promise.all([checkpointBefore(item),other]);};
 const terminals=createTerminals($('terminal'),$('terminal-tabs'),{canLead:t=>isAiCommand(t.profile.command)&&!t.profile.login,leads:t=>leadId()===t.id,onLead:t=>setLead(t),
  moved:()=>aiList.paint(),work:()=>groups.shown(),reveal:work=>groups.show(work),onNewTerminal:()=>start(),canStart:()=>!!root&&!switching&&!closing&&!wslDisconnected,
  onToggleMaximized:()=>{layout.toggleTerminalMaximized();fitTerminal();},isMaximized:()=>$('terminal-panel').parentElement!.classList.contains('terminal-maximized'),
  panel:()=>layout.panel(),onMovePanel:placePanel,onAlignPanel:alignment=>{unmaximize();layout.alignPanel(alignment);},onHidePanel:()=>$('hide-terminal').click(),
  canSplitAccount:item=>splitAccountProfiles(item).length>0,onSplitAccount:item=>splitAccount(item),
  openSite:url=>void site.open(url),
- chat:{notice,limited:id=>usage.limits().find(l=>l.ids.includes(id))?.until,elsewhere:id=>void continuity?.continueFrom(id),mic:id=>{if(local.listening()===undefined)terminals.focus(id);local.click();},listening:()=>local.listening(),phone:()=>void remote.show(),reachable:()=>remote.on(),accounts:()=>$('agents-open').click(),room:()=>{if(!editor?.tabs().length&&!$('terminal-panel').parentElement!.classList.contains('terminal-maximized')){layout.toggleTerminalMaximized(true);fitTerminal();}},openSite:url=>void site.open(url),openFile:(path,change)=>{if(!change&&/\.(html?|svg|md|markdown|csv|pdf|png|jpe?g|gif|webp)$/i.test(path))void showViewer(path);else void showFile(path,change);},
+ watch:{lead:()=>leadId(),limit:t=>{const l=usage.limits().find(l=>l.ids.includes(t.id));return l?atTime(l.until):'';},used:t=>usage.used(t.id),pace:t=>usage.pace(t.id)},
+ chat:{notice,limited:id=>usage.limits().find(l=>l.ids.includes(id))?.until,elsewhere:id=>void continuity?.continueFrom(id),mic:id=>{if(local.listening()===undefined)terminals.focus(id);local.click();},listening:()=>local.listening(),phone:()=>void remote.show(),reachable:()=>remote.on(),accounts:()=>$('agents-open').click(),room:()=>{if(agentsHost.hidden&&!editor?.tabs().length&&!$('terminal-panel').parentElement!.classList.contains('terminal-maximized')){layout.toggleTerminalMaximized(true);fitTerminal();}},openSite:url=>void site.open(url),openFile:(path,change)=>{if(!change&&/\.(html?|svg|md|markdown|csv|pdf|png|jpe?g|gif|webp)$/i.test(path))void showViewer(path);else void showFile(path,change);},
   keep:async file=>{if(file.size>10*1024*1024)throw Error('Pictures can be up to 10 MB.');const own=root,data=await new Promise<string>((done,no)=>{const reader=new FileReader();reader.onload=()=>done(String(reader.result).split(',')[1]);reader.onerror=()=>no(Error('This picture could not be read.'));reader.readAsDataURL(file);});const {path}=await invoke<{path:string}>('save_picture',{project:own,data});if(own!==root)throw Error('Another project was opened.');return quoted(path);}},
  offerCopy:(who,text)=>toasts.show({text:`${who} wants to copy ${text.length} characters: ${text.trim().replace(/\s+/g,' ').slice(0,140)}${text.trim().length>140?'…':''}`,tone:'attention',action:{label:'Copy',run:()=>void navigator.clipboard.writeText(text).catch(e=>notice(e,true))}}),picture:(item,file)=>{if(file.size>10*1024*1024){notice('Pictures can be up to 10 MB.',true);return;}const reader=new FileReader();reader.onload=()=>void givePicture(item.id,{data:String(reader.result).split(',')[1]});reader.readAsDataURL(file);},
   workspace:()=>root,checkpoint:(item,text)=>continuity?.capture(item,text),
-  gridOpened:()=>layout.makeGridRoom(),notice,status:(item,previous)=>aiStatusChanged(item,previous),exited:item=>terminalExited(item),asked:item=>{board.asked(item);return checkpointBefore(item);},reopen:item=>void reopenAi(item),conversation:item=>void noteConversation(item),confirm:message=>confirmDiscard(message,'Continue','Confirm terminal action'),openFile:(path,line)=>{const clean=path.replaceAll('\\','/');const prefix=(root.startsWith('wsl://')?root.slice(root.indexOf('/',6)):root.replace(/^\\\\\?\\/,'')).replaceAll('\\','/');const relative=clean.startsWith(prefix+'/')?clean.slice(prefix.length+1):clean;void showFile(relative,false).then(()=>{if(editor?.snapshot()?.path===relative)editor.goTo(line??1);});},
-  changed:()=>{continuity?.changed();rememberTerminals();const item=terminals.active();session=terminals.anyRunning()?item?.id??-1:null;starting=!!item?.starting;$('terminal-empty').hidden=terminals.count()>0;$('session-detail').textContent=`${terminals.count()} terminal tabs`;buttons();},
+  gridOpened:()=>layout.makeGridRoom(),notice,status:(item,previous)=>aiStatusChanged(item,previous),exited:item=>terminalExited(item),asked:item=>{board.asked(item);return beforePrompt(item);},reopen:item=>void reopenAi(item),conversation:item=>void noteConversation(item),confirm:message=>confirmDiscard(message,'Continue','Confirm terminal action'),openFile:(path,line,column)=>{const file=inProject(path,root);if(!file){notice('That file is outside the open project.',true);return;}void showFile(file,false).then(()=>{if(editor?.snapshot()?.path===file)editor.goTo(line??1,column);});},
+  changed:()=>{continuity?.changed();rememberTerminals();const item=terminals.active();session=terminals.anyRunning()?item?.id??-1:null;starting=!!item?.starting;$('terminal-empty').hidden=terminals.count()>0;$('layout-picker').hidden=terminals.count()<2;for(const b of $('layout-picker').querySelectorAll('button'))b.setAttribute('aria-pressed',String(b.dataset.layout===terminals.split()));$('session-detail').textContent=`${terminals.count()} terminal tabs`;buttons();},
   activity:()=>{if(watchAvailable||!root)return;const now=Date.now();clearTimeout(agentRefreshTimer);const refreshNow=()=>{lastAgentRefresh=Date.now();void reloadActive(true);void refresh();};if(now-lastAgentRefresh>3000)refreshNow();else agentRefreshTimer=window.setTimeout(refreshNow,750);},
 },appSettings.get);
 const recovery=createRecovery(()=>root?{version:1,root,active:editor?.current()??'',tabs:editor?.recovery()??[]}:undefined,notice);
@@ -690,8 +743,9 @@ const layout = initLayout({ container: $('layout'), sidebar: $('sidebar'), sideb
 continuity=createTerminalContinuity(terminals,$<HTMLButtonElement>('terminal-handoff'),$<HTMLButtonElement>('insert-handoff'),{
  workspace:()=>root,ready:()=>!!root&&!switching&&!closing&&!dirty()&&!saves.size&&!wslDisconnected,
  profiles:async()=>{await loadAccountProfiles();return availableProfiles(appSettings.get());},
- context:()=>`Open editor files: ${(editor?.tabs()??[]).map(t=>t.path).join(', ')||'none'}.`,notice,
- confirm:message=>confirmDiscard(message,'Continue','Terminal handoff'),conflict:item=>warnConflict(item),usage:label=>usage.of(label),moved:(from,to)=>board.moved(from,to)
+ context:id=>`Open editor files: ${(editor?.tabs()??[]).map(t=>t.path).join(', ')||'none'}.\nRecorded work: ${JSON.stringify(records.tasks().filter(t=>t.sessionId===id).map(t=>({goal:t.request.text,scope:t.assignment?.text,state:t.state,claims:t.claims?.text,files:t.claimedFiles,openPoints:t.reason})))}`,notice,
+ room:id=>usage.room(id),retire:id=>resume.cancel(id),transfer:(from,to)=>board.transfer(from,to),
+ confirm:(message,yes='Continue',title='Terminal handoff')=>confirmDiscard(message,yes,title),conflict:item=>warnConflict(item),usage:label=>usage.of(label),moved:(from,to)=>board.moved(from,to)
 });
 
 
@@ -726,6 +780,8 @@ $('maximize-terminals').onclick=()=>{
  terminals.active()?.term?.focus();
 };
 $('grid-terminal').onclick=()=>{layout.toggleTerminal(true);terminals.toggleSplit('grid');};
+$('watch-terminal').onclick=()=>{layout.toggleTerminal(true);terminals.arrange('watch');};
+for(const b of $('layout-picker').querySelectorAll<HTMLButtonElement>('button')){const kind=b.dataset.layout as import('./terminals').Split,label=document.createElement('span');label.textContent=b.textContent;b.setAttribute('aria-label',b.textContent!);b.replaceChildren(uiIcon(kind==='watch'?'monitor':kind==='grid'?'grid':'window'),label);b.onclick=()=>terminals.arrange(kind);}
 $('split-terminal').onclick=()=>terminals.toggleSplit('columns');
 $('stack-terminal').onclick=()=>terminals.toggleSplit('rows');
 $('send-context').onclick=()=>{const tab=editor?.snapshot();if(tab)void terminals.send(`${tab.path}\n${editor?.selection()||tab.text}`);};
@@ -838,6 +894,7 @@ async function keepRunning() {
   await recovery.flush().catch(() => {});
   const ais = aiSessions().length;
   away = true;
+  window.dispatchEvent(new Event('tx-hidden'));
   try {
     await invoke('hide_window', { label: `TX · ${projectName(root)}${ais ? ` · ${ais} ${ais === 1 ? 'AI' : 'AIs'}` : ''}${remote.on() ? ' · open to your devices' : ''}${machines.on() ? ' · open to your machines' : ''}` });
     if (!localStorage.getItem('ax.background.v1') && !recording.on()) { localStorage.setItem('ax.background.v1', 'shown'); void invoke('notify_user', { title: `${projectName(root)} keeps running`, body: 'Open TX again, or click its icon near the clock, to come back.' }).catch(() => {}); }
@@ -895,8 +952,10 @@ async function startWatch() {
 }
 function openSearch(){if(!root)return;$<HTMLDialogElement>('search-dialog').showModal();$<HTMLInputElement>('search-input').focus();}
 let searchRequest=0;
-async function searchWorkspace(){const query=$<HTMLInputElement>('search-input').value;if(!query.trim())return;const generation=++searchRequest,workspaceRoot=root;$('search-status').textContent='Searching…';try{const data=await invoke<{matches:{path:string;line:number;column:number;text:string}[];truncated:boolean}>('search_workspace',{query,workspaceRoot});if(generation!==searchRequest||root!==workspaceRoot)return;$('search-results').replaceChildren();for(const result of data.matches){const row=fileButton(`${result.path}:${result.line}  ${result.text}`,'',()=>{$<HTMLDialogElement>('search-dialog').close();void showFile(result.path,false).then(()=>{if(editor?.snapshot()?.path===result.path)editor.goTo(result.line,result.column);});});$('search-results').append(row);}$('search-status').textContent=`${data.matches.length} matches${data.truncated?' · results limited':''}`;}catch(e){$('search-status').textContent=String(e);}}
+async function searchWorkspace(){const query=$<HTMLInputElement>('search-input').value;if(!query.trim())return;const generation=++searchRequest,workspaceRoot=root;$('search-status').textContent='Searching…';try{const data=await invoke<{matches:{path:string;line:number;column:number;text:string}[];truncated:boolean}>('search_workspace',{query,workspaceRoot});if(generation!==searchRequest||root!==workspaceRoot)return;$('search-results').replaceChildren();for(const result of data.matches){const row=fileButton(`${result.path}:${result.line}  ${result.text}`,'',()=>{$<HTMLDialogElement>('search-dialog').close();void showFile(result.path,false).then(()=>{if(editor?.snapshot()?.path===result.path)editor.goTo(result.line,result.column);});});$('search-results').append(row);}$('search-status').textContent=`${data.matches.length} ${data.matches.length===1?'match':'matches'}${data.truncated?' · results limited':''}`;}catch(e){$('search-status').textContent=String(e);}}
 $('search-workspace').onclick=openSearch;$('search-run').onclick=()=>void searchWorkspace();$('search-input').onkeydown=e=>{if(e.key==='Enter')void searchWorkspace();};
+const searchAll=createSearchAll({project:()=>root,continueConversation:hit=>{const open=terminals.sessions().find(t=>t.running&&(t.conversation===hit.session||t.conversation===hit.conversation));if(open){layout.toggleTerminal(true);terminals.focus(open.id);return;}void continuity?.resumeConversation({session:hit.session,provider:hit.provider},hit.text);}});
+$('search-all').onclick=()=>searchAll.show();
 function closeAffectedTabs(path:string){
   const prefix=pathKey(path);
   for(const tab of editor?.tabs()??[])if(tab.path===prefix||tab.path.startsWith(prefix+'/'))editor?.close(tab.key);
@@ -1115,6 +1174,8 @@ async function toggleAutostart(){
  autostart=await invoke<Autostart>('autostart_set',{on:!shown.enabled,expected:shown.value});
  notice(autostart.enabled?'TX will start with Windows.':'TX will not start with Windows.');
 }
+let displayRestarted=false;
+const displayNotice=displayRecoveryNotice(text=>toasts.show({text,tone:'attention'}));
 async function initialize() {
   if(!desktop){recovery.enable();whatsNew.start();return;}
   switching = true; buttons();
@@ -1122,23 +1183,27 @@ async function initialize() {
   await appSettings.load(); if(closing)return;
   const asked = await invoke<string | null>('startup_folder').catch(() => null);
   await readAutostart();
+  displayRestarted=await invoke<boolean>('display_restarted').catch(()=>false);displayNotice.arm(displayRestarted);
   void invoke<number>('abandoned_drafts').then(count => { if (count > 0) toasts.show({ text: count === 1 ? 'A closed window still has unsaved drafts.' : `${count} closed windows still have unsaved drafts.`, tone: 'attention', action: { label: 'Recover', run: () => void invoke('open_window', { recover: true }).catch(e => notice(e, true)) } }); }).catch(() => {});
   const loaded = await recovery.load(); if(closing)return;
   const finish = () => {if(closing)return;recoveryUndecided=false;recovery.enable();switching=false;buttons();showProject();renderWelcome();if(root)rememberProject(root);else if(asked)void chooseWorkspace(asked,true);else if(autostart?.atStart&&loaded.kind==='none'){const last=recentProjects()[0];if(last)void chooseWorkspace(last.path,true);}whatsNew.start();};
-  if(loaded.kind==='none'){finish();return;}
+  if(loaded.kind==='none'){finish();if(!asked)displayNotice.finish(0);return;}
   // A window opened for a specific project does not ask about an older one, unless drafts would be lost.
   if(typeof asked==='string'&&loaded.kind==='valid'&&!loaded.value.tabs.some(t=>t.dirty)){finish();return;}
   const saved = loaded.kind==='valid' ? loaded.value : undefined;
   const dialog=$<HTMLDialogElement>('restore-dialog');
-  $('restore-info').textContent=saved ? `${saved.root} · ${saved.tabs.length} tabs · ${saved.tabs.filter(t=>t.dirty).length} unsaved drafts.${reopens()&&loadSession(saved.root)?' Its terminals will open again too.':''}` : 'The previous recovery file could not be read. Start fresh keeps it in a backup beside the original file.';
+  $('restore-info').textContent=saved ? `${plainPath(saved.root)} · ${saved.tabs.length} tabs · ${saved.tabs.filter(t=>t.dirty).length} unsaved drafts.${reopens()&&loadSession(saved.root)?' Its terminals will open again too.':''}` : 'The previous recovery file could not be read. Start fresh keeps it in a backup beside the original file.';
   $('restore-error').textContent=loaded.kind==='invalid'?loaded.error:'';
   $<HTMLButtonElement>('restore-yes').disabled=!saved;
-  let busy=false;
+  let busy=false,answered=false;
+  // Without an answer no project can be opened. The browser lets a second Escape close it all the same, so it comes back.
+  dialog.addEventListener('keydown',e=>{if(e.key==='Escape')e.preventDefault();});
   dialog.addEventListener('cancel',e=>e.preventDefault());
+  dialog.addEventListener('close',()=>{if(!answered&&!closing&&!dialog.open)dialog.showModal();});
   const setBusy=(value:boolean)=>{busy=value;$<HTMLButtonElement>('restore-no').disabled=value;$<HTMLButtonElement>('restore-yes').disabled=value||!saved;};
   $('restore-no').onclick=async()=>{
     if(busy||closing)return;setBusy(true);
-    try {const backup=await recovery.archive();if(closing)return;dialog.close();finish();notice(backup?`Previous drafts preserved at ${backup}`:'Started a fresh workspace.');}
+    try {const backup=await recovery.archive();if(closing)return;answered=true;dialog.close();finish();notice(backup?`Previous drafts preserved at ${backup}`:'Started a fresh workspace.');}
     catch(e){$('restore-error').textContent=String(e);}
     finally{setBusy(false);}
   };
@@ -1162,19 +1227,19 @@ async function initialize() {
       }
       if(closing)return;
       if(saved.active)source.activate(saved.active);
-      dialog.close();finish();await refresh();void startWatch();recovery.schedule();
+      answered=true;dialog.close();finish();await refresh();void startWatch();recovery.schedule();
       notice('Workspace restored. Unsaved drafts were kept.');void machines.restore();void reopenTerminals();void setup.load();void talk.follow();
     }catch(e){$('restore-error').textContent=`${e}. Your previous recovery file is untouched. Start fresh preserves it in a backup.`;if(!dialog.open)dialog.showModal();}
     finally{setBusy(false);}
   };
-  if(autostart?.atStart&&saved&&!saved.tabs.some(t=>t.dirty)){ $('restore-yes').click(); }else dialog.showModal();
+  if(saved&&(displayRestarted||(autostart?.atStart&&!saved.tabs.some(t=>t.dirty)))){ $('restore-yes').click(); }else dialog.showModal();
 }
 void initialize();
 
 // Compact workbench chrome: two Explorer rows and one terminal toolbar.
 const explorerHeader=document.querySelector<HTMLElement>('.sidebar-tabs')!;
 explorerHeader.append($('new-file'),$('search-workspace'),$('collapse-folders'),$('open-folder'));
-const explorerOverflow=commandMenu('explorer-options','Explorer actions',['refresh','new-folder']);explorerHeader.append(explorerOverflow);
+const explorerOverflow=commandMenu('explorer-options','Explorer actions',['search-all','refresh','new-folder']);explorerHeader.append(explorerOverflow);
 iconButton(explorerOverflow.querySelector('summary')!,'more','Explorer actions');
 document.querySelector('.section-head')!.remove();document.querySelector('.explorer-actions')!.remove();
 for(const [id,icon,label] of [['new-file','plus','New file'],['search-workspace','search','Search project'],['collapse-folders','collapse','Collapse all folders'],['open-folder','folderOpen','Open folder'],['settings-open','settings','Settings'],['hide-terminal','close','Hide terminal'],['start-terminal','plus','Start session']] as const)iconButton($(id),icon,label);
@@ -1193,9 +1258,9 @@ $('quick-open').title='Go to file (Ctrl+P)';
 const agentsButton=document.createElement('button');agentsButton.id='agents-open';agentsButton.textContent='Agents';topbar.insertBefore(agentsButton,$('workspace-name'));
 const agentsHost=document.createElement('div');agentsHost.className='agents-host';agentsHost.hidden=true;document.querySelector('.source-panel')!.append(agentsHost);
 const closeAgents=document.createElement('button');closeAgents.className='agents-host-close';iconButton(closeAgents,'close','Back to editor');agentsHost.append(closeAgents);closeAgents.onclick=()=>{agentsHost.hidden=true;agents?.close();agentsButton.setAttribute('aria-pressed','false');editor?.focus();};
-async function loadAccountProfiles(){if(!desktop)return;try{const data=await invoke<{accounts:{id:string;name:string;provider:string;runtime:string;permissions?:string}[]}>('agent_accounts_list');const runtime=root.startsWith('wsl://')?'wsl:'+root.slice(6).split('/')[0]:'native';accountProfiles=data.accounts.filter(a=>isAiCommand(a.provider)&&a.runtime===runtime).map(a=>({id:'account:'+a.id,accountId:a.id,label:a.name,command:a.provider,args:[],permissions:a.permissions}));renderProfiles(appSettings.get());setup.paint();}catch(e){notice(e,true);}}
+async function loadAccountProfiles(){if(!desktop)return;try{const data=await invoke<{accounts:{id:string;name:string;provider:string;runtime:string;permissions?:string}[]}>('agent_accounts_list');const runtime=root.startsWith('wsl://')?'wsl:'+root.slice(6).split('/')[0]:'native';accountProfiles=data.accounts.filter(a=>isAiCommand(a.provider)&&a.runtime===runtime).map(a=>({id:'account:'+a.id,accountId:a.id,label:a.name,command:a.provider,args:[],permissions:a.permissions}));renderProfiles(appSettings.get());setup.paint();paintNext();}catch(e){notice(e,true);}}
 async function accountTerminal(id:string,login=false){
- if(!root||switching||closing){notice('Open a workspace before starting an account terminal.',true);return;}
+ if(!root||switching||closing){notice('Open a project before starting an account terminal.',true);return;}
  await loadAccountProfiles();const profile=accountProfiles.find(p=>p.accountId===id);if(!profile){notice('Choose an account for this workspace runtime.',true);return;}
  agentsHost.hidden=true;agents?.close();layout.toggleTerminal(true);await terminals.spawn({...profile,login,label:profile.label+(login?' · Sign in':'')});
 }
@@ -1256,7 +1321,7 @@ topbar.insertBefore($('workspace-name'),$('quick-open'));const paletteButton=doc
 if(desktop){
  const controls=document.createElement('div');controls.className='window-controls';
  const control=(id:string,icon:string,label:string,run:()=>Promise<void>)=>{const b=document.createElement('button');b.id=id;b.tabIndex=-1;b.append(uiIcon(icon));b.setAttribute('aria-label',label);b.title=label;b.onclick=()=>void run().catch(e=>notice(e,true));controls.append(b);};
- control('window-minimize','minimize','Minimize window',()=>getCurrentWindow().minimize());
+ control('window-minimize','minimize','Minimize window',async()=>{window.dispatchEvent(new Event('tx-minimized'));await getCurrentWindow().minimize();});
  control('window-maximize','maximize','Maximize or restore window',()=>getCurrentWindow().toggleMaximize());
  control('window-close','close','Close window',()=>getCurrentWindow().close());
  topbar.append(controls);
@@ -1275,7 +1340,7 @@ function rememberTerminals(){
 function inPlace(p:import('./settings').Profile,{copy,at,work=''}:{copy?:string;at?:string;work?:string}){return copy?{...p,copy,work,label:`${p.label} · ${copy}`}:at?{...p,at,work,label:`${p.label} · ${at.split('/').pop()}`}:{...p,work};}
 async function reopenTerminals(){
  const project=root,saved=reopens()?loadSession(project):undefined;
- notReopened=[];if(!saved||launching||terminals.total()){notReopened=saved?.terminals??[];sessionReady=project;return;}
+ notReopened=[];if(!saved||launching||terminals.total()){notReopened=saved?.terminals??[];sessionReady=project;displayNotice.finish(0);return;}
  launching=true;launchButton.disabled=true;let opened=0;const skipped:string[]=[];notReopened=[...saved.terminals];
  try{
   await loadAccountProfiles();const profiles=availableProfiles(appSettings.get());layout.toggleTerminal(true);if(saved.maximized)layout.toggleTerminalMaximized(true);
@@ -1291,6 +1356,7 @@ async function reopenTerminals(){
    if(terminals.total()>1)terminals.arrange(saved.split);
   }
  }finally{launching=false;launchButton.disabled=false;if(root===project){sessionReady=project;rememberTerminals();}}
+ displayNotice.finish(aiSessions().length,skipped.length>0||opened<saved.terminals.length);
  const left=[...notReopened];
  if(root===project&&skipped.length)toasts.show({text:`Not reopened: ${skipped.join('; ')}. TX will try again next time.`,tone:'attention',action:{label:'Forget',run:()=>forgetSaved(project,left)}});
  else if(opened)toasts.show({text:`${opened===1?'1 terminal':opened+' terminals'} reopened where you left off.`,tone:'done'});
@@ -1308,6 +1374,7 @@ async function reopenAi(item:Pane){
  try{await loadAccountProfiles();const found=availableProfiles(appSettings.get()).find(p=>p.id===item.profile.id),profile=found?inPlace(found,item.profile):item.profile;await terminals.replaceStopped(item.id,profile,item.used?(item.launched?item.id:item.resumed):undefined);}catch(e){notice(e,true);}
 }
 function terminalExited(item:Pane){
+ if(item.profile.mcpLogin)return; // Connection OAuth is not an AI account login or a request to start work.
  if(item.profile.command==='lazygit'){if(item.exitCode===0){terminals.discard(item.id);void refresh();}else notice('Lazygit closed with an error. If it is not installed for this project, install it first.',true);return;}
  if(!item.profile.login||item.exitCode!==0||!item.profile.accountId||switching||closing)return;
  const id=item.profile.accountId,name=item.profile.label.replace(/ · Sign in$/,'');terminals.discard(item.id);
@@ -1337,13 +1404,13 @@ async function launchAis(){
   if(!wanted.length){notice('Add an AI account for this project in Agents first.',true);return;}
   const open=terminals.sessions().filter(t=>(t.running||t.starting)&&(t.profile.work??'')===work),missing=wanted.filter(p=>!open.some(t=>!t.profile.copy&&t.profile.id===p.id||!t.profile.copy&&!!p.accountId&&t.profile.accountId===p.accountId));
   layout.toggleTerminal(true);
-  if(!missing.length){notice('Your AIs are already open.');terminals.arrange(terminals.count()>2?'grid':terminals.count()>1?'columns':'none');return;}
+  if(!missing.length){notice('Your AIs are already open.');terminals.arrange(roomy(terminals.count()));return;}
   const room=terminals.room(work);
   if(missing.length>room)notice(`Only ${Math.max(0,room)} more terminals fit. Raise the limit in Settings or close one.`,true);
   layout.toggleTerminalMaximized(true);let started=0;
   for(const profile of missing.slice(0,Math.max(0,room))){
    if(root!==openedRoot||switching||closing)break;const item=await terminals.spawn({...profile,work});if(item?.running)started++;
-   const there=appSettings.get().terminal.maxSessions-terminals.room(work);terminals.arrange(there>2?'grid':there>1?'columns':'none');
+   const there=appSettings.get().terminal.maxSessions-terminals.room(work);terminals.arrange(roomy(there));
   }
   if(started)notice(`${started} AI ${started===1?'terminal is':'terminals are'} ready.`);
  }finally{launching=false;launchButton.disabled=false;}
@@ -1366,23 +1433,42 @@ const leadId=()=>{if(!root)return;const key=leads()[root];if(key==='none')return
 function setLead(t:import('./terminals').Item){const all=leads(),off=leadId()===t.id;all[root]=off?'none':leadKey(t);leader=off?undefined:{root,id:t.id};localStorage.setItem(LEAD,JSON.stringify(all));aiList.paint();
  notice(off?`${t.displayName??t.profile.label} no longer leads. The AIs have the limit of six messages again.`:`${t.displayName??t.profile.label} leads now. It can hand out work to the other AIs without the limit of six messages, and that uses their limits too.${talk.on()?'':' Switch on “AIs can talk” so that it can reach them.'}`);}
 const talk=createTalk($<HTMLButtonElement>('talk-toggle'),$<HTMLButtonElement>('talk-log'),{lead:leadId,chosen:on=>{setTalksHere(root,on);renderWelcome();},wanted:()=>talksHere(root),project:()=>root,ready:()=>!switching&&!closing,sessions:()=>terminals.sessions(),notice,
+ blockedReason:id=>terminals.sessions().find(t=>t.id===id)?.profile.command==='grok'?terminals.deliveryReason(id):undefined,
  idle:id=>terminals.idle(id),type:async(id,text,wanted)=>(await terminals.deliver(id,text,undefined,wanted))!=='refused',
- needsUser:(text,id)=>toasts.show({text,tone:'attention',action:{label:'Show',run:()=>{layout.toggleTerminal(true);terminals.focus(id);}}})});
+ needsUser:(text,id)=>toasts.show({text,tone:'attention',action:{label:'Show',run:()=>{layout.toggleTerminal(true);const item=terminals.sessions().find(t=>t.id===id);if(item?.profile.command==='grok')item.chat?.show('terminal');terminals.focus(id);}}})});
 // Another TX window changed the switch: it counts here too.
 window.addEventListener('storage',e=>{if(e.key!=='ax.talk.always'&&e.key!==null||!root||switching)return;renderWelcome();void talk.follow();});
-const sinceView=createSince($('since-bar'),{project:()=>root,visible:()=>mode==='changes',refresh:()=>void refresh(),open:(tree,path)=>void showSince(tree,path),row:(path,status,run)=>fileButton(path,status,run),notice});
-const challenge=createChallenge($<HTMLButtonElement>('challenge-open'),{project:()=>root,sessions:()=>aiSessions().filter(t=>!t.profile.copy),inCopies:()=>aiSessions().some(t=>t.running&&!!t.profile.copy),notice,send:sendTo,refresh:()=>void refresh(),
+const sinceView=createSince($('since-bar'),{project:()=>root,visible:()=>mode==='changes',refresh:()=>void refresh(),open:(tree,path)=>void showSince(tree,path),row:(path,status,run)=>fileButton(path,status,run),notice,git:()=>git.show()});
+const result=createResult({project:()=>root,task:id=>records.tasks().find(t=>t.id===id),proof:id=>challenge.show(id),test:()=>records.show(),notice,
+ changes:async t=>{
+  if(t.copyName){const d=await invoke<{text:string}>('copies',{given:{action:'diff',name:t.copyName,workspaceRoot:root}});return{since:true,open:()=>copies.show(),files:[...d.text.matchAll(/^diff --git a\/.+ b\/(.+)$/gm)].map(m=>({path:m[1],status:'M'}))};}
+  const found=await sinceView.from(t.at).catch(()=>undefined);if(found)return{since:true,files:found.files,open:path=>void showSince(found.tree,path)};
+  return{since:false,files:latestChanges.map(c=>({path:c.path,status:c.status})),open:path=>void showFile(path,true)};
+ },
+ say:async(t,text)=>{const own=root;if(!aiSessions().some(s=>s.id===t.sessionId&&s.running))return'refused';const got=await terminals.deliver(t.sessionId,text,'Your words',()=>root===own&&!switching&&!closing);if(got==='sent')terminals.submitted(t.sessionId);return got;},
+ commit:message=>git.show('changes',message)});
+const git=createGit({project:()=>root,blocked:()=>switching||closing?'Wait until the project is ready.':dirty()||saves.size?'Save your open files first.':undefined,changed:()=>{languageClient?.filesChanged(latestChanges.map(c=>c.path));void refresh().then(()=>reloadActive(true));},open:path=>void showFile(path,false),notice});
+const challenge=createChallenge($<HTMLButtonElement>('challenge-open'),{asked:()=>records.asked(),project:()=>root,sessions:()=>aiSessions().filter(t=>!t.profile.copy),inCopies:()=>aiSessions().some(t=>t.running&&!!t.profile.copy),notice,send:sendTo,refresh:()=>void refresh(),
  ready:()=>switching||closing?'Wait until the project is ready.':wslDisconnected?'WSL is disconnected. Reconnect first.':dirty()||saves.size?'Save your files first, so the challenge sees them.':undefined,
+ recorded:()=>{if(!records.on())return false;records.show();return true;},now:()=>records.on()?records.current()||undefined:undefined,
  accounts:async()=>{await loadAccountProfiles();return accountProfiles.filter(p=>p.accountId&&['claude','codex'].includes(p.command));},
  open:(file,line)=>void showFile(file,false).then(()=>{if(line&&editor?.snapshot()?.path===file)editor.goTo(line);}),
  tell:(text,tone,run)=>{toasts.show({text,tone,action:{label:'Show',run}});if(desktop&&notifies()&&(away||!document.hasFocus()))void invoke('notify_user',{title:`Challenge · ${projectName(root)}`,body:text}).catch(()=>{});}});
-const setup=createSetup($('project-setup'),{project:()=>root,ais:()=>launchSet(availableProfiles(appSettings.get())).filter(p=>p.accountId).length,checkpoints:()=>sinceView.auto(),notice,refresh:()=>void refresh(),challenge:()=>challenge.show(),addAccount:()=>void addAccount(),
+let followLocal=async()=>{};
+let forgetTask=(id:string)=>{void id;};
+const records=createRecords({project:()=>root,sessions:()=>terminals.sessions(),notice,byHand:()=>challenge.show(),proof:id=>challenge.show(id),focus:id=>{layout.toggleTerminal(true);terminals.focus(id);},changed:()=>{challenge.paint();paintNext();board?.paint();void followLocal();},forgot:id=>forgetTask(id),result:id=>result.show(id),
+ tell:(text,tone)=>{toasts.show({text,tone,action:{label:'Show',run:()=>records.show()}});if(desktop&&notifies()&&(away||!document.hasFocus()))void invoke('notify_user',{title:`Challenge · ${projectName(root)}`,body:text}).catch(()=>{});}});
+const setup=createSetup($('project-setup'),{project:()=>root,ais:()=>launchSet(availableProfiles(appSettings.get())).filter(p=>p.accountId).length,checkpoints:()=>sinceView.auto(),notice,refresh:()=>void refresh(),challenge:()=>challenge.show(),addAccount:()=>void (accountProfiles.length?addAccount():startEasySetup()),
  talk:async on=>{setTalksHere(root,on);if(talk.on()!==on)await talk.set(on);}});
-const copies=createCopies({project:()=>root,notice,sessions:()=>terminals.sessions(),refresh:()=>void refresh(),ready:()=>!switching&&!closing&&!dirty()&&!saves.size,
+const copies=createCopies({asked:()=>records.asked(),project:()=>root,notice,sessions:()=>terminals.sessions(),refresh:()=>void refresh(),ready:()=>!switching&&!closing&&!dirty()&&!saves.size,
  ais:aiProfiles,open:async(profile,copy)=>{await openInCopy(profile,copy);}});
 async function aiProfiles(){await loadAccountProfiles();const all=availableProfiles(appSettings.get()).filter(isAi),own=all.filter(p=>p.accountId);return own.length?own:all;}
-async function openInCopy(profile:import('./settings').Profile,copy:string){layout.toggleTerminal(true);const item=await terminals.spawn(inPlace(profile,{copy,work:groups.shown()}));if(item)terminals.arrange(terminals.count()>2?'grid':terminals.count()>1?'columns':'none');return item;}
-const builds=createBuilds({project:()=>root,sessions:aiSessions,active:()=>terminals.active()?.id,send:sendTo,notice,
+/** More than four terminals are too small to read, so they start as cards. */
+function roomy(n:number):import('./terminals').Split{return n>4?'watch':n>2?'grid':n>1?'columns':'none';}
+async function openInCopy(profile:import('./settings').Profile,copy:string){layout.toggleTerminal(true);const item=await terminals.spawn(inPlace(profile,{copy,work:groups.shown()}));if(item)terminals.arrange(roomy(terminals.count()));return item;}
+const pullRequests=createPullRequests({project:()=>root,sessions:aiSessions,active:()=>terminals.active()?.id,send:sendTo,notice,git:()=>git.show()});
+const openedPulls=watchOpened({project:()=>root,wanted:()=>asks.wants('pull'),drafts:()=>asks.drafts(),opened:(key,facts,draft)=>asks.happened('pull',key,facts,undefined,draft)});
+const builds=createBuilds({project:()=>root,waited:()=>asks.wants('build'),failed:(key,facts)=>asks.happened('build',key,facts),sessions:aiSessions,active:()=>terminals.active()?.id,send:sendTo,notice,
  tell:(text,open)=>{toasts.show({text,tone:'attention',action:{label:'Give it to an AI…',run:open}});if(desktop&&notifies()&&(away||!document.hasFocus()))void invoke('notify_user',{title:`GitHub · ${projectName(root)}`,body:text}).catch(()=>{});}});
 /** What each local skill starts with: the open changes, the open code or the last output. */
 async function forLocal(skill:string){
@@ -1391,9 +1477,66 @@ async function forLocal(skill:string){
  if(skill==='summary'){const item=terminals.active();return item?{text:terminals.snapshot(item.id).slice(-15000),from:item.displayName??item.profile.label}:undefined;}
  return;
 }
-const local=createLocal({keep:(text,from)=>reader.keep(text,from),read:()=>void reader.show('documents'),active:()=>terminals.active(),send:sendTo,notice,given:forLocal,names:()=>['TypeScript','npm','GitHub',...new Set([...(editor?.tabs()??[]).map(t=>t.path),...latestChanges.map(c=>c.path)].map(p=>p.split('/').pop()!))].slice(0,40)});
+const local=createLocal({project:()=>root,keep:(text,from)=>reader.keep(text,from),read:()=>void reader.show('documents'),active:()=>terminals.active(),dictate:(id,listening,silent)=>terminals.dictate(id,listening,silent),send:sendTo,notice,given:forLocal,names:()=>['TypeScript','npm','GitHub',...new Set([...(editor?.tabs()??[]).map(t=>t.path),...latestChanges.map(c=>c.path)].map(p=>p.split('/').pop()!))].slice(0,40)});
+/** A finished recorded task becomes local drafts. Nothing is sent, and a long text is not shortened. */
+const DRAFTS='tx.localDrafts.v1';
+type DraftStore={started:Record<string,true>;done:Record<string,string[]>;skipped:Record<string,{key:string;reason:string}[]>};
+const emptyStore=():DraftStore=>({started:{},done:{},skipped:{}});
+const loadDrafts=():DraftStore=>{try{const v=JSON.parse(localStorage.getItem(DRAFTS)||'null');if(v&&typeof v==='object')return{started:v.started??{},done:v.done??{},skipped:v.skipped??{}};}catch{}return emptyStore();};
+const saveDrafts=(s:DraftStore)=>localStorage.setItem(DRAFTS,JSON.stringify(s));
+const secretName=(path:string)=>{const name=path.replace(/\\/g,'/').split('/').pop()!.toLowerCase();return name.startsWith('.env')||name.endsWith('.pem')||name.endsWith('.key')||name.startsWith('id_')||name.includes('secret')||name.includes('credential');};
+const finishedKey=(task:{id:string;revision:string})=>`${task.id}:${task.revision}`;
+const alreadyFinished=(task:{parentTaskId?:string|null;capture?:{finished?:boolean};request?:{complete?:boolean;text?:string}})=>!task.parentTaskId&&!!task.capture?.finished&&task.request?.complete!==false&&!!task.request?.text?.trim();
+async function localReady(){try{const view=await invoke<{running?:boolean;models?:string[];setup?:{model?:string}}>('local_ai',{given:{action:'view'}});return!!view?.running&&!!view.setup?.model&&Array.isArray(view.models)&&view.models.includes(view.setup.model);}catch{return false;}}
+followLocal=async function(){
+ const own=root;if(!own||!records.on())return;
+ if(!await localReady()||own!==root||!records.on())return;
+ const store=loadDrafts(),tasks=records.tasks();
+ if(!store.started[own]){
+  store.started[own]=true;
+  store.done[own]=[...new Set([...(store.done[own]??[]),...tasks.filter(alreadyFinished).map(finishedKey)])];
+  saveDrafts(store);return;
+ }
+ const done=new Set(store.done[own]??[]),skipped=[...(store.skipped[own]??[])];
+ for(const task of tasks){
+  if(!alreadyFinished(task))continue;
+  const key=finishedKey(task);if(done.has(key))continue;
+  const source={project:own,id:key,taskId:task.id,revision:task.revision,sourceId:task.request.sourceId||task.id};
+  const parts=[`What you asked:\n${task.request.text}`];
+  for(const extra of task.corrections)if(extra.text?.trim())parts.push(`What you added:\n${extra.text}`);
+  if(task.claims?.text?.trim())parts.push(`What the AI said:\n${task.claims.text}`);
+  const paths=(task.claimedFiles??[]).filter(path=>path&&!secretName(path));
+  if(paths.length)parts.push(`Changed files:\n${paths.join('\n')}`);
+  const text=parts.join('\n\n');
+  if(!text.trim()){done.add(key);continue;}
+  if(text.length>20000){done.add(key);if(!skipped.some(s=>s.key===key))skipped.push({key,reason:'This task was too long for a local note, so it was left as it is.'});continue;}
+  done.add(key);store.done[own]=[...done];store.skipped[own]=skipped;saveDrafts(store);
+  void local.capture({kind:'task',text:[task.request.text,...task.corrections.map(c=>c.text)].join('\n').trim(),source}).catch(()=>{});
+  if(own!==root)return;
+  void local.finished({text,source,files:[]}).catch(()=>{const again=loadDrafts();again.done[own]=(again.done[own]??[]).filter(k=>k!==key);saveDrafts(again);});
+ }
+ store.done[own]=[...done];store.skipped[own]=skipped;saveDrafts(store);
+}
+forgetTask=id=>{
+ const own=root;if(!own)return;
+ const store=loadDrafts();
+ store.done[own]=(store.done[own]??[]).filter(k=>k!==id&&!k.startsWith(id+':'));
+ store.skipped[own]=(store.skipped[own]??[]).filter(s=>s.key!==id&&!s.key.startsWith(id+':'));
+ saveDrafts(store);void local.forget(id).catch(()=>{});
+};
+void followLocal();
+const fileGuard=createFileGuard({project:()=>root,open:()=>aiSessions().filter(t=>t.running).length,tell:(text,tone,action,more)=>toasts.show({text,tone,action,more}),notice,openBoard:()=>$('status-team').click()});
+const undo=createUndo({project:()=>root,sessions:()=>terminals.sessions(),notice});
+const sharedSetup=createSharedSetup({accounts:async()=>{await loadAccountProfiles();return accountProfiles;},signIn:async(profile,name)=>{
+ if(!root||switching||closing)throw Error('Open a project before signing in.');
+ const existing=terminals.sessions().find(t=>t.running&&t.profile.accountId===profile.accountId&&t.profile.mcpLogin===name);if(existing){layout.toggleTerminal(true);terminals.focus(existing.id);return;}
+ layout.toggleTerminal(true);const next=await terminals.spawn({...profile,id:'mcp-login:'+profile.accountId+':'+name,label:profile.label+' · Connection sign-in',login:true,mcpLogin:name,args:[],work:'',copy:undefined,at:undefined});
+ if(!next||(!next.running&&next.exitCode!==0))throw Error('Codex could not open sign-in; check its account setup and try again.');terminals.focus(next.id);
+},open:()=>aiSessions().filter(t=>t.running&&!t.profile.login).length,project:()=>{const at=root;return at?()=>{if(root===at)void openProjectRules();}:undefined;},notice});
+if(desktop)void sharedSetup.load().catch(()=>{/* Shown when the user opens it. */});
+async function openProjectRules(){try{await invoke('read_file',{path:'AGENTS.md'});await showFile('AGENTS.md',false);}catch{notice('This project has no rules of its own yet. Its start page adds them: “Shared brief”.');}}
 const secrets=createSecrets({project:()=>root,sessions:aiSessions,active:()=>terminals.active()?.id,send:sendTo,notice});
-const race=createRace({project:()=>root,notice,sessions:()=>terminals.sessions(),room:()=>appSettings.get().terminal.maxSessions-terminals.count(),ais:aiProfiles,open:openInCopy,copies:()=>copies.show(),
+const race=createRace({asked:()=>records.asked(),project:()=>root,notice,sessions:()=>terminals.sessions(),room:()=>appSettings.get().terminal.maxSessions-terminals.count(),ais:aiProfiles,open:openInCopy,copies:()=>copies.show(),
  ready:()=>!root?'Open a project first.':switching||closing?'Wait until the project is ready.':wslDisconnected?'WSL is disconnected. Reconnect first.':dirty()||saves.size?'Save your files first.':undefined,
  idle:id=>terminals.idle(id),type:(id,text,wanted)=>terminals.deliver(id,text,'Your task',wanted),
  tell:(text,id)=>toasts.show({text,tone:'attention',action:{label:'Show',run:()=>{layout.toggleTerminal(true);terminals.focus(id);}}})});
@@ -1425,23 +1568,34 @@ const AWAKE='ax.awake.v1',staysAwake=()=>localStorage.getItem(AWAKE)==='on';
 const awake=createAwake({wanted:()=>desktop&&(resume.any()||staysAwake()&&aiSessions().some(t=>t.status==='working')),set:on=>invoke('keep_awake',{on}),
  failed:e=>notice(`Windows did not agree to stay awake, so the PC may go to sleep: ${e}`,true)});
 const keepAwake=()=>void awake.check();
-const usage=createUsage($<HTMLButtonElement>('status-usage'),{sessions:()=>terminals.sessions(),tell:(text,tone,title,body,limited)=>{
+const usage=createUsage($<HTMLButtonElement>('status-usage'),{sessions:()=>terminals.sessions(),reset:(ids,until)=>{const own=terminals.sessions().find(t=>ids.includes(t.id))?.profile.accountId;if(own)asks.happened('limit',`${own}|${until}`,'The usage limit of this AI is over.',own);},tell:(text,tone,title,body,limited)=>{
  const own=limited?resume.cut(limited):[];
  toasts.show({text,tone,...(limited?{action:{label:'Continue in another AI',run:()=>continuity?.continueFrom(limited[0])}}:{}),...(own.length?{more:{label:'Continue when it resets',run:()=>own.forEach(goOnLater)}}:{})});
  if(title&&desktop&&notifies()&&(away||!document.hasFocus()))void invoke('notify_user',{title,body}).catch(()=>{});
 }});
+const usageOverview=createUsageOverview({working:()=>terminals.sessions().filter(t=>t.running&&t.launched&&!t.profile.login&&isAiCommand(t.profile.command)).length,limits:()=>usage.show()});
 const fresh=createFresh({sessions:()=>terminals.sessions(),can:()=>!!root&&!switching&&!closing,idle:id=>terminals.idle(id),project:()=>root,send:(id,text,wanted)=>terminals.deliver(id,text,'The handoff',wanted),insert:(id,text)=>terminals.insert(id,text),notice,
  replace:async(item,prepare)=>{await loadAccountProfiles();const found=availableProfiles(appSettings.get()).find(p=>p.id===item.profile.id),text=await prepare();if(!text)return;await terminals.stopForSwitch(item.id);return{text,next:await terminals.replaceStopped(item.id,found?inPlace(found,item.profile):item.profile)};},moved:(from,to)=>{board.moved(from,to);challenge.moved(from,to);},
  tell:(text,tone,id,action)=>{toasts.show({text,tone,action:action??{label:'Show',run:()=>{layout.toggleTerminal(true);terminals.focus(id);}}});if(desktop&&notifies()&&(away||!document.hasFocus()))void invoke('notify_user',{title:`AI chat · ${projectName(root)}`,body:text}).catch(()=>{});}});
 const finishedAis=createFinished($<HTMLButtonElement>('status-finished'),{sessions:aiSessions,seen:item=>!away&&document.hasFocus()&&!!item.host.offsetParent,show:id=>{layout.toggleTerminal(true);terminals.focus(id);}});
-const asks=createAsks({project:()=>root,sessions:aiSessions,usage:label=>usage.of(label),notice,send:sendTo,read:id=>void reader.show('news',id),changed:()=>{board?.paint();reader?.paint();},
+const asks=createAsks({asked:()=>records.asked(),project:()=>root,sessions:aiSessions,usage:label=>usage.of(label),notice,send:sendTo,read:id=>void reader.show('news',id),changed:()=>{board?.paint();reader?.paint();},
  accounts:async()=>{await loadAccountProfiles();return accountProfiles.filter(p=>p.accountId&&['claude','codex','grok'].includes(p.command));},
- tell:(text,attention)=>{toasts.show({text,tone:attention?'attention':'done',action:{label:'Show',run:()=>board.show()}});if(desktop&&notifies()&&(away||!document.hasFocus()))void invoke('notify_user',{title:`Team · ${projectName(root)}`,body:text}).catch(()=>{});}});
-const reader=createReader($<HTMLButtonElement>('status-news'),{project:()=>root,issues:()=>asks.issues(),seen:id=>asks.seen(id),notice,plans:()=>void asks.plans(),local:()=>void local.open('document')});
-const board=createBoard($<HTMLButtonElement>('status-team'),{project:()=>root,unseen:()=>away||document.hidden,sessions:aiSessions,limits:()=>usage.limits(),results:()=>asks.results(),openResult:id=>void asks.plans(id),ask:()=>void asks.show(),plans:()=>void asks.plans(),changes:()=>latestChanges.map(c=>c.path),notice,send:sendTo,
+ tell:(text,attention)=>{toasts.show({text,tone:attention?'attention':'done',action:{label:'Show',run:()=>board.show()}});if(desktop&&notifies()&&(away||!document.hasFocus()))void invoke('notify_user',{title:`Team · ${projectName(root)}`,body:text}).catch(()=>{});},addAccount:()=>void addAccount()});
+const reader=createReader($<HTMLButtonElement>('status-news'),{sessions:aiSessions,send:sendTo,active:()=>terminals.active()?.id,lead:leadId,project:()=>root,issues:()=>asks.issues(),seen:id=>asks.seen(id),notice,plans:()=>void asks.plans(),local:()=>void local.open('document'),addAccount:()=>void addAccount(),refreshAsks:()=>asks.refresh()});
+/** What the next step is made from. */
+const nowHere=()=>{const s=records.summary(),open=aiSessions().filter(t=>!t.profile.login);return{...s,ready:launchSet(availableProfiles(appSettings.get())).filter(p=>p.accountId).length,open:open.length,busy:s.busy||open.some(t=>t.status==='working'||t.status==='waiting'),changes:latestChanges.length};};
+const nextNow=()=>root?nextStep(nowHere()):undefined;
+function takeStep(step:Step){
+ const lead=leadId(),ai=aiSessions().find(t=>t.id===lead)??aiSessions()[0];
+ if(step.id==='connect')startEasySetup();else if(step.id==='open')void launchAis();else if(step.id==='look')reviewChanges();
+ else if(step.id==='ask'){if(!ai)return;layout.toggleTerminal(true);terminals.focus(ai.id);notice(`Type what you want in ${ai.displayName??ai.profile.label}, then press Enter.`);}
+ else records.show(step.task);
+}
+function paintNext(){const b=$<HTMLButtonElement>('status-next'),step=nextNow();b.hidden=!step;if(!step)return;b.textContent=`Next: ${step.button}`;b.title=step.text;b.onclick=()=>takeStep(step);}
+const board=createBoard($<HTMLButtonElement>('status-team'),{records:()=>records.cards(),openRecord:id=>records.show(id),next:nextNow,take:takeStep,guide:()=>guide(nowHere()),project:()=>root,unseen:()=>away||document.hidden,sessions:aiSessions,limits:()=>usage.limits(),results:()=>asks.results(),openResult:id=>void asks.plans(id),ask:()=>void asks.show(),plans:()=>void asks.plans(),changes:()=>latestChanges.map(c=>c.path),notice,send:sendTo,
  focus:id=>{layout.toggleTerminal(true);terminals.focus(id);},goOn:id=>continuity?.continueFrom(id),later:{cut:ids=>resume.cut(ids),planned:id=>resume.planned(id),all:()=>resume.all(),plan:goOnLater,cancel:id=>resume.cancel(id)},
  tell:text=>{toasts.show({text,tone:'attention',action:{label:'Show',run:()=>board.show()}});if(desktop&&notifies()&&(away||!document.hasFocus()))void invoke('notify_user',{title:`Team · ${projectName(root)}`,body:text}).catch(()=>{});}});
-const plan=createPlan({project:()=>root,sessions:aiSessions,idle:id=>terminals.idle(id),limited:id=>usage.limits().find(l=>l.ids.includes(id))?.until,send:(id,text,wanted,still)=>terminals.deliver(id,text,'A step of the plan',wanted,still),
+const plan=createPlan({project:()=>root,asked:()=>records.asked(),sessions:aiSessions,idle:id=>terminals.idle(id),limited:id=>usage.limits().find(l=>l.ids.includes(id))?.until,send:(id,text,wanted,still)=>terminals.deliver(id,text,'A step of the plan',wanted,still),
  focus:id=>{layout.toggleTerminal(true);terminals.focus(id);},changed:()=>aiList.paint(),notice,
  tell:text=>{toasts.show({text,tone:'attention',action:{label:'Show',run:()=>plan.show()}});if(desktop&&notifies()&&(away||!document.hasFocus()))void invoke('notify_user',{title:`Plan · ${projectName(root)}`,body:text}).catch(()=>{});}});
 /** What a project of this workspace is doing. An AI that waits for the user counts most. */
@@ -1453,19 +1607,22 @@ setInterval(()=>groups.tick(),1000);
 const remoteBadge=document.createElement('button');remoteBadge.id='remote-badge';remoteBadge.hidden=true;document.querySelector('.statusbar')!.append(remoteBadge);
 /** What another device or machine of the user may do with the AIs of this window. */
 const bridge:Bridge={project:()=>root,ais:()=>aiSessions().filter(t=>!t.profile.login),screen:id=>terminals.snapshot(id),notice,
- deliver:(id,text,wanted,still)=>terminals.deliver(id,text,'A prompt from your other device',wanted,still),before:item=>checkpointBefore(item),submitted:id=>{terminals.submitted(id);const t=terminals.sessions().find(t=>t.id===id);if(t)board.asked(t);},press:(id,key,same,wanted,still)=>terminals.press(id,key,same,wanted,still),attention:(text,run)=>toasts.show({text,tone:'attention',action:{label:'Look',run}})};
+ deliver:(id,text,wanted,still)=>terminals.deliver(id,text,'A prompt from your other device',wanted,still),before:item=>beforePrompt(item),submitted:id=>{terminals.submitted(id);const t=terminals.sessions().find(t=>t.id===id);if(t)board.asked(t);},press:(id,key,same,wanted,still)=>terminals.press(id,key,same,wanted,still),interrupt:(id,still)=>terminals.interrupt(id,still),attention:(text,run)=>toasts.show({text,tone:'attention',action:{label:'Look',run}})};
 const remote=createRemote(remoteBadge,bridge);
 const machinesBadge=document.createElement('button');machinesBadge.id='machines-badge';machinesBadge.hidden=true;document.querySelector('.statusbar')!.append(machinesBadge);
 const machines=createMachines(machinesBadge,{...bridge,name:projectName,changed:()=>aiList.paint()});
-const aiList=createAiList($('ai-list'),{others:()=>machines.others(),openOther:(machine,ai)=>machines.open(machine,ai),lead:leadId,parts:id=>fresh.count(id),handoffs:id=>fresh.parts(id),openHandoff:(id,part)=>void fresh.show(id,part),plan:()=>plan.label(),openPlan:()=>plan.show(),sessions:()=>terminals.sessions().filter(t=>isAiCommand(t.profile.command)&&!t.profile.login&&(t.profile.work??'')===groups.shown()),active:()=>terminals.active()?.id,move:(id,target,place)=>terminals.move(id,target,place),show:id=>{layout.toggleTerminal(true);terminals.focus(id);}});
+const aiList=createAiList($('ai-list'),{others:()=>machines.others(),openOther:(machine,ai)=>machines.open(machine,ai),lead:leadId,parts:id=>fresh.count(id),handoffs:id=>fresh.parts(id),openHandoff:(id,part)=>void fresh.show(id,part),plan:()=>plan.label(),openPlan:()=>plan.show(),sessions:()=>terminals.sessions().filter(t=>isAiCommand(t.profile.command)&&!t.profile.login&&(t.profile.work??'')===groups.shown()),active:()=>terminals.active()?.id,move:(id,target,place)=>terminals.move(id,target,place),show:id=>{layout.toggleTerminal(true);terminals.focus(id);},quiet:id=>{const t=terminals.sessions().find(t=>t.id===id);return t?quietText({status:t.status,limited:usage.limits().some(l=>l.ids.includes(id)),progress:t.progress,wroteAt:t.wroteAt,activeAt:t.activeAt}):'';},pace:id=>usage.pace(id)});
 const workingSince=new Map<number,number>();
 function paintAiStatus(){
- aiList.paint(); resume.tick();race.tick();if(desktop&&root&&!switching)void builds.check();board.paint();keepAwake();
+ aiList.paint(); resume.tick();race.tick();if(desktop&&root&&!switching){void builds.check();void openedPulls.check();}board.paint();paintNext();keepAwake();
  const list=aiSessions(),host=$('status-ai'),count=(s:string)=>list.filter(t=>t.status===s).length;host.replaceChildren();
  for(const [status,label] of [['waiting','need you'],['working','working'],['ready','ready'],['unknown','unknown']] as const){const n=count(status);if(!n)continue;const b=document.createElement('span');b.dataset.status=status;b.textContent=`${n} ${status==='waiting'&&n===1?'needs you':label}`;host.append(b);}
 }
 function aiStatusChanged(item:Terminal,previous:string){
+ if(previous==='working'&&item.status!=='working')void undo.scan(item);
  paintAiStatus();
+ // The launch line is true only while every AI it counted is still ready.
+ if(/^\d+ AI terminals? (?:is|are) ready\.$/.test($('notice').textContent??'')&&aiSessions().some(ai=>ai.status!=='ready'))notice('');
  if(item.status==='working'){resume.started(item.id);if(!workingSince.has(item.id))workingSince.set(item.id,Date.now());return;}
  const worked=Date.now()-(workingSince.get(item.id)??Date.now());if(item.status!=='waiting')workingSince.delete(item.id);
  const finished=item.status==='ready'&&previous==='working';if(finished)challenge.finished(item);if(item.status!=='waiting'&&!finished)return;
@@ -1497,9 +1654,9 @@ async function sendSelection(){
  const list=aiSessions();if(!list.length){notice('No AI terminal is open. Press F10 to launch your AIs.',true);return;}
  selectionButton.hidden=true;
  if(list.length===1){await sendTo(list[0].id,text);return;}
- pendingText=text;palette.open('Send to');
+ pendingNotes=false;pendingText=text;palette.open('Send to');
 }
-let pendingText='';
+let pendingText='',pendingNotes=false;
 const selectionButton=document.createElement('button');selectionButton.id='send-selection';selectionButton.hidden=true;selectionButton.append(uiIcon('send'),'Send to AI');const sendKeys=document.createElement('kbd');sendKeys.textContent='Ctrl L';selectionButton.append(sendKeys);
 document.querySelector('.source-panel')!.append(selectionButton);selectionButton.onpointerdown=e=>e.preventDefault();selectionButton.onclick=()=>void sendSelection();
 let selectionTimer=0;
@@ -1514,7 +1671,8 @@ function commands():Command[]{
  const click=(id:string)=>()=>$(id).click(),off=(id:string,why:string)=>($(id) as HTMLButtonElement).disabled?why:false,noProject=root?false:'Open a project first';
  const list:Command[]=[{id:'easy-setup',label:'Set up Claude or Codex…',group:'AI',icon:'addAi',run:startEasySetup},{id:'whats-new',label:"What's new in TX",group:'TX',icon:'info',run:()=>whatsNew.show()}];
  if(autostart?.available)list.push({id:'autostart',label:startLabel(),detail:autostart.other??'Open your last workspace when Windows starts',group:'TX',icon:'reopen',run:toggleAutostart});
- if(pendingText)for(const t of aiSessions())list.push({id:'send-'+t.id,label:t.profile.label,detail:{waiting:'Needs you',working:'Working',ready:'Ready',unknown:'Unknown',starting:'',exited:''}[t.status],group:'Send to',icon:'send',run:()=>sendTo(t.id,pendingText)});
+ if(pendingNotes&&lineNotes.waiting().length)for(const t of noteReaders())list.push({id:'send-'+t.id,label:t.profile.label,detail:{waiting:'Needs you',working:'Working',ready:'Ready',unknown:'Unknown',starting:'',exited:''}[t.status],group:'Send to',icon:'send',run:()=>sendNotes(t.id)});
+ else if(pendingText)for(const t of aiSessions())list.push({id:'send-'+t.id,label:t.profile.label,detail:{waiting:'Needs you',working:'Working',ready:'Ready',unknown:'Unknown',starting:'',exited:''}[t.status],group:'Send to',icon:'send',run:()=>sendTo(t.id,pendingText)});
  list.push(
   {id:'launch',label:'Launch all AIs',group:'AI',icon:'launch',keys:'F10',disabled:noProject,run:launchAis},
   {id:'launch-choose',label:'Choose AIs to launch…',group:'AI',icon:'choose',disabled:noProject,run:click('launch-choose')},
@@ -1528,7 +1686,11 @@ function commands():Command[]{
   {id:'builds',label:`Watch the GitHub builds of this project: ${builds.on()?'on':'off'}`,detail:'Offers a failed build to an AI. Needs the GitHub CLI',group:'AI',icon:'builds',disabled:noProject,run:()=>builds.toggle()},
   {id:'remote',label:'Your AIs on your phone or laptop…',detail:'Through your own Tailscale network',group:'AI',icon:'send',disabled:noProject,run:()=>void remote.show()},
   {id:'machines',label:'Your machines…',detail:'The AIs of your other PC, and who may reach this one',group:'AI',icon:'send',run:()=>machines.show()},
-  {id:'local-ai',label:'Local AI…',detail:'Tidy dictation, draft documentation, summarize output. On this PC. Also the key to talk',group:'AI',icon:'ask',run:()=>void local.open()},
+  {id:'local-ai',label:'Local AI…',detail:'Notes from finished tasks, and a key to talk. Runs on this PC.',group:'AI',icon:'ask',run:()=>void local.open()},
+  {id:'deepgram',label:'Deepgram dictation…',detail:'A key for live words in Codex and Grok. Sound goes to Deepgram and costs money on your account.',group:'AI',icon:'ask',run:()=>openDeepgram(notice)},
+  {id:'file-guard',label:'Never do this',detail:'Files two AIs want, and one rule for every AI. This catches mistakes. It is not a lock.',group:'AI',icon:'users',disabled:noProject,run:()=>fileGuard.show()},
+  {id:'undo-prompt',label:'Undo a prompt',detail:'Put back the files that changed during one prompt',group:'AI',icon:'undo',disabled:noProject,run:()=>undo.show()},
+  {id:'shared-setup',label:'Rules and tools for all AIs',detail:'Set once for Claude, Codex and Grok',group:'AI',icon:'settings',run:()=>sharedSetup.show()},
   {id:'secret',label:'Give an AI a secret…',detail:'A key in a private file instead of in the prompt',group:'AI',icon:'secret',disabled:noProject,run:()=>secrets.show()},
   {id:'race',label:'One task, several AIs…',detail:'Each works in its own copy. You compare and bring in one',group:'AI',icon:'race',disabled:noProject,run:()=>race.show()},
   {id:'race-compare',label:'Compare what several AIs did…',detail:'Their changes side by side',group:'AI',icon:'compare',disabled:noProject,run:()=>race.compare()},
@@ -1537,7 +1699,7 @@ function commands():Command[]{
   {id:'reading',label:'Reading: news, documents and saved…',detail:'News as cards, what Local AI wrote, and your bookmarks',group:'AI',icon:'news',disabled:noProject,run:()=>void reader.show()},
   {id:'plans',label:'Scheduled tasks…',detail:'An AI looks at the project at a planned time',group:'AI',icon:'plans',disabled:noProject,run:()=>void asks.plans()},
   {id:'copies',label:'Separate copies…',detail:'Give an AI its own branch and folder, then bring its work in',group:'AI',icon:'copies',disabled:noProject,run:()=>copies.show()},
-  {id:'usage',label:'AI usage and limits',detail:'What each subscription has used, and when it resets',group:'AI',icon:'usage',run:()=>usage.show()},
+  {id:'usage',label:'AI usage and limits',detail:'What each subscription has used, and when it resets',group:'AI',icon:'usage',run:()=>usageOverview.show()},
   {id:'awake',label:`Keep the PC awake while an AI works: ${staysAwake()?'on':'off'}`,detail:'Not when you close the lid or choose Sleep. The screen may turn off',group:'AI',icon:'awake',run:()=>{localStorage.setItem(AWAKE,staysAwake()?'off':'on');keepAwake();notice(staysAwake()?'TX asks Windows not to go to sleep by itself while an AI works in this window.':'Windows may go to sleep while an AI works.');}},
   {id:'terminal-find',label:'Find in terminal',detail:'Ctrl+F in a terminal',group:'Terminal',icon:'find',disabled:terminals.active()?.find?false:'Open a terminal first.',run:()=>terminals.active()?.find?.()},
   {id:'notify',label:`Windows notifications: ${notifies()?'on':'off'}`,detail:'When an AI finishes or needs you',group:'AI',icon:'notify',run:()=>{localStorage.setItem(NOTIFY,notifies()?'off':'on');notice(notifies()?'TX will notify you when an AI finishes or needs you.':'TX will not send Windows notifications.');}},
@@ -1553,6 +1715,7 @@ function commands():Command[]{
   {id:'view-one',label:terminals.active()?.chat?.view()==='chat'?'Show this AI as a terminal':'Show this AI as a chat',group:'AI',icon:'terminal',disabled:!terminals.active()?.chat?'Select Claude or Codex first.':terminals.active()!.chat!.swap.hidden?'Projects in WSL stay a terminal.':false,run:()=>terminals.active()?.chat?.swap.click()},
   ...(['chat','terminal'] as const).map(v=>({id:'view-all-'+v,label:`Show all AIs as a ${v}`,detail:'Also those you open later',group:'AI',icon:'terminal' as const,run:()=>showAllAs(v)})),
   {id:'zoom',label:'Zoom the active terminal',group:'Terminal',icon:'zoom',keys:'F6',run:zoomTerminal},
+  {id:'watch-all',label:'Watch all AIs on one screen',detail:'A card for each, click one to open it',group:'Terminal',icon:'monitor',run:click('watch-terminal')},
   {id:'grid',label:'Arrange terminals in a grid',group:'Terminal',icon:'grid',run:click('grid-terminal')},
   {id:'maximize',label:'Maximize or restore the terminal area',group:'Terminal',icon:'expand',run:click('maximize-terminals')},
   ...(['bottom','left','right'] as const).filter(p=>layout.panel().position!==p).map(p=>({id:'panel-'+p,label:`Move the terminal panel to the ${p}`,group:'Terminal',icon:'panel' as const,run:()=>placePanel(p)})),
@@ -1560,9 +1723,13 @@ function commands():Command[]{
   {id:'checkpoint',label:'Save a checkpoint now',detail:'See later what changed, and take files back',group:'Code',icon:'history',disabled:noProject,run:()=>sinceView.take()},
   {id:'checkpoints-auto',label:`Automatic checkpoints: ${sinceView.auto()?'on':'off'}`,detail:'Before each thing you ask an AI',group:'Code',icon:'history',run:()=>sinceView.toggleAuto()},
   {id:'review',label:'Review changes',detail:latestChanges.length?`${latestChanges.length} changed files`:'',group:'Code',icon:'git',keys:'F7',disabled:noProject,run:reviewChanges},
+  {id:'git',label:'Git: commit, send, history…',detail:'Pull, push, branches, stashes and tags',group:'Code',icon:'git',disabled:noProject,run:()=>git.show()},
+  {id:'propose-change',label:'Propose this change on GitHub',detail:'Shows the title, the text, the account and whether the repository is private. Nothing goes out until you click. TX never merges.',group:'Code',icon:'git',disabled:noProject,run:()=>pullRequests.show()},
+  {id:'line-note',label:'Comment on this line of the change',detail:'Tell an AI what is wrong at one place',group:'Code',icon:'send',disabled:editor?.noteLines()?false:'Open a change first (F7)',run:()=>addNote()},
   {id:'site',label:site.shown()?'Close the site preview':'Site preview beside the code',detail:'See your development server and send parts of it to an AI',group:'Code',icon:'window',disabled:noProject,run:()=>site.toggle()},
   {id:'file',label:'Go to file…',group:'Code',icon:'findFile',keys:'Ctrl P',disabled:noProject,run:()=>quickOpen()},
   {id:'search',label:'Search in project…',group:'Code',icon:'search',keys:'Ctrl Shift F',disabled:noProject,run:openSearch},
+  {id:'search-all',label:'Search everything',detail:'Conversations, tasks, messages and saved Reading',group:'Code',icon:'history',disabled:noProject,run:()=>searchAll.show()},
   {id:'save',label:'Save file',group:'Code',icon:'save',keys:'Ctrl S',disabled:off('save-file','Nothing to save'),run:()=>saveFile()},
   {id:'vim',label:'Toggle Vim keybindings',group:'Code',icon:'vim',run:click('vim-mode')},
   {id:'new-project',label:'New project…',detail:'With Git and a shared brief for your AIs',group:'Projects',icon:'newProject',run:startNewProject},
@@ -1576,6 +1743,152 @@ function commands():Command[]{
  return list;
 }
 const palette=createPalette(commands,notice);
+/** Everything an AI can ask TX for: the command list, and settings with a value. */
+function actions():Action[]{
+ const list=fromCommands(commands).filter(a=>a.id!=='vim'),now=appSettings.get(),ais=aiSessions(),named=new Map(ais.map(t=>[`${t.displayName??t.profile.label} (${t.id})`,t.id])),accounts=new Map(accountProfiles.filter(p=>p.accountId&&isAiCommand(p.command)).map(p=>[p.label,p]));
+ const keep=async(next:Parameters<typeof appSettings.change>[0])=>{await appSettings.change(next);};
+ list.push(
+  {id:'setting-vim',label:'Vim keys in the editor',level:'now',args:{on:{type:'boolean',required:true}},value:!!now.editor?.vimMode,effect:g=>g.on?'On':'Off',run:g=>appSettings.setVimMode(g.on===true),undo:g=>appSettings.setVimMode(g.on!==true)},
+  {id:'setting-updates',label:'Look for TX updates by itself',level:'confirm',args:{on:{type:'boolean',required:true}},value:now.updates?.enabled!==false,effect:g=>g.on?'Switch on':'Switch off',run:g=>keep(v=>({...v,updates:{enabled:g.on===true}}))},
+  {id:'setting-terminals',label:'How many terminals can be open',level:'confirm',args:{number:{type:'number',required:true,max:8}},value:now.terminal.maxSessions,effect:g=>`${now.terminal.maxSessions} now, then ${g.number}`,run:g=>{const n=Number(g.number);if(!Number.isInteger(n)||n<1)throw Error('Choose a whole number from 1 to 8.');return keep(v=>({...v,terminal:{...v.terminal,maxSessions:n}}));}},
+  {id:'show-ais-as',label:'Show all AIs as a chat or a terminal',level:'now',args:{view:{type:'choice',choices:['chat','terminal'],required:true}},run:g=>showAllAs(g.view as 'chat'|'terminal')},
+  {id:'fresh-when-full',label:'When a Claude chat is nearly full',level:'confirm',args:{mode:{type:'choice',choices:['off','ask','auto'],required:true}},value:fresh.mode(),effect:g=>({off:'Do nothing',ask:'Offer a fresh session','auto':'Go on in a fresh session by itself, which uses your plan without asking'})[String(g.mode)]??'',run:g=>{for(let i=0;i<3&&fresh.mode()!==g.mode;i++)fresh.next();}});
+ const whole=(value:unknown,min:number,max:number,what:string)=>{const n=Number(value);if(!Number.isInteger(n)||n<min||n>max)throw Error(`Choose a whole number from ${min} to ${max} for ${what}.`);return n;};
+ list.push(
+  {id:'setting',label:'Change a harmless setting',detail:'Vim keys, scrollback, or whether new AIs open as a chat or a terminal.',level:'now',args:{name:{type:'choice',choices:['vim','scrollback','view'],required:true},on:{type:'boolean'},number:{type:'number',max:50000},view:{type:'choice',choices:['chat','terminal']}},
+   run:async g=>{
+    if(g.name==='vim'){if(typeof g.on!=='boolean')throw Error('Say whether Vim keys are on.');await appSettings.setVimMode(g.on);return g.on?'Vim keys are on.':'Vim keys are off.';}
+    if(g.name==='scrollback'){const n=whole(g.number,0,50000,'scrollback');await keep(v=>({...v,terminal:{...v.terminal,scrollback:n}}));return `Scrollback is ${n} lines.`;}
+    if(g.name==='view'){if(g.view!=='chat'&&g.view!=='terminal')throw Error('Choose chat or terminal.');showAllAs(g.view);return `New AIs open as a ${g.view}.`;}
+    throw Error('That setting is not one an AI changes at once.');
+   },
+   undo:async g=>{
+    if(g.name==='vim')await appSettings.setVimMode(g.on!==true);
+    else if(g.name==='scrollback')await keep(v=>({...v,terminal:{...v.terminal,scrollback:now.terminal.scrollback}}));
+    else if(g.name==='view')showAllAs(g.view==='chat'?'terminal':'chat');
+   }},
+  {id:'setting-careful',label:'Look for TX updates and other settings that need a click',detail:'Updates, how many terminals can be open, and the language server.',level:'confirm',args:{name:{type:'choice',choices:['updates','terminals','language'],required:true},on:{type:'boolean'},number:{type:'number',max:8}},
+   effect:g=>g.name==='updates'?`Look for TX updates: ${g.on?'on':'off'}`:g.name==='terminals'?`At most ${g.number} terminals`:`Language server: ${g.on?'on':'off'}`,
+   run:async g=>{
+    if(g.name==='updates'){if(typeof g.on!=='boolean')throw Error('Say whether TX looks for updates.');const on=g.on;await keep(v=>({...v,updates:{enabled:on}}));return g.on?'TX looks for updates by itself.':'TX does not look for updates by itself.';}
+    if(g.name==='terminals'){const n=whole(g.number,1,8,'terminals');await keep(v=>({...v,terminal:{...v.terminal,maxSessions:n}}));return `At most ${n} terminals can be open.`;}
+    if(g.name==='language'){if(typeof g.on!=='boolean')throw Error('Say whether the language server is on.');const on=g.on;await keep(v=>({...v,language:{...v.language,enabled:on}}));return g.on?'The language server is on.':'The language server is off.';}
+    throw Error('That setting needs a different action.');
+   }},
+  {id:'view',label:'Change the layout or a view',detail:'Files, terminal panel, maximize, grid, zoom, and recording mode.',level:'now',args:{what:{type:'choice',choices:['sidebar','files','terminal','panel','maximize','align','grid','zoom','watch','recording','all-ais'],required:true},on:{type:'boolean'},side:{type:'choice',choices:['left','right','bottom']},align:{type:'choice',choices:['center','justify']},view:{type:'choice',choices:['chat','terminal']}},
+   run:g=>{
+    if(g.what==='sidebar'){const on=g.on!==false;layout.toggleSidebar(on);return on?'The files are shown.':'The files are hidden.';}
+    if(g.what==='files'){if(g.side!=='left'&&g.side!=='right')throw Error('Choose left or right.');layout.moveSidebar(g.side);return `The files are on the ${g.side}.`;}
+    if(g.what==='terminal'){const on=g.on!==false;layout.toggleTerminal(on);return on?'The terminal panel is shown.':'The terminal panel is hidden.';}
+    if(g.what==='panel'){if(g.side!=='left'&&g.side!=='right'&&g.side!=='bottom')throw Error('Choose left, right, or bottom.');placePanel(g.side);return `The terminal panel is on the ${g.side}.`;}
+    if(g.what==='maximize'){const on=layout.toggleTerminalMaximized(typeof g.on==='boolean'?g.on:undefined);return on?'The terminal area is maximized.':'The terminal area is restored.';}
+    if(g.what==='align'){if(g.align!=='center'&&g.align!=='justify')throw Error('Choose center or justify.');layout.alignPanel(g.align);return `The terminal panel is aligned to ${g.align}.`;}
+    if(g.what==='grid'){$('grid-terminal').click();return 'The terminals are in a grid.';}
+    if(g.what==='zoom'){zoomTerminal();return 'The active terminal is zoomed.';}
+    if(g.what==='watch'){$('watch-terminal').click();return 'Every AI is on one screen.';}
+    if(g.what==='recording'){if(typeof g.on!=='boolean')throw Error('Say whether recording mode is on.');recording.set(g.on);return g.on?'Recording mode is on.':'Recording mode is off.';}
+    if(g.what==='all-ais'){if(g.view!=='chat'&&g.view!=='terminal')throw Error('Choose chat or terminal.');showAllAs(g.view);return `All AIs are shown as a ${g.view}.`;}
+    throw Error('That view is not offered.');
+   }});
+ const scheduled=accountProfiles.filter(p=>p.accountId&&isAiCommand(p.command));
+ if(scheduled.length)list.push({id:'schedule',label:'Change a scheduled task',detail:'Add, run, turn on or off, or remove a task. A task can start at a time, when TX starts, when a GitHub build fails, or when a usage limit resets.',level:'confirm',args:{do:{type:'choice',choices:['add','run','switch','remove'],required:true},title:{type:'string',max:120},prompt:{type:'string',max:2000},account:{type:'choice',choices:scheduled.map(p=>p.label)},when:{type:'choice',choices:['days','once','start','build','limit']},time:{type:'string',max:5},days:{type:'string',max:20},date:{type:'string',max:10},id:{type:'number',max:100000},on:{type:'boolean'}},
+  effect:g=>g.do==='add'?`Add ${g.title||'a task'}${g.when==='build'?', when a GitHub build fails':g.when==='limit'?', when a usage limit resets':''}`:`${g.do} task ${g.id??''}`,
+  run:async g=>{
+   const stamp=()=>{const d=new Date(),two=(n:number)=>String(n).padStart(2,'0');return `${d.getFullYear()}-${two(d.getMonth()+1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`;};
+   const call=async(given:object)=>{await invoke('asks',{project:root,given});await asks.refresh();};
+   if(g.do==='add'){
+    const person=scheduled.find(p=>p.label===g.account);if(!person?.accountId)throw Error('Choose an AI account.');
+    const title=String(g.title??'').trim(),prompt=String(g.prompt??'').trim();if(!title||!prompt)throw Error('Give the task a name and what the AI should look at.');
+    const when=String(g.when||'days'),days=when==='days'?String(g.days||'1,2,3,4,5').split(',').map(Number).filter(n=>n>=0&&n<=6):[];
+    await call({action:'plan',id:0,event:when==='build'||when==='limit'?when:'',at_start:when==='start',kind:'',people:'',title,prompt,accountIds:[person.accountId],time:String(g.time||'09:00'),days,date:when==='once'?String(g.date||''):'',now:stamp()});
+    return when==='build'?`Scheduled task ${title} starts when a GitHub build fails.`:when==='limit'?`Scheduled task ${title} starts when the usage limit resets.`:`Scheduled task ${title} is saved.`;
+   }
+   await asks.refresh();
+   const task=asks.saved().find(p=>p.id===Number(g.id));if(!task)throw Error('That scheduled task is not there.');
+   if(g.do==='run'){await call({action:'now',id:task.id,rev:task.rev,slot:stamp(),accountIds:[task.account]});return `Scheduled task ${task.title} is running now.`;}
+   if(g.do==='switch'){if(typeof g.on!=='boolean')throw Error('Say whether the task is on.');await call({action:'switch',id:task.id,on:g.on,now:stamp()});return g.on?`Scheduled task ${task.title} is on.`:`Scheduled task ${task.title} is off.`;}
+   if(g.do==='remove'){await call({action:'unplan',id:task.id});return `Scheduled task ${task.title} is removed.`;}
+   throw Error('Choose add, run, switch, or remove.');
+  }});
+ const rivals=accountProfiles.filter(p=>p.accountId&&isAiCommand(p.command));
+ list.push(
+  {id:'board',label:'Change the team board',detail:'Set the goal, add a task, give it to an AI, move it, or remove it.',level:'confirm',args:{do:{type:'choice',choices:['goal','add','assign','state','remove'],required:true},text:{type:'string',max:1000},id:{type:'number',max:100000},state:{type:'choice',choices:['todo','doing','blocked','done']},ai:{type:'choice',choices:[...named.keys()]}},
+   effect:g=>g.do==='add'?`Add ${g.text}`:g.do==='goal'?`Goal: ${g.text}`:g.do==='assign'?`Give task ${g.id??''} to ${g.ai??'an AI'}`:`${g.do} task ${g.id??''}`,
+   run:async g=>{
+    const call=async(given:object)=>{await invoke('terminal_board',{project:root,given});await board.refresh();};
+    if(g.do==='goal'){const text=String(g.text??'').trim();if(!text)throw Error('Write the goal.');await call({action:'goal',text});return 'The goal of the team board is saved.';}
+    if(g.do==='add'){const text=String(g.text??'').trim();if(!text)throw Error('Name the task.');await call({action:'add',text});return `Task ${text} is on the team board.`;}
+    const view=await invoke<{tasks:{id:number;rev:number;title:string}[]}>('terminal_board',{project:root,given:{}});
+    const task=view?.tasks?.find(t=>t.id===Number(g.id));if(!task)throw Error('That task is not on the board.');
+    if(g.do==='assign'){const session=named.get(String(g.ai));if(session===undefined)throw Error('Choose an AI that is open.');await call({action:'assign',id:task.id,rev:task.rev,session});return `Task ${task.title} is with ${String(g.ai).replace(/ \(\d+\)$/,'')}.`;}
+    if(g.do==='state'){if(!g.state)throw Error('Choose the column.');await call({action:'state',id:task.id,rev:task.rev,state:g.state});return `Task ${task.title} is ${g.state}.`;}
+    if(g.do==='remove'){await call({action:'remove',id:task.id});return `Task ${task.title} is removed.`;}
+    throw Error('Choose goal, add, state, or remove.');
+   }},
+  {id:'undo-do',label:'Undo a prompt',detail:'Puts back the files that changed during one prompt.',level:'confirm',args:{point:{type:'string',required:true,max:80}},
+   effect:g=>`Put back the files from ${g.point}`,
+   run:async g=>{
+    const preview=await invoke<{previewId:string;files:{path:string;eligible:boolean}[]}>('prompt_undo',{given:{action:'preview',pointId:g.point}});
+    const paths=(preview.files??[]).filter(f=>f.eligible).map(f=>f.path);if(!paths.length)throw Error('No file from that prompt can be put back.');
+    const result=await invoke<{restored?:string[]}>('prompt_undo',{given:{action:'apply',previewId:preview.previewId,paths,confirmed:true}});
+    const n=result.restored?.length??paths.length;return `${n} ${n===1?'file':'files'} put back.`;
+   }},
+  {id:'find',label:'Search in the project',level:'now',args:{query:{type:'string',required:true,max:200},where:{type:'choice',choices:['project','everything']}},
+   run:async g=>{
+    const query=String(g.query??'').trim();if(!query)throw Error('Write what to search for.');
+    if(g.where==='everything'){searchAll.show();const input=document.querySelector<HTMLInputElement>('#search-all-input');if(!input)throw Error('Search everything did not open.');input.value=query;input.form?.requestSubmit();return `Search everything is looking for ${query}.`;}
+    openSearch();$<HTMLInputElement>('search-input').value=query;$('search-status').textContent='Searching…';
+    const data=await invoke<{matches?:{path:string;line:number;column:number;text:string}[];truncated?:boolean}|null>('search_workspace',{query,workspaceRoot:root});
+    const matches=data?.matches??[];$('search-results').replaceChildren();
+    for(const result of matches){const row=fileButton(`${result.path}:${result.line}  ${result.text}`,'',()=>{$<HTMLDialogElement>('search-dialog').close();void showFile(result.path,false).then(()=>{if(editor?.snapshot()?.path===result.path)editor.goTo(result.line,result.column);});});$('search-results').append(row);}
+    $('search-status').textContent=matches.length?`${matches.length} matches${data?.truncated?' · results limited':''}`:'No matches';
+    return matches.length?`${matches.length} ${matches.length===1?'match':'matches'} for ${query}.`:`No matches for ${query}.`;
+   }},
+  {id:'look',label:'Open a view',level:'now',args:{what:{type:'choice',choices:['git','reading','search','board','challenge','undo','plans'],required:true}},
+   run:async g=>{
+    if(g.what==='git'){git.show();return 'Git is open.';}
+    if(g.what==='reading'){await reader.show();return 'Reading is open.';}
+    if(g.what==='search'){searchAll.show();return 'Search everything is open.';}
+    if(g.what==='board'){board.show();return 'The team board is open.';}
+    if(g.what==='challenge'){challenge.show();return 'Challenge is open.';}
+    if(g.what==='undo'){undo.show();return 'Undo is open.';}
+    if(g.what==='plans'){await asks.plans();return 'Scheduled tasks are open.';}
+    throw Error('Choose a view.');
+   }},
+  {id:'sharing',label:'Show phone or PC sharing',detail:'Opens the window. It does not switch sharing on.',level:'now',args:{what:{type:'choice',choices:['phone','pc'],required:true}},
+   run:async g=>{
+    if(g.what==='phone'){await remote.show();return remote.on()?'Phone sharing is shown. It was already on.':'Phone sharing is shown. It was not switched on.';}
+    machines.show();return machines.on()?'PC sharing is shown. It was already on.':'PC sharing is shown. It was not switched on.';
+   }});
+ if(rivals.length)list.push({id:'challenge-do',label:'Start or stop a Challenge',detail:'Another AI tries to break the change, or only reviews it. This uses that account.',level:'confirm',args:{do:{type:'choice',choices:['start','stop'],required:true},review:{type:'boolean'},goal:{type:'string',max:4000},account:{type:'choice',choices:rivals.map(p=>p.label)},command:{type:'string',max:300},check:{type:'string',max:300}},
+  effect:g=>g.do==='stop'?'Stop the Challenge':g.review?`Review: ${g.goal||'this change'}`:`Challenge: ${g.goal||'this change'}`,
+  run:async g=>{
+   if(g.do==='stop'){await invoke('challenge',{given:{action:'stop',workspaceRoot:root}});return 'The Challenge is stopped.';}
+   const person=rivals.find(p=>p.label===g.account);if(!person?.accountId)throw Error('Choose the AI that challenges.');
+   const review=g.review===true,command=String(g.command??'').trim();if(!review&&!command)throw Error('Say how this project runs one test file.');
+   await invoke('challenge',{given:{action:'start',review,accountId:person.accountId,builder:'',goal:String(g.goal??'').trim(),command,check:String(g.check??'').trim(),workspaceRoot:root}});
+   return review?'The review is started.':'The Challenge is started.';
+  }});
+ if(named.size)list.push(
+  {id:'continue-conversation',label:'Continue this conversation',detail:'Reopens the saved conversation with its original account.',level:'confirm',args:{source:{type:'number',required:true,max:100000}},
+   effect:g=>`Continue conversation ${g.source}`,
+   run:async g=>{if(!continuity)throw Error('TX cannot continue a conversation yet.');const ok=await continuity.resumeConversation({source:Number(g.source)});if(!ok)throw Error('That conversation was not continued.');return 'The conversation is continued.';}},
+  {id:'limit-handover',label:'Hand work over at a usage limit',detail:'Stops the AI that reached its limit and gives the work to another AI that has room.',level:'confirm',args:{ai:{type:'choice',choices:[...named.keys()],required:true}},
+   effect:g=>`Hand over the work of ${g.ai}`,
+   run:async g=>{const id=named.get(String(g.ai));if(id===undefined)throw Error('That AI is closed.');if(!continuity)throw Error('TX cannot hand the work over yet.');await continuity.continueFrom(id);const source=terminals.sessions().find(t=>t.id===id);if(source?.running)throw Error('The hand-over did not finish. The user can choose another AI.');return 'The old AI stopped and the work went to another AI.';}});
+ list.push(...sharedSetup.actions());
+ if(accounts.size)list.push({id:'permission-mode',label:'May an AI work without asking?',detail:'For new terminals of this account. Open ones keep their mode.',level:'confirm',args:{account:{type:'choice',choices:[...accounts.keys()],required:true},mode:{type:'choice',choices:['asks first','without asking'],required:true}},
+  effect:g=>g.mode==='without asking'?`${g.account} edits files and runs commands WITHOUT asking you`:`${g.account} asks you before it edits or runs something`,
+  run:async g=>{const wanted=accounts.get(String(g.account))?.accountId,data=await invoke<{revision:number;accounts:({id:string}&Record<string,unknown>)[]}>('agent_accounts_list'),old=data.accounts.find(a=>a.id===wanted);if(!old)throw Error('That account is not there any more.');
+   const {id,name,provider,model,authMode,endpoint,envKey,configDir,runtime}=old;await invoke('agent_accounts_save',{account:{id,name,provider,model,authMode,endpoint,envKey,configDir,runtime,permissions:g.mode==='without asking'?'bypass':'normal'},revision:data.revision});await loadAccountProfiles();return'Counts for terminals opened from now on.';}});
+ list.push({id:'propose-rule',label:'Propose a rule no AI may break',detail:'The user decides. An AI may not remove or weaken a rule.',level:'confirm',args:{kind:{type:'choice',choices:['file','command'],required:true},text:{type:'string',required:true}},effect:g=>`Propose that no AI may ${g.kind==='file'?'change':'run'} ${String(g.text)}`,run:async g=>{await invoke('file_guard',{project:root,given:{action:'propose',kind:g.kind,text:g.text}});return 'Proposed. You decide whether it becomes a rule.';}});
+ if(named.size)list.push({id:'stop-ai',label:'Stop an AI',detail:'Its terminal ends. What it was doing is not finished.',level:'confirm',args:{ai:{type:'choice',choices:[...named.keys()],required:true}},effect:g=>`Stop ${String(g.ai).replace(/ \(\d+\)$/,'')}`,run:g=>{const id=named.get(String(g.ai));if(id===undefined)throw Error('That AI is closed.');return terminals.stopForSwitch(id);}});
+ return list;
+}
+const control=createControl({project:()=>root,open:()=>!switching&&!closing&&aiSessions().some(t=>t.running&&!t.profile.login),actions,notice,
+ toast:(text,undo)=>toasts.show({text,tone:'done',...(undo?{action:{label:'Undo',run:undo}}:{})}),
+ attention:text=>{if(desktop&&notifies()&&(away||!document.hasFocus()))void invoke('notify_user',{title:`TX needs you · ${projectName(root)}`,body:text}).catch(()=>{});}});
+void control;
 $('command-palette').addEventListener('toggle',()=>{if(($('command-palette') as HTMLDialogElement).open)void readAutostart().then(()=>{for(const el of document.querySelectorAll<HTMLElement>('.palette-text'))if(el.textContent?.startsWith('Start TX with Windows:')){el.textContent=startLabel();const detail=el.parentElement?.querySelector('small');if(detail)detail.textContent=autostart?.other??'Open your last workspace when Windows starts';}});});
 $('command-palette').addEventListener('close',()=>{queueMicrotask(()=>setTimeout(()=>{pendingText='';}));});
 function zoomTerminal(){if(!terminals.count()){notice('No terminal is open.');return;}layout.toggleTerminal(true);if(terminals.count()===1)$('maximize-terminals').click();else terminals.zoom();}
@@ -1587,9 +1900,10 @@ $('new-project').onclick=$('welcome-new').onclick=startNewProject;
 $('new-window').onclick=()=>void newWindow();$('close-project').onclick=()=>void closeProject();
 $('open-recent').onclick=$('workspace-name').onclick=$('status-project').onclick=()=>palette.open('Projects');$('status-branch').onclick=reviewChanges;
 function renderWelcome(){
- if(root||recentProjects().length||Object.keys(localStorage).some(k=>k.startsWith('ax.session.v1:'))){localStorage.setItem('tx.project.opened','yes');$('welcome-easy-setup')?.remove();}
- $('welcome-open').textContent=root?'Go to File…':'Open a workspace';$('welcome-launch').hidden=!root;$('welcome-new').hidden=!!root;setup?.paint();
- $('welcome-text').textContent=root?'Launch your AIs, or pick a file from the explorer.':'Your AI terminals and your code, side by side.';
+ if(root||recentProjects().length||Object.keys(localStorage).some(k=>k.startsWith('ax.session.v1:'))){localStorage.setItem('tx.project.opened','yes');$('welcome-easy-setup')?.remove();$('welcome-open').classList.add('primary');}
+ $('welcome-open').textContent=root?'Go to File…':'Open a project';$('welcome-launch').hidden=!root;$('welcome-new').hidden=!!root;setup?.paint();
+ $('welcome-text').textContent=root?'Open an AI, or pick a file from the list.':$('welcome-easy-setup')?'Your AIs and your files, side by side. Set up Claude or Codex to begin.':'Your AIs and your files, side by side. Open a project to begin.';
+ const shortcuts=document.querySelector<HTMLElement>('#welcome .shortcuts');if(shortcuts)shortcuts.hidden=!!$('welcome-easy-setup');
  const host=$('welcome-recent');host.replaceChildren();const items=recentProjects().filter(p=>p.path!==root).slice(0,5);host.hidden=!items.length;if(!items.length)return;
  const heading=document.createElement('h2');heading.textContent='Recent projects';host.append(heading);
  for(const p of items){const b=document.createElement('button');b.className='recent-project';const name=document.createElement('strong'),place=document.createElement('span');name.textContent=projectName(p.path);place.textContent=projectPlace(p.path);b.append(uiIcon('folder'),name,place);b.onclick=()=>void chooseWorkspace(p.path);host.append(b);}
@@ -1597,7 +1911,8 @@ function renderWelcome(){
 if(desktop&&!localStorage.getItem('tx.project.opened')&&!root&&!recentProjects().length&&!Object.keys(localStorage).some(k=>k.startsWith('ax.session.v1:'))){
  // Somebody new sees conversations. Who knows TX keeps the terminals.
  if(!hasView())setAllViews('chat');
- const b=document.createElement('button');b.id='welcome-easy-setup';b.textContent='Set up Claude or Codex';b.onclick=startEasySetup;$('welcome-new').after(b);
+ const b=document.createElement('button');b.id='welcome-easy-setup';b.textContent='Set up Claude or Codex';b.className='primary';b.onclick=startEasySetup;$('welcome-open').classList.remove('primary');$('welcome-open').before(b);
+ const shortcuts=document.querySelector<HTMLElement>('#welcome .shortcuts');if(shortcuts)shortcuts.hidden=true;
 }
 const clock=()=>{const now=new Date();$('status-clock').textContent=now.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',hour12:false});setTimeout(clock,60000-now.getSeconds()*1000);};clock();
 setInterval(paintAiStatus,1000);setInterval(()=>secrets.sweep(),3600_000);showProject();renderWelcome();buttons();talk.paint();challenge.paint();

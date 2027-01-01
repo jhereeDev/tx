@@ -1,0 +1,133 @@
+//! Plain messages for the task window. The original detail stays in local diagnostics.
+pub const FALLBACK:&str="TX could not finish this check; try again.";
+pub const MESSAGES:&[(&str,&str)]=&[
+    ("This copy is missing or no longer belongs to this project; the check stopped.","This copy is missing or no longer belongs to this project; the check stopped."),
+    ("TX can test the work you brought into this project.","TX can test the work you brought into this project."),
+    ("Running the original copy test first","Running the original copy test first."),
+    ("The original copy test passes here","The original copy test passes here."),
+    ("The copy test could not prove a failure","The copy test could not prove a failure."),
+    ("The copy test did not fail twice","The copy test did not fail twice."),
+    ("The copy test uses different commands; review the project test settings","The copy test uses different commands; review the project test settings."),
+    ("The test failed; reopen the AI for this work to fix it","The test failed; reopen the AI for this work to fix it."),
+
+    ("Wait for the current check before bringing this work in","Wait for the current check before bringing this work in."),
+    ("The original copy test is no longer available","TX cannot find the original copy test; run a new check."),
+    ("Checks this project and its TX copies using the same accounts, commands and shared limits.","Checks this project and its TX copies using the same accounts, commands and shared limits."),
+    ("This copy is no longer available","This copy is no longer available; reopen it before testing."),
+    ("No approved challenger is available","Choose an AI account for these checks first."),
+    ("All approved AIs have reached their subscription limits","All selected AIs have reached their limits; try again after they reset."),
+    ("Project changed before the fix could start","The files changed before the fix could start; try again when the work is finished."),
+    ("Project files changed while TX was checking them","The files are still changing; TX will try again when the work is finished."),
+    ("Grok may still be working. Test anyway?","Grok may still be working. Test anyway?"),
+    ("The test found a problem; let the other AI finish before starting a fix.","The test found a problem; let the other AI finish before starting a fix."),
+    ("Task storage must be outside project","TX cannot save these tasks here; reopen the project."),
+    ("Task record is damaged; it was not replaced","TX could not read the saved tasks and kept them unchanged."),
+    ("Task no longer exists","This task was removed; refresh the list."),
+    ("Task stopped","This check was stopped."),
+    ("Stopped","This check was stopped."),
+    ("Uses subscriptions and runs these commands on this PC","These checks use your AI subscriptions and run tests on this PC."),
+    ("Automatic repairs require an available builder and AIs can talk","To fix problems automatically, keep the AI open and turn on AIs can talk."),
+    ("A task is already running in this project","TX is already checking this project; wait for it to finish."),
+    ("Approve project automation first","Turn on automatic checks for this project first."),
+    ("Automatic mode is off","Automatic checks are off for this project."),
+    ("Task missing","This task is no longer available; refresh the list."),
+    ("Task completion or scope is not confirmed","TX cannot yet tell whether this work is finished."),
+    ("The user-rooted task group is not complete","TX is waiting for all parts of your request to finish."),
+    ("This task requires a deliberate start","Start this check yourself when you are ready."),
+    ("This task revision was already reserved","TX has already checked these changes."),
+    ("Local calendar day unavailable","TX cannot read this PC's date; check the clock and try again."),
+    ("Daily reservation limit reached (PC local calendar day)","Today's limit of automatic checks has been reached."),
+    ("No pre-turn scope was observed","TX did not see these files before the AI started; start the check yourself."),
+    ("Lead assignment captured, but its original user request is not correlated","TX can see the assigned work but cannot find your original request."),
+    ("Waiting for delivery and the assigned builder's correlated completion","TX is waiting for the assigned AI to receive and finish this work."),
+    ("Task limit must be 60–7200 seconds","Choose a time limit from 1 to 120 minutes."),
+    ("Previous worker ended; resume requires your action","The last check was interrupted; start it again when you are ready."),
+    ("Mode required","Choose whether checks start automatically or when you ask."),
+    ("Invalid mode","Choose whether checks start automatically or when you ask."),
+    ("Approve the current account, commands and limits proposal","Review the accounts, tests and limits before turning this on."),
+    ("Stop the running task before changing policy","Stop the current check before changing these settings."),
+    ("Stopped by you","You stopped this check."),
+    ("Task ID required","Select a task first."),
+    ("Task changed; refresh this task first","This task changed; refresh it before trying again."),
+    ("Correction must contain 1–32768 bytes","Write a short correction before saving it."),
+    ("A task runs in another window","Another window is checking this project; wait for it to finish."),
+    ("Wait for every owned builder in this folder to finish","Wait for every AI working in this folder to finish."),
+    ("Task changed; refresh first","This task changed; refresh it before trying again."),
+    ("Unknown task action","TX did not understand that action; refresh and try again."),
+    ("Worker lease missing","Another window may be checking this project; try again shortly."),
+    ("No project policy","Turn on automatic checks for this project first."),
+    ("Project window closed","This check stopped because the project window closed."),
+    ("Subscription usage limit reached","This AI has reached its subscription limit; wait for it to reset."),
+    ("Original builder conversation is no longer available","The AI chat for this work is no longer open."),
+    ("Builder turn is unavailable","TX cannot read the AI's latest work."),
+    ("Builder has another user request; automatic repair paused","The AI has a new request, so TX stopped the automatic fix."),
+    ("Builder has not finished its current turn","TX is waiting for the AI to finish its current work."),
+    ("A builder left the sealed batch","An AI working on this change closed, so TX stopped the check."),
+    ("A batch builder has no confirmed turn","TX cannot tell whether every AI has finished."),
+    ("New or unfinished builder work invalidated the sealed batch","An AI started new work here, so TX stopped this check."),
+    ("Another builder joined the folder after sealing","Another AI started working here, so TX stopped this check."),
+    ("Repair builder is in another window; this worker cannot reliably stop its CLI","The AI that can fix this is in another window; start the fix there."),
+    ("Original builder is no longer available","The AI that made this change is no longer open."),
+    ("Builder conversation changed before repair","The AI changed chats before the fix could start."),
+    ("Stopped during repair","TX stopped the automatic fix."),
+    ("Repair delivery was not confirmed or another user request replaced it; it will not be sent again","TX could not confirm that the AI received the fix request and will not send it twice."),
+    ("Builder closed during repair","The AI closed before TX could check the fix."),
+    ("Builder conversation changed during repair","The AI changed chats before TX could check the fix."),
+    ("User gave the builder another task; automatic repair paused","The AI has a new request, so TX stopped the automatic fix."),
+    ("Project path is not Unicode","TX cannot read this folder's name; open it from a different location."),
+    ("Project changed after this task was reserved","These files changed before testing began; start a new check."),
+    ("No approved independent challenger is available","Choose another AI account to check this work."),
+    ("Hypothesis lock failed","TX could not prepare this check; try again."),
+    ("No reproduced defect in this attack; this is not a safety guarantee","This check found no problem, but other problems may remain."),
+    ("Challenge did not produce usable proof","TX could not confirm a problem with a test."),
+    ("Proof attempt budget ended; untried entries remain","The approved AI prompts are used up; some possible problems were not tried."),
+    ("The approved prompts are used up; a reproduced defect remains","The approved AI prompts are used up and a proven problem remains."),
+    ("The proven defects are fixed. The approved prompts are used up, so TX did not look for new ones.","The proven problems are fixed. The approved AI prompts are used up, so TX did not look for new ones."),
+    ("A defect that was proven earlier remains","A problem that was proven earlier remains."),
+    ("Running a proven test again","Running a proven test again."),
+    ("Stopped; completed proof was kept","This check was stopped; what was proven is kept."),
+    ("The reading step did not return strict candidate JSON. No proof was started.","The AI's list of possible problems could not be read, so nothing was tested; try again."),
+    ("The reading step returned more than eight candidates. No proof was started.","The AI's list of possible problems was too long, so nothing was tested; try again."),
+    ("Reading response exceeds 64 KB.","The AI's list of possible problems was too long, so nothing was tested; try again."),
+    ("A reading candidate points outside the reviewed change.","The AI named a file outside this change, so nothing was tested; try again."),
+    ("A reading candidate has invalid or oversized fields.","The AI's list of possible problems could not be read, so nothing was tested; try again."),
+    ("Repair round limit reached; the reproduced defect remains","The fix limit was reached and the test still fails."),
+    ("Waiting for the original builder's matched repair turn","Waiting for the AI to finish its fix."),
+    ("Rerunning the preserved proof","Running the same test again to check the fix."),
+    ("No AI needed","This test does not need an AI."),
+    ("The preserved proof passes; bounded reattack follows","The original test now passes; TX will check for another problem within your limit."),
+    ("Session directory unavailable","TX cannot find this AI's saved chat."),
+    ("Invalid conversation","TX could not identify this AI chat."),
+    ("No supported owned transcript","TX cannot read this AI's work yet, so it does not start checks by itself."),
+    ("Capture is off until project opt-in","Turn on automatic checks to let TX read this project's AI work."),
+    ("This AI works in a separate copy or project folder; automatic Challenge needs consent and a revision for that exact scope","Work in a separate copy is not tested by itself yet; bring it in first."),
+    ("Completion not confirmed","TX cannot see when this AI has finished, so it does not start by itself."),
+    ("Matching request and public completion record","TX can tell when this AI has finished."),
+    ("Task capture belongs to the main window only","Open this project's main window to use automatic checks."),
+    ("No project open","Open a project first."),
+    ("No project","Open a project first."),
+    ("Another project is open","The open project changed; refresh before trying again."),
+    ("Builder stop has not completed","The AI is still stopping; wait a moment."),
+    ("Automatic repair is unavailable for an account with possible paid usage","TX will not start this fix because the account may charge extra."),
+    ("The user has not switched on \"AIs can talk\" for this project. Do not work around it; tell the user if you need another AI.","Turn on AIs can talk before asking an AI to fix this."),
+];
+
+/// Never show raw provider, filesystem or helper errors as product instructions.
+pub fn plain(detail:&str)->String{
+    if detail.is_empty(){return String::new();}
+    MESSAGES.iter().find(|(before,after)|detail==*before||detail==*after).map(|(_,after)|*after).unwrap_or(FALLBACK).into()
+}
+
+#[cfg(test)]
+mod tests{
+    use super::*;
+    #[test] fn task_visible_text_has_no_internal_jargon(){
+        let forbidden=["sealed","batch","rooted","correlated","lease","owned","revision","reservation","transcript","hypothesis","cli"];
+        for text in MESSAGES.iter().map(|(_,text)|*text).chain([FALLBACK]){
+            let lower=text.to_lowercase();let words:Vec<_>=lower.split(|c:char|!c.is_alphabetic()).collect();
+            for word in forbidden{assert!(!words.contains(&word),"Visible message contains {word}: {text}");}
+            assert!(!lower.contains("attack scope"));assert!(text.len()<180,"Keep visible messages short: {text}");
+        }
+        assert_eq!(plain("Unexpected lease error with revision 123"),FALLBACK);
+    }
+}

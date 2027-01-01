@@ -13,6 +13,10 @@ fi
 if [[ -x "$project_root/.tools/musl-sysroot/usr/bin/musl-gcc" ]]; then
   export CC_x86_64_unknown_linux_musl="$project_root/.tools/musl-sysroot/usr/bin/musl-gcc"
 fi
+if [[ ! -x "${CC_x86_64_unknown_linux_musl:-}" ]] && ! command -v musl-gcc >/dev/null 2>&1 && ! command -v x86_64-linux-musl-gcc >/dev/null 2>&1; then
+  echo "Not built: the musl C compiler is missing. On Ubuntu the package is musl-tools. On Arch the package is musl." >&2
+  exit 1
+fi
 # With a commit, it is built from a clone of its own and says which commit it is. The Windows build takes only that.
 # Without one, it is built from this folder as it is, for development.
 source_root="$project_root" stamp=none

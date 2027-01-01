@@ -51,6 +51,14 @@ impl Slot {
         }
         Err(format!("TX supports {MAX_WINDOWS} open windows."))
     }
+    pub fn acquire_index(base: &Path, index: usize) -> Result<Self, String> {
+        if index >= MAX_WINDOWS { return Err("Invalid window slot".into()); }
+        let windows=base.join("windows"); fs::create_dir_all(&windows).map_err(|e|e.to_string())?;
+        let lock=open_lock(&windows.join(format!("{index}.lock")))?;
+        lock.try_lock_exclusive().map_err(|_|"The previous TX window has not closed.".to_string())?;
+        let directory=slot_directory(base,index); fs::create_dir_all(&directory).map_err(|e|e.to_string())?;
+        Ok(Self{index,directory,_lock:lock})
+    }
     pub fn index(&self) -> usize {
         self.index
     }
@@ -392,6 +400,8 @@ mod tests {
         drop(recovered);
         released(&base, 2);
         assert_eq!(abandoned_drafts(&base, first.index()), 0);
+        // Looking took the lock for an instant, and a program another test starts just then holds a copy of it.
+        released(&base, 2);
         assert_eq!(Slot::recover(&base).unwrap().index(), 2, "any free slot otherwise");
         fs::remove_dir_all(base).unwrap();
     }
@@ -477,5 +487,17 @@ mod tests {
         drop(one);
         assert!(showing(&base, two.index(), "wsl://arch/home/me/Shop").is_none());
         fs::remove_dir_all(base).unwrap();
+    }
+}
+
+#[cfg(test)] mod display_slot_tests {
+    use super::*;
+    #[test] fn replacement_takes_only_its_own_slot_after_release(){
+        let base=std::env::temp_dir().join(format!("tx-display-slot-{}",crate::terminal_bridge::new_uuid().unwrap()));
+        let first=Slot::acquire_index(&base,2).unwrap();
+        assert!(Slot::acquire_index(&base,2).is_err());
+        let other=Slot::acquire_index(&base,0).unwrap();drop(first);
+        let reopened=Slot::acquire_index(&base,2).unwrap();assert_eq!(reopened.index(),2);
+        assert!(Slot::acquire_index(&base,16).is_err());drop(reopened);drop(other);fs::remove_dir_all(base).unwrap();
     }
 }

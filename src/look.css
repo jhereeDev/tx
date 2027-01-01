@@ -1,0 +1,188 @@
+/* The look of TX. Loaded last; the one place for surfaces, lines, corners and density.
+ * Rules: flat surfaces divided by single lines, no floating cards. Buttons are quiet until the pointer is on them.
+ * One light button per window is the main action. Colour only says a state: amber waits for you, green is done, red failed. */
+:root{
+ --frame:#141414;--bg:#181818;--editor:#181818;--panel:#141414;--raised:#1f1f1f;--field:#1c1c1c;--fill:#ffffff0a;--hover:#ffffff0f;--press:#ffffff17;
+ --border:#ffffff12;--line:#ffffff1f;--text:#e4e4e4;--soft-text:#b8b8b8;--muted:#8a8a8a;
+ --accent:#e4e4e4;--on-accent:#141414;--link:#87b0e0;--ring:#ffffff52;
+ --green:#7fb77e;--amber:#d9a35b;--yellow:#d9b95b;--red:#e06c75;--danger:#e5838a;
+ --r1:4px;--r2:6px;--r3:10px;--soft:0 0 0 1px #ffffff17,0 16px 40px #000000a6;
+ --ui:Inter,'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif}
+body{background:var(--frame);font-size:13px;-webkit-font-smoothing:antialiased}
+button{border-radius:var(--r2)}
+:focus-visible{outline-color:var(--ring)}
+
+/* Top: one quiet row. The search in the middle is the only thing with a line around it. */
+.topbar{height:38px;border-bottom:1px solid var(--border)!important;background:var(--frame)}
+.window-controls button{height:37px}
+.topbar .command-menu summary,#agents-open{font-size:12.5px;color:var(--muted);border-radius:var(--r1)}
+#quick-open{height:26px;background:var(--fill);border:1px solid var(--border);border-radius:var(--r2);font-size:12px}
+#palette-open,#launch-ais{height:26px;background:transparent;border:1px solid transparent;border-radius:var(--r2);font-size:12px;color:var(--soft-text)}
+#quick-open:hover{border-color:var(--line);background:var(--hover)}#palette-open:hover,#launch-ais:hover:not(:disabled){background:var(--hover);border-color:transparent;color:var(--text)}
+#launch-ais .ui-icon{color:inherit}
+
+/* Surfaces touch and share one line. */
+.layout{margin:0}.sidebar{background:var(--frame);border-right:1px solid var(--border)!important}
+.source-panel,.terminal-pane{border-radius:0!important;box-shadow:none}.source-panel{background:var(--bg)}
+#terminal[data-split=grid]{gap:1px;background:var(--border)!important}
+.terminal-panel{border-top:1px solid var(--border)}.terminal-toolbar{height:36px;padding:0 6px;background:var(--frame);border-bottom:1px solid var(--border)!important}
+.layout>.splitter.vertical{width:5px;margin:0 -2px;z-index:3}.splitter:hover,.splitter:focus-visible,.splitter[data-dragging=true]{background:var(--ring)!important;border-radius:0}
+
+/* An AI: its name says who has the keyboard, not a frame around it. */
+.terminal-pane{background:var(--bg)}
+.terminal-pane.active,.terminal-pane[data-status=waiting]{box-shadow:none}
+.terminal-pane-title{height:30px;line-height:29px!important;background:var(--bg)!important;border-bottom:1px solid transparent;font-size:12px;color:var(--muted)}
+.terminal-pane-title strong,.terminal-pane-title>span:first-of-type{font-weight:500}
+body:not([data-recording]) .terminal-pane:not(.active) .terminal-pane-title>span:not(.pane-status){color:var(--muted)}
+.terminal-pane.active .terminal-pane-title{box-shadow:inset 0 1px var(--soft-text)}
+.terminal-pane[data-status=waiting] .terminal-pane-title{background:color-mix(in srgb,var(--amber) 9%,var(--bg))!important;box-shadow:inset 0 1px var(--amber)}
+.terminal-pane-title button{color:var(--muted);font-size:12px;border-radius:var(--r1)}.terminal-pane-title button:hover{color:var(--text);background:var(--hover)}
+.terminal-instance{padding:6px 6px 6px 12px!important}
+
+/* The bar over the AIs: words and signs, no boxes. */
+.terminal-actions{gap:2px}
+.terminal-actions>:is(#profile-menu,#challenge-open,#talk-toggle,#talk-log,#terminal-handoff,#insert-handoff){height:26px;background:transparent;border:0;border-radius:var(--r2);font-size:12px;color:var(--soft-text);padding:0 9px}
+.terminal-actions>:is(#profile-menu,#challenge-open,#talk-toggle,#talk-log,#terminal-handoff,#insert-handoff):hover:not(:disabled){background:var(--hover);color:var(--text)}
+#talk-toggle::before{width:24px;height:14px;border-radius:7px;background:radial-gradient(circle at 7px 50%,var(--muted) 4.4px,transparent 5px) var(--press)}
+#talk-toggle[aria-pressed=true]::before{background:radial-gradient(circle at 17px 50%,#fff 4.4px,transparent 5px) var(--green)}
+.terminal-tabs .selected,.sidebar-tabs button.selected{background:transparent!important;border-radius:0;box-shadow:inset 0 -1px var(--text)}
+.sidebar-tabs button{font-size:12px}
+
+/* The AIs on the left: one line each. */
+.ai-list{padding:4px 6px 8px;gap:0;border-bottom:1px solid var(--border)}.ai-list-head{height:30px;padding:0 6px;font-size:12px;font-weight:500}
+#plan-open{background:transparent;color:var(--muted);font-weight:400;padding:3px 7px;border-radius:var(--r1)}#plan-open:hover{background:var(--hover);color:var(--text)}
+.ai-row{height:auto;min-height:30px;padding:3px 8px;gap:8px;border:0;border-radius:var(--r2)}
+.ai-row>span:not(.ai-mark){display:flex;align-items:baseline;gap:8px}.ai-row strong{font-size:12.5px;font-weight:450;flex-shrink:0;max-width:65%;overflow:hidden;text-overflow:ellipsis}.ai-row small{flex:1;min-width:0;text-align:right;font-size:11.5px}
+.ai-row:hover{background:var(--hover)}.ai-row[aria-current]{background:var(--press)}body:not([data-recording]) .ai-row:not([aria-current]) strong{color:var(--soft-text)!important}
+.ai-row[data-status=waiting]{background:color-mix(in srgb,var(--amber) 10%,transparent)}
+.ai-mark{width:18px;height:18px;background:transparent;border-radius:var(--r1)}
+.tree-row{height:24px;min-height:24px;border-radius:var(--r1);font-size:12.5px}.tree-row.selected{background:var(--press)}.file-icon.folder{color:var(--muted)!important}.file-icon.folder svg{fill:none}
+.editor-tab.active{border-radius:0;background:var(--bg);box-shadow:inset 0 1px var(--soft-text)}.editor-tabs{border-bottom:1px solid var(--border)!important}
+.statusbar{height:24px;line-height:23px;font-size:11.5px;border-top:1px solid var(--border);background:var(--frame);color:var(--muted)}
+
+/* Buttons and fields, the same everywhere. */
+.ax-button,button.primary,.agents-view button.primary{min-height:28px;padding:0 11px;font-size:12.5px;font-weight:500;border-radius:var(--r2);border:1px solid var(--line);background:transparent;color:var(--text)}
+.ax-button:hover:not(:disabled){background:var(--hover)}
+button.primary,.ax-button-primary,.agents-view #agents-start,.ax-chat [data-send],.ax-chat [data-pay]{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+button.primary:hover:not(:disabled),.ax-button-primary:hover:not(:disabled),.agents-view #agents-start:hover{background:#fff;border-color:#fff;color:var(--on-accent)}
+.ax-button-danger{color:var(--danger);border-color:color-mix(in srgb,var(--danger) 40%,transparent)}
+input:not([type=checkbox],[type=radio],[type=range],[type=color]),select,textarea{background:var(--field);border:1px solid var(--line);border-radius:var(--r2);font-size:13px}
+input:not([type=checkbox],[type=radio],[type=range]):focus,select:focus,textarea:focus{border-color:var(--ring);outline:0;box-shadow:none}
+select{appearance:none;padding-right:26px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' fill='none' stroke='%238a8a8a' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m1 1 4 4 4-4'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 9px center}
+option{background:var(--raised);color:var(--text)}
+input[type=checkbox],input[type=radio]{accent-color:var(--text)}
+input[type=range]{appearance:none;height:16px;background:transparent;padding:0;border:0}
+input[type=range]::-webkit-slider-runnable-track{height:2px;border-radius:1px;background:var(--line)}
+input[type=range]::-webkit-slider-thumb{appearance:none;width:12px;height:12px;margin-top:-5px;border-radius:50%;background:var(--text)}
+input[type=range]:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 3px var(--ring)}
+summary{list-style:none}summary::-webkit-details-marker{display:none}
+.ax-dialog-body details>summary::before{content:'';display:inline-block;width:5px;height:5px;margin:0 9px 2px 2px;border:solid var(--muted);border-width:0 1.3px 1.3px 0;transform:rotate(-45deg);transition:transform .12s}.ax-dialog-body details[open]>summary::before{transform:rotate(45deg)}
+
+/* Windows: solid, tight, one line under the title and one over the buttons. */
+.ax-menu,.command-list,.tx-context,.tx-context-menu,#command-palette,dialog,.ax-dialog,.toast{background:var(--raised)!important;-webkit-backdrop-filter:none;backdrop-filter:none;box-shadow:var(--soft)}
+dialog,.ax-dialog,#command-palette{border-radius:var(--r3)}dialog::backdrop{background:#00000080}
+.ax-dialog{padding:0 16px 12px;--pad:16px}
+.ax-dialog>h2{margin:0 calc(var(--pad)*-1);padding:12px var(--pad) 0;font-size:13.5px;font-weight:600}
+.ax-dialog>.ax-dialog-description{margin:3px calc(var(--pad)*-1) 0;padding:0 var(--pad) 11px;font-size:12.5px;line-height:1.5;border-bottom:1px solid var(--border)}
+.ax-dialog>.ax-dialog-body{margin-top:12px;font-size:13px}
+.ax-dialog>.ax-dialog-actions{margin:14px calc(var(--pad)*-1) 0;padding:11px var(--pad) 0;border-top:1px solid var(--border);gap:6px}
+.ax-field{gap:5px}.ax-field>span{font-size:12px;font-weight:500;color:var(--soft-text)}.ax-field small{font-size:11.5px;color:var(--muted)}
+.ax-menu,.command-list,.tx-context,.tx-context-menu{border-radius:8px!important;padding:4px}
+.ax-menu button,.command-list button{min-height:26px;padding:4px 9px;font-size:12.5px;border-radius:var(--r1)}
+.ax-menu button:hover:not(:disabled),.ax-menu button:focus-visible,.command-list button:hover:not(:disabled),.palette-row[aria-selected=true]{background:var(--press);color:var(--text)}
+.ax-menu button:is(:hover,:focus-visible) :is(.ui-icon,.ai-icon),.palette-row[aria-selected=true] :is(.palette-text,.ui-icon,.ai-icon){color:var(--text)!important}
+.palette-row[aria-selected=true] :is(small,kbd){color:var(--muted)!important;opacity:1}.palette-row{border-radius:var(--r2)}
+
+/* Cards inside windows are rows with a line, not boxes in boxes. */
+.cost-card,.proof-card,.story{border-radius:var(--r2)}
+.cost-card{background:transparent;border:1px solid var(--border);padding:10px 12px;gap:6px}
+
+/* The switch between views: words, the chosen one is brighter. */
+.terminal-actions [role=group],.terminal-actions .segmented,#split-menu,#terminal-views{background:transparent;border:0;padding:0;gap:0}
+.terminal-actions [role=group] button{height:26px;padding:0 9px;background:transparent!important;border:0;border-radius:var(--r2);font-size:12px;color:var(--muted);box-shadow:none}
+.terminal-actions [role=group] button:hover{color:var(--text)}.terminal-actions [role=group] button:is([aria-pressed=true],.selected){color:var(--text);background:var(--press)!important}
+.topbar>:is(.command-menu,#agents-open),.topbar .command-menu summary{line-height:26px;height:26px;padding-top:0;padding-bottom:0}
+.layout>.splitter.vertical{border:0!important}
+
+/* Team: a board needs room, so it takes the window. Columns are divided by lines. */
+#team-dialog{width:calc(100vw - 48px);height:calc(100dvh - 72px);max-height:none}
+#team-dialog>.ax-dialog-body{flex:1 1 auto!important}#team-dialog .team{gap:12px}#team-dialog .team-work{flex:1 0 auto;align-items:stretch}
+.team-next{border-radius:var(--r2);background:transparent;border:1px solid var(--border);padding:9px 12px}
+.team-board{gap:0;border-top:1px solid var(--border)}.team-board>section{background:transparent;border-radius:0;padding:10px 12px;border-left:1px solid var(--border)}.team-board>section:first-child{border-left:0;padding-left:2px}
+.team-board>section[data-drop]{outline:1px solid var(--ring);background:var(--fill)}
+.team-count{background:transparent;padding:0;color:var(--muted)}.team-card{border-radius:var(--r2);background:var(--field);padding:9px 10px;font-size:12.5px}.team-card[aria-expanded=true]{border-color:var(--ring)}
+.team-mark{border-radius:var(--r1);background:var(--hover);font-size:11.5px}.team article,.team-details{border-radius:var(--r2)}.team-details{background:transparent;border-left:1px solid var(--border);border-radius:0;padding:10px 0 10px 14px}
+.team-more{padding-left:0}.team-goal p{font-size:13px}
+
+/* Plan, watch, chat and the rest use the same surfaces. */
+.plan-columns{gap:0}.plan-columns section{padding:0 10px;border-left:1px solid var(--border)}.plan-columns section:first-child{border-left:0;padding-left:0}
+.plan-columns article,.plan-edit li{border-radius:var(--r2);background:var(--field);border:1px solid var(--border)}.plan-bar{background:var(--raised)}
+#local-voice{border-radius:var(--r2);background:var(--raised);border:0;box-shadow:var(--soft);font-size:12.5px;padding:7px 13px}
+.toast{border-radius:8px;font-size:12.5px}
+.ax-dialog-body>:first-child>p:first-child{margin-top:0}
+#team-dialog>.ax-dialog-body,#team-dialog .team,#team-dialog .team-work{display:flex}#team-dialog .team{flex:1 1 auto}#team-dialog .team-board{align-items:stretch}
+/* A field in a window looks the same in every window. */
+.ax-dialog .ax-dialog-body select{min-height:28px;padding:3px 26px 3px 9px;color:var(--text);background:var(--field) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' fill='none' stroke='%238a8a8a' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m1 1 4 4 4-4'/%3E%3C/svg%3E") no-repeat right 9px center;border:1px solid var(--line)}
+.search-all-form input{background:var(--field)}.search-all-line mark,.search-all-around mark{background:color-mix(in srgb,var(--amber) 34%,transparent);color:var(--text)}
+/* Watch all: one sheet divided by lines, like the terminals. */
+.watch{gap:0;background:var(--bg)}.watch>header{padding:0 12px;min-height:30px;border-bottom:1px solid var(--border)}.watch-cards{gap:1px;padding:0;background:var(--border)}
+.watch-card{border:0;border-radius:0;padding:10px 12px}.watch-card:hover{background:var(--field)!important}.watch-card[data-status=waiting]{box-shadow:inset 0 1px var(--amber)}
+.watch-back{background:transparent;border-radius:var(--r1)}.watch-back:hover{background:var(--hover)}
+.watch-task{font-size:13px;font-weight:550}.watch-top .pane-label{font-size:12.5px;font-weight:500}
+#layout-picker{background:transparent;border:0;padding:0;gap:0;height:26px}#layout-picker button{height:26px;min-height:0;padding:0 9px;border:0;border-radius:var(--r2);background:transparent;box-shadow:none;font-size:12px;color:var(--muted)}#layout-picker button:hover{color:var(--text)}#layout-picker button[aria-pressed=true]{background:var(--press);color:var(--text)}
+.ax-dialog>h2{color:var(--text)}
+
+/* The chat: a column of text. What you said is a quiet block, what the AI did is one line, the box below is the only raised thing. */
+.ai-chat{inset:30px 0 0;font-size:13.5px}
+.ai-talk{padding-top:16px}.ai-said{margin-bottom:16px}.ai-said .reader-article{font-size:13.5px;line-height:1.6}.ai-said .reader-article h1{font-size:16px}.ai-said .reader-article h2{font-size:15px}.ai-said .reader-article h3{font-size:14px}
+.ai-said.by-you{width:auto;max-width:none;margin-left:0;padding:8px 12px;border-radius:var(--r2);background:var(--raised);border:1px solid var(--border)}
+.ai-steps{font-size:12.5px}.ai-step pre,.ai-said .reader-article pre{background:var(--frame);border:1px solid var(--border);border-radius:var(--r2)}
+.ai-file{padding:5px 9px;border-radius:var(--r2);background:transparent;font-size:12.5px}.ai-picture{border-radius:var(--r2)}.ai-file-word{border-radius:var(--r1);background:var(--hover);color:var(--text)}
+.ai-choice{padding:7px 11px;border-radius:var(--r2);background:transparent;border-color:var(--line);font-size:13px}.ai-choice:hover:not(:disabled){background:var(--hover);border-color:var(--ring)}
+.ai-foot{padding-bottom:10px}.ai-box{border-radius:var(--r3);background:var(--raised);border-color:var(--line);padding:4px 5px 4px 8px}.ai-box:focus-within{border-color:var(--ring)}.ai-box textarea,.ai-box textarea:focus{background:none;border:0;font-size:13.5px}
+.ai-round,.ai-stop,.ai-send{width:28px;height:28px;border-radius:var(--r2)}.ai-round .ui-icon,.ai-send .ui-icon{width:16px;height:16px}
+.ai-below,.ai-info{font-size:12px}.ai-info{border-radius:var(--r1);color:var(--soft-text)}.ai-commands{border-radius:8px;padding:4px}.ai-commands button{border-radius:var(--r1);padding:5px 9px;font-size:12.5px}
+
+/* Start, accounts and settings. */
+#welcome h1{font-size:18px;font-weight:600;letter-spacing:0}.welcome-actions button{padding:0 13px;height:30px;font-size:12.5px;border-radius:var(--r2)}
+.recent-project{border-radius:var(--r2);padding:6px 10px}.recent-project .ui-icon{color:var(--muted)}
+.agents-view{padding:20px 24px}.agents-view>h2{font-size:15px}.agents-account{border-radius:0}
+#settings-dialog{width:min(720px,calc(100vw - 32px))}#settings-update-check{height:28px;padding:0 11px;border-radius:var(--r2);background:transparent;border-color:var(--line);font-size:12.5px}
+.easy-setup-controls button{border-radius:var(--r2);background:transparent;border-color:var(--line)}
+/* Reading: news as a list, not as tiles of colour. */
+.story-cover{height:64px;min-height:0;padding:10px 12px 0;background:none!important;color:var(--muted);font-size:11.5px;font-weight:500;letter-spacing:0;place-items:start}.story{background:transparent;border:1px solid var(--border)}.story:hover{background:var(--fill);border-color:var(--line)}
+.topbar>:is(.command-menu,#agents-open){align-self:center;margin-top:0;margin-bottom:0}.topbar #agents-open{display:inline-flex;align-items:center;line-height:1}
+.welcome-actions button{display:inline-flex;align-items:center;justify-content:center;padding-block:0!important;line-height:1}
+.agents-add-account{margin-top:12px}
+.agents-step,.agents-step[data-provider]{border:1px solid var(--border);border-radius:var(--r2);background:transparent}
+.agents-step:not(:last-child)::after{color:var(--muted)}
+
+/* One window has one place that scrolls, and its buttons are always in sight. */
+*{scrollbar-color:#ffffff2b transparent}
+.ax-dialog:has(>.ax-dialog-body)[open]{display:flex;flex-direction:column;overflow:hidden}
+.ax-dialog:has(>.ax-dialog-body)>*{flex-shrink:0}
+.ax-dialog:has(>.ax-dialog-body)>.ax-dialog-body{flex:0 1 auto;min-height:0;overflow:auto}
+.ax-dialog>.ax-dialog-body>:is(.challenge,.copies,.asks,.plan,.usage,.machines,.file-guard,.search-all){max-height:none;overflow:visible}
+.challenge>.challenge-actions{position:sticky;bottom:0;background:var(--raised);padding:8px 0 2px;border-top:1px solid var(--border)}.challenge>.challenge-actions:empty{display:none}
+.ax-dialog .ax-dialog-body label:has(>input[type=checkbox]){display:flex;flex-direction:row;align-items:center;gap:8px}.ax-dialog .ax-dialog-body label>input[type=checkbox]{width:16px;height:16px;min-height:0;margin:0;flex:none}
+.plan-when{align-items:flex-end}.plan-when>label :is(input,select){height:32px;min-height:32px;box-sizing:border-box;margin-block:0}
+.file-guard{gap:10px}
+#propose-dialog{background:var(--raised)!important}
+#git-open{text-align:left;justify-content:flex-start}
+#settings-dialog>#settings-update-check{margin:6px 0 8px}
+
+/* Messages stand below the top bar, never on the box where you write. */
+#toasts{top:46px;bottom:auto;left:0;right:var(--site-width,0px);width:fit-content;max-width:min(420px,calc(100vw - var(--site-width,0px) - 24px));margin-inline:auto}
+
+/* An empty chat needs no scroll bar. In a low pane a question comes before the old text. */
+.ai-chat{container-type:size}
+.ai-talk:has(>.ai-empty:not([hidden])){display:grid;align-content:center;padding-block:4px}.ai-chat .ai-empty{margin-top:0}
+@container chat (max-height:260px){
+ .ai-chat .ai-empty{font-size:12.5px}
+ .ai-ask{gap:6px;padding-top:6px;padding-bottom:6px;max-height:none;flex:1 1 auto;min-height:0}
+ .ai-choices{display:flex;flex-wrap:wrap}.ai-choice{padding:4px 10px}
+ .ai-talk:has(~.ai-ask:not([hidden])){display:none}
+}
+@media(min-width:860px) and (max-width:1000px){.topbar{flex-wrap:nowrap!important;row-gap:0}.topbar #quick-open{flex:1 1 34px;width:auto;min-width:34px}.topbar .workspace-crumb{flex:0 1 auto}}
+#settings-dialog label:has(>input[type=checkbox]){display:flex;flex-direction:row;align-items:center;gap:8px}#settings-dialog label>input[type=checkbox]{width:16px;height:16px;min-height:0;margin:0;flex:none}
+.ax-dialog .ax-dialog-body .undo-file:has(>input[type=checkbox]){align-items:flex-start}

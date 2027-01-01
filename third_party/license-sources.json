@@ -29,6 +29,46 @@
       "source": "https://github.com/OpenByteDev/dlopen2/blob/cc80e4a0a90d499b677fdf7743699b4b3a43a989/LICENSE"
     }
   ],
+  "gloo-timers@0.4.1": [
+    {
+      "file": "third_party/licenses/rustwasm--gloo--74e5ff6cb542--LICENSE-APACHE",
+      "source": "https://github.com/rustwasm/gloo/blob/74e5ff6cb542a1d63200d8dea77c88926b203eb7/LICENSE-APACHE"
+    },
+    {
+      "file": "third_party/licenses/rustwasm--gloo--74e5ff6cb542--LICENSE-MIT",
+      "source": "https://github.com/rustwasm/gloo/blob/74e5ff6cb542a1d63200d8dea77c88926b203eb7/LICENSE-MIT"
+    }
+  ],
+  "iroh-base@1.7.0": [
+    {
+      "file": "third_party/licenses/n0-computer--iroh--21eba9a79aac--LICENSE-APACHE",
+      "source": "https://github.com/n0-computer/iroh/blob/21eba9a79aacee3542db5ca2e820c8414e36f26f/LICENSE-APACHE"
+    },
+    {
+      "file": "third_party/licenses/n0-computer--iroh--21eba9a79aac--LICENSE-MIT",
+      "source": "https://github.com/n0-computer/iroh/blob/21eba9a79aacee3542db5ca2e820c8414e36f26f/LICENSE-MIT"
+    }
+  ],
+  "iroh-dns@1.7.0": [
+    {
+      "file": "third_party/licenses/n0-computer--iroh--21eba9a79aac--LICENSE-APACHE",
+      "source": "https://github.com/n0-computer/iroh/blob/21eba9a79aacee3542db5ca2e820c8414e36f26f/LICENSE-APACHE"
+    },
+    {
+      "file": "third_party/licenses/n0-computer--iroh--21eba9a79aac--LICENSE-MIT",
+      "source": "https://github.com/n0-computer/iroh/blob/21eba9a79aacee3542db5ca2e820c8414e36f26f/LICENSE-MIT"
+    }
+  ],
+  "iroh-metrics-derive@1.0.1": [
+    {
+      "file": "third_party/licenses/n0-computer--iroh-metrics--a9afb7cd49bb--LICENSE-APACHE",
+      "source": "https://github.com/n0-computer/iroh-metrics/blob/a9afb7cd49bb3804fffefec61647993851f9b8c8/LICENSE-APACHE"
+    },
+    {
+      "file": "third_party/licenses/n0-computer--iroh-metrics--a9afb7cd49bb--LICENSE-MIT",
+      "source": "https://github.com/n0-computer/iroh-metrics/blob/a9afb7cd49bb3804fffefec61647993851f9b8c8/LICENSE-MIT"
+    }
+  ],
   "jni-sys-macros@0.4.1": [
     {
       "file": "third_party/licenses/jni-rs--jni-sys--64d77b7a5f11--LICENSE-APACHE",
@@ -39,14 +79,14 @@
       "source": "https://github.com/jni-rs/jni-sys/blob/64d77b7a5f119d7b55b4e2c169a4668067ff59e6/LICENSE-MIT"
     }
   ],
-  "ndk@0.9.0": [
+  "n0-error-macros@1.0.3": [
     {
-      "file": "third_party/licenses/rust-mobile--ndk--49bbbba16c58--LICENSE-APACHE",
-      "source": "https://github.com/rust-mobile/ndk/blob/49bbbba16c58ff63cb8a0ad0eca5a9fb7ecaec25/LICENSE-APACHE"
+      "file": "third_party/licenses/n0-computer--n0-error--43c4be4c27ad--LICENSE-APACHE",
+      "source": "https://github.com/n0-computer/n0-error/blob/43c4be4c27ad4601b722ad2b97dc85b768756ac9/LICENSE-APACHE"
     },
     {
-      "file": "third_party/licenses/rust-mobile--ndk--49bbbba16c58--LICENSE-MIT",
-      "source": "https://github.com/rust-mobile/ndk/blob/49bbbba16c58ff63cb8a0ad0eca5a9fb7ecaec25/LICENSE-MIT"
+      "file": "third_party/licenses/n0-computer--n0-error--43c4be4c27ad--LICENSE-MIT",
+      "source": "https://github.com/n0-computer/n0-error/blob/43c4be4c27ad4601b722ad2b97dc85b768756ac9/LICENSE-MIT"
     }
   ],
   "ndk-context@0.1.1": [
@@ -69,10 +109,24 @@
       "source": "https://github.com/rust-mobile/ndk/blob/49bbbba16c58ff63cb8a0ad0eca5a9fb7ecaec25/LICENSE-MIT"
     }
   ],
-  "objc2@0.6.5": [
+  "ndk@0.9.0": [
     {
-      "file": "third_party/licenses/madsmtm--objc2--d7d2fa23ceaa--LICENSE.md",
-      "source": "https://github.com/madsmtm/objc2/blob/d7d2fa23ceaa5e6096c923b081040e5d81b3b9df/LICENSE.md"
+      "file": "third_party/licenses/rust-mobile--ndk--49bbbba16c58--LICENSE-APACHE",
+      "source": "https://github.com/rust-mobile/ndk/blob/49bbbba16c58ff63cb8a0ad0eca5a9fb7ecaec25/LICENSE-APACHE"
+    },
+    {
+      "file": "third_party/licenses/rust-mobile--ndk--49bbbba16c58--LICENSE-MIT",
+      "source": "https://github.com/rust-mobile/ndk/blob/49bbbba16c58ff63cb8a0ad0eca5a9fb7ecaec25/LICENSE-MIT"
+    }
+  ],
+  "netwatch@0.20.3": [
+    {
+      "file": "third_party/licenses/n0-computer--net-tools--900a2e64d244--LICENSE-APACHE",
+      "source": "https://github.com/n0-computer/net-tools/blob/900a2e64d244f21bbf0dfd610506d511fae5a45a/LICENSE-APACHE"
+    },
+    {
+      "file": "third_party/licenses/n0-computer--net-tools--900a2e64d244--LICENSE-MIT",
+      "source": "https://github.com/n0-computer/net-tools/blob/900a2e64d244f21bbf0dfd610506d511fae5a45a/LICENSE-MIT"
     }
   ],
   "objc2-app-kit@0.3.2": [
@@ -183,6 +237,22 @@
       "source": "https://github.com/madsmtm/objc2/blob/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md"
     }
   ],
+  "objc2@0.6.5": [
+    {
+      "file": "third_party/licenses/madsmtm--objc2--d7d2fa23ceaa--LICENSE.md",
+      "source": "https://github.com/madsmtm/objc2/blob/d7d2fa23ceaa5e6096c923b081040e5d81b3b9df/LICENSE.md"
+    }
+  ],
+  "portmapper@0.20.3": [
+    {
+      "file": "third_party/licenses/n0-computer--net-tools--900a2e64d244--LICENSE-APACHE",
+      "source": "https://github.com/n0-computer/net-tools/blob/900a2e64d244f21bbf0dfd610506d511fae5a45a/LICENSE-APACHE"
+    },
+    {
+      "file": "third_party/licenses/n0-computer--net-tools--900a2e64d244--LICENSE-MIT",
+      "source": "https://github.com/n0-computer/net-tools/blob/900a2e64d244f21bbf0dfd610506d511fae5a45a/LICENSE-MIT"
+    }
+  ],
   "tauri-plugin@2.8.1": [
     {
       "file": "third_party/licenses/tauri-apps--tauri--e8a798648533--LICENSE-APACHE-2.0",
@@ -197,10 +267,10 @@
       "source": "https://github.com/tauri-apps/tauri/blob/e8a798648533627cda58889c09ec970a47e56dc8/LICENSE.spdx"
     }
   ],
-  "webview2-com@0.39.1": [
+  "valuable@0.1.1": [
     {
-      "file": "third_party/licenses/wravery--webview2-rs--edc2caf88617--LICENSE",
-      "source": "https://github.com/wravery/webview2-rs/blob/edc2caf886175ccaebe86078c9cfe1ae2a187328/LICENSE"
+      "file": "third_party/licenses/tokio-rs--valuable--9efc29b6e58c--LICENSE",
+      "source": "https://github.com/tokio-rs/valuable/blob/9efc29b6e58cef28f6566a47aa7e142a55fead77/LICENSE"
     }
   ],
   "webview2-com-macros@0.8.1": [
@@ -210,6 +280,12 @@
     }
   ],
   "webview2-com-sys@0.39.1": [
+    {
+      "file": "third_party/licenses/wravery--webview2-rs--edc2caf88617--LICENSE",
+      "source": "https://github.com/wravery/webview2-rs/blob/edc2caf886175ccaebe86078c9cfe1ae2a187328/LICENSE"
+    }
+  ],
+  "webview2-com@0.39.1": [
     {
       "file": "third_party/licenses/wravery--webview2-rs--edc2caf88617--LICENSE",
       "source": "https://github.com/wravery/webview2-rs/blob/edc2caf886175ccaebe86078c9cfe1ae2a187328/LICENSE"

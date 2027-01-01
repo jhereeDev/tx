@@ -17,9 +17,15 @@ export function createSetup(host:HTMLElement,hooks:{project:()=>string;ais:()=>n
    const line=document.createElement('div'),mark=document.createElement('span'),title=document.createElement('strong'),detail=document.createElement('span');line.className='setup-row';line.dataset.ok=String(ok);mark.className='setup-mark';mark.textContent=ok?'✓':'○';title.textContent=name;detail.textContent=text;line.append(mark,title,detail);
    if(action){const b=document.createElement('button');b.textContent=action.label;b.disabled=busy;b.onclick=action.run;line.append(b);}return line;
   };
-  const heading=document.createElement('h2');heading.textContent='This project in TX';const ais=hooks.ais(),talks=talksHere(own);
+  const heading=document.createElement('h2');const ais=hooks.ais(),talks=talksHere(own);
+  if(!ais){
+   heading.textContent='Start here';
+   host.replaceChildren(heading,row(false,'AIs','Set up Claude or Codex to ask your first question.',{label:'Set up Claude or Codex',run:hooks.addAccount}));
+   return;
+  }
+  heading.textContent='This project in TX';
   host.replaceChildren(heading,
-   row(ais>0,'AIs',ais?`${ais} ready for F10`:'None added yet',ais?undefined:{label:'Add account',run:hooks.addAccount}),
+   row(true,'AIs',`${ais} ready for F10`),
    row(look.git&&look.commits,'Git',look.git&&!look.commits?'Make a first commit, so separate copies and Challenge can work':look.git?`Changes${hooks.checkpoints()?', automatic checkpoints':''} and Challenge work`:'Changes, checkpoints and Challenge need it',look.git?undefined:{label:'Set up Git',run:()=>void apply({git:true})}),
    row(look.brief,'Shared brief',look.brief?'Claude and Codex read the same instructions':'One file that tells every AI how to work here',look.brief?undefined:{label:'Add AGENTS.md',run:()=>void apply({brief:true})}),
    row(!!look.command,'Tests',look.command?(look.check||look.command):'Not found. You can enter the command in Challenge',look.git?{label:'Challenge',run:hooks.challenge}:undefined),

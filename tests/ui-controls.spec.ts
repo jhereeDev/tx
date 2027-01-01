@@ -1,3 +1,4 @@
+import {opened as openedShell} from './shell-fixture';
 import {action} from './actions';
 import { test, expect, type Page } from '@playwright/test';
 async function boot(page: Page, init: object = {}) {
@@ -75,4 +76,8 @@ for(const reconnectResult of ['success','failure','none'])test('Keep drafts choi
  if(reconnectResult!=='none')await page.locator('#wsl-reconnect').click();await close(page);await expect(page.locator('#close-save')).toHaveText('Keep drafts and close');
  if(reconnectResult!=='none'){await page.evaluate(okay=>(window as any).finishOpen(okay),reconnectResult==='success');await expect(page.locator('#wsl-reconnect')).toBeEnabled();}
  await page.locator('#close-save').click();await expect.poll(()=>get(page,'destroyed')).toBe(1);expect(await get(page,'recovery')).toContain('KEEP');expect(await page.evaluate(()=>(window as any).disk['b.ts'])).toBe('b\n');expect((await get(page,'calls')).includes('save_file')).toBe(false);
+});
+test('a dialog opened again at once does not stand there twice',async({page})=>{
+ await openedShell(page);await page.locator('#changes-tab').click();
+ expect(await page.evaluate(()=>{(window as any).gitControl=()=>new Promise(()=>{});const open=()=>document.getElementById('git-open')!.click();open();(document.getElementById('git-close') as HTMLElement).click();open();return document.querySelectorAll('#git-dialog').length;})).toBe(1);await expect(page.locator('#git-dialog')).toHaveCount(1);await expect(page.locator('#git-dialog')).toBeVisible();
 });

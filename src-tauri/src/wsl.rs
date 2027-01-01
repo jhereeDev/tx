@@ -1300,10 +1300,14 @@ pub mod helper {
         account: Option<crate::agent_accounts::Account>,
         #[serde(default)]
         login: bool,
+        #[serde(default, rename="mcpLogin")]
+        mcp_login: Option<String>,
         #[serde(default)]
         peers: Vec<crate::agent_accounts::Account>,
         #[serde(default)]
         resume: Option<u64>,
+        #[serde(default, rename="strictResume")]
+        strict_resume: bool,
         #[serde(default)]
         apart: Vec<String>,
         #[serde(default)]
@@ -1312,6 +1316,8 @@ pub mod helper {
         at: Option<String>,
         #[serde(default)]
         work: Option<String>,
+        #[serde(default)]
+        shared: crate::shared_setup::Shared,
     }
     #[derive(Deserialize)]
     struct InputArgs {
@@ -1464,6 +1470,7 @@ pub mod helper {
                     }
                     crate::agent_runtime::helper_call(method, given)
                 }
+                "terminal_continue" => crate::terminal_bridge::continue_info(&crate::terminal_bridge::linux_base()?,self.open_workspace(&Value::Null)?.root(),given),
                 "terminal_tools_state" => {
                     let id=given["id"].as_u64().ok_or("Missing terminal ID.")?;
                     crate::terminal_bridge::state(&crate::terminal_bridge::linux_base()?,id,self.open_workspace(&Value::Null)?.root(),given["hint"].as_str())
@@ -1486,11 +1493,35 @@ pub mod helper {
                     use_login_path();
                     crate::builds::run(&self.open_workspace(&Value::Null)?, given)
                 }
+                "pull_requests" => {
+                    use_login_path();
+                    let base = crate::terminal_bridge::linux_base()?;
+                    crate::pull_requests::run(base.parent().ok_or("Data folder unavailable")?, &self.open_workspace(&Value::Null)?, given)
+                }
                 "project_look" => Ok(crate::project::look(&self.open_workspace(&Value::Null)?)),
                 "project_apply" => self.change(given, |ws| crate::project::apply(ws, given)),
                 "project_create" => { use_login_path(); let (path, note) = crate::project::create(given["parent"].as_str().unwrap_or(""), given["name"].as_str().unwrap_or(""), given["goal"].as_str().unwrap_or(""))?; Ok(json!({"path": path, "note": note})) }
+                "usage_history" => crate::usage_history::view(&std::path::PathBuf::from(std::env::var_os("HOME").ok_or("Home directory unavailable.")?).join(".local/share/ax/usage-history"), given.get("accounts").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default(), crate::usage_history::Ask{days:given.get("days").and_then(Value::as_u64).map(|n| n as u32),today:given.get("today").and_then(Value::as_str).map(str::to_string),account:given.get("account").and_then(Value::as_str).map(str::to_string),project:given.get("project").and_then(Value::as_str).map(str::to_string),provider:given.get("provider").and_then(Value::as_str).map(str::to_string)}),
+                "usage_cost" => crate::usage_cost::view(&std::path::PathBuf::from(std::env::var_os("HOME").ok_or("Home directory unavailable.")?).join(".local/share/ax/usage-history"), given.get("given").unwrap_or(given)),
+                "git_control" => {
+                    if !given["workspaceRoot"].is_string(){return Err("Choose the project first.".into());}
+                    use_login_path();let base=crate::terminal_bridge::linux_base()?;
+                    crate::git_control::run(base.parent().ok_or("Data folder unavailable")?,&self.open_workspace(given)?,given)
+                }
+                "prompt_undo" => {let base=crate::terminal_bridge::linux_base()?;crate::prompt_undo::run(base.parent().ok_or("Data folder unavailable.")?,&self.open_workspace(&Value::Null)?,given)},
+                "task_records" => {
+                    use_login_path();
+                    let base=crate::terminal_bridge::linux_base()?;
+                    let accounts=serde_json::from_value(given["accounts"].clone()).map_err(|_|"Task accounts missing")?;
+                    let own=self.clone();
+                    let stop:crate::task_records::StopBuilder=Arc::new(move|id|{
+                        let result=own.stop_terminal(StopArgs{id,drain:false})?;
+                        if result["cleanupConfirmed"]==false{return Err("Builder cleanup is not confirmed".into());}Ok(())
+                    });
+                    crate::task_records::run(base.parent().ok_or("Data folder unavailable")?,&self.open_workspace(&Value::Null)?,given,accounts,stop)
+                }
                 "challenge" => {
-                    if given["action"] == "start" || given["action"] == "again" { use_login_path(); }
+                    if ["start", "continue", "again"].iter().any(|a| given["action"] == *a) { use_login_path(); }
                     let base = crate::terminal_bridge::linux_base()?;
                     let base = base.parent().ok_or("Data folder unavailable.")?;
                     if given["action"] == "adopt" { return self.change(given, |ws| crate::challenge::adopt(base, ws, given)); }
@@ -1501,10 +1532,38 @@ pub mod helper {
                     let base = crate::terminal_bridge::linux_base()?;
                     crate::asks::run(base.parent().ok_or("Data folder unavailable.")?, &self.open_workspace(&Value::Null)?, given)
                 }
+                "terminal_control" => {
+                    // An answer to a request must also arrive after the project was changed.
+                    let ws = if given["action"] == "publish" || given["action"] == "take" { Some(self.open_workspace(&Value::Null)?) } else { None };
+                    crate::terminal_control::window(&crate::terminal_bridge::linux_base()?, ws.as_ref().map(|w| w.root()), given)
+                }
                 "terminal_board" => crate::terminal_board::user(&crate::terminal_bridge::linux_base()?,self.open_workspace(&Value::Null)?.root(),given),
+                "file_guard" => crate::file_guard::run(&crate::terminal_bridge::linux_base()?,self.open_workspace(&Value::Null)?.root(),given),
+                "shared_connection_status" => {
+                    use_login_path();
+                    let account:crate::agent_accounts::Account=args(&given["account"])?;
+                    let distro=std::env::var("WSL_DISTRO_NAME").unwrap_or_default();
+                    if account.runtime!=format!("wsl:{distro}"){return Err("This account belongs to another computer environment.".into());}
+                    let shared:crate::shared_setup::Shared=args(&given["shared"])?;
+                    crate::shared_setup::connection_status(&shared.sane(),&account,self.open_workspace(&Value::Null)?.root(),given["name"].as_str().unwrap_or(""))
+                }
+                "terminal_rich_remote" => {
+                    let id=given["id"].as_u64().ok_or("Missing terminal ID.")?;
+                    let ws=self.open_workspace(&Value::Null)?;
+                    crate::terminal_conversation::remote_read(&crate::terminal_bridge::linux_base()?,ws.root(),id,&given["given"],given["control"]==true).ok_or_else(||"This conversation item is not available now.".into())
+                },
                 "terminal_usage" => crate::terminal_usage::view(&crate::terminal_bridge::linux_base()?,self.open_workspace(&Value::Null)?.root(),&args::<Vec<u64>>(&given["ids"])?,crate::terminal_talk::now()),
+                "search_all" => {
+                    let data = crate::terminal_bridge::linux_base()?.parent().ok_or("Data folder unavailable.")?.to_path_buf();
+                    let project = given.get("project").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| self.open_workspace(&Value::Null).ok().map(|w| w.root().to_string_lossy().into_owned()).unwrap_or_default());
+                    crate::search_all::request(&data, &project, given.get("given").unwrap_or(&given))
+                }
                 "terminal_fresh" => crate::terminal_fresh::run(&crate::terminal_bridge::linux_base()?,self.open_workspace(&Value::Null)?.root(),given,crate::terminal_talk::now()),
                 "terminal_talk" => crate::terminal_talk::sync(&crate::terminal_bridge::linux_base()?,self.open_workspace(&Value::Null)?.root(),args(given)?),
+                "terminal_talk_history" => crate::terminal_talk::history(
+                    &crate::terminal_bridge::linux_base()?,
+                    self.open_workspace(&Value::Null)?.root(),
+                    args(given)?),
                 "terminal_peer_authorize" => {
                     let id=given["id"].as_u64().ok_or("Missing terminal ID.")?;
                     let account=given["accountId"].as_str().ok_or("Missing peer account.")?;
@@ -1602,7 +1661,8 @@ pub mod helper {
                     let a: InputArgs = args(given)?;
                     let terminal = lock(&self.terminals).get(&a.id).cloned();
                     let terminal = terminal.ok_or("Session is no longer running")?;
-                    reply(terminal.write(&self.sessions, a.id, &a.data)?)
+                    let base=crate::terminal_bridge::linux_base()?;
+                    reply(crate::prompt_undo::terminal_input(base.parent().ok_or("Data folder unavailable.")?,&self.open_workspace(&Value::Null)?,a.id,&a.data,|data|terminal.write(&self.sessions,a.id,data))?)
                 }
                 "terminal_resize" => {
                     let a: ResizeArgs = args(given)?;
@@ -1703,6 +1763,7 @@ pub mod helper {
             let mut explicit_env = None;
             let mut launch_args = a.args.unwrap_or_default();
             let mut profile = a.profile;
+            if a.mcp_login.is_some() && (!a.login||a.account.is_none()||a.copy.is_some()||a.work.is_some()||a.resume.is_some()){return Err("Open connection sign-in in its own account terminal.".into());}
             let account_ref = a.account.clone();
             if let Some(account) = a.account {
                 let root = self.open_workspace(&Value::Null)?.root().to_path_buf();
@@ -1766,7 +1827,7 @@ pub mod helper {
                 }
                 crate::agent_cli::separate_logins(&profile, &a.apart)?;
                 if a.login {
-                    launch_args = crate::agent_cli::login_args(&profile);
+                    launch_args = if let Some(name)=&a.mcp_login{crate::shared_setup::connection_login(&a.shared.clone().sane(),&profile,name)?}else{crate::agent_cli::login_args(&profile)};
                 }
                 let resolved = crate::agent_process::resolve_builtin(&profile, &root)?;
                 env.insert(
@@ -1790,7 +1851,7 @@ pub mod helper {
                 let workspace=self.open_workspace(&Value::Null)?;
                 let distro=std::env::var("WSL_DISTRO_NAME").unwrap_or_default();
                 let peers=a.peers.into_iter().filter(|p|p.runtime==format!("wsl:{distro}")).take(8).collect();
-                match crate::terminal_bridge::linux_base().and_then(|base|crate::terminal_bridge::attach_for(&base,a.id,workspace.root(),copy.as_deref(),a.work.as_deref(),&profile,account_ref.as_ref(),peers,a.resume,&mut launch_args)) {
+                match crate::terminal_bridge::linux_base().and_then(|base|crate::terminal_bridge::attach_checked(&base,a.id,workspace.root(),copy.as_deref(),a.work.as_deref(),&profile,account_ref.as_ref(),peers,a.resume,&mut launch_args,&a.shared.clone().sane(),a.strict_resume)) {
                     Ok(note)=>tools_warning=note,
                     // Starting anyway would open an unrelated new conversation.
                     Err(error) if a.resume.is_some()=>return Err(format!("The conversation could not be reopened: {error}")),
@@ -1926,6 +1987,7 @@ pub mod helper {
         /// kills whatever is left.
         fn shut_down(&self) {
             self.closing.store(true, Ordering::Release);
+            if let (Ok(base),Some(ws))=(crate::terminal_bridge::linux_base(),lock(&self.workspace).as_ref()) {if let Some(base)=base.parent(){let _=crate::task_records::stop_owned(base,ws.root());}}
             let detached = self.sessions.detach_all();
             let terminals: Vec<_> = lock(&self.terminals).values().cloned().collect();
             for terminal in &terminals {

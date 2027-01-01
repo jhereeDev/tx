@@ -11,7 +11,7 @@ async function ready(page:Page,messages:object[]=START,o:any={}){
   if(c==='terminal_conversation'){w.calls.push({c,a});if(w.slowChat)await new Promise(r=>setTimeout(r,w.slowChat));const x=w.chat[a.id]??={rev:'r1',more:false,messages:structuredClone(w.first)};if(x.none)return null;return a.seen===x.rev?{rev:x.rev,more:x.more,messages:[]}:structuredClone(x);}
   if(c==='terminal_picture'){w.calls.push({c,a});if(w.noPicture)throw Error('gone');return new Uint8Array(PNG).buffer;}
   return old(c,a);};real=v;}});},{messages,PNG});
- await opened(page,{accounts:o.accounts??1});await page.keyboard.press('F10');await expect(page.locator('.pane-status').first()).toHaveText('Ready');for(let i=0;i<(o.accounts??1);i++)await say(page,i,'\x1b[?2004h'+BOX);
+ await opened(page,{accounts:o.accounts??1});await page.keyboard.press('F10');await expect(page.locator('.pane-status').first()).toHaveText('Ready');await expect.poll(async()=>(await calls(page,'start_terminal')).length).toBe(o.accounts??1);for(let i=0;i<(o.accounts??1);i++)await say(page,i,'\x1b[?2004h'+BOX);
 }
 const BOX='\x1b[2J\x1b[H❯ ',WORK='\x1b[2J\x1b[H✻ Thinking…\r\n❯ ';
 const ids=async(page:Page)=>(await calls(page,'start_terminal')).map((a:any)=>a.id);
@@ -42,6 +42,15 @@ test('a message goes once to this AI, stands there at once and is not shown twic
  await box.fill('Add a test\nfor the total');await box.press('Enter');await expect(chat(page).locator('.ai-ahead')).toContainText('Add a test');await expect(box).toHaveValue('');
  expect((await typed(page,a)).match(/Add a test/g)).toHaveLength(1);expect(await typed(page,a)).toMatch(/\r$/);expect(await typed(page,b)).not.toContain('Add a test');
  await grow(page,a,[{key:'u2',who:'you',text:'Add a test\nfor the total'}]);await expect(chat(page).locator('.ai-ahead')).toHaveCount(0);await expect(chat(page).locator('.by-you',{hasText:'Add a test'})).toHaveCount(1);
+});
+test('chat waits for the undo snapshot before any prompt bytes reach the AI',async({page})=>{
+ await ready(page);const [a]=await ids(page);await open(page);await page.waitForTimeout(2100);
+ await page.evaluate(()=>{const w=window as any,i=w.__TAURI_INTERNALS__,old=i.invoke;i.invoke=async(n:string,x:any)=>{if(n==='prompt_undo'&&x.given.action==='beforePrompt'){w.undoWaiting=true;await new Promise<void>(resolve=>w.releaseUndo=resolve);}return old(n,x);};});
+ await chat(page).locator('textarea').fill('Capture before writing');await chat(page).locator('textarea').press('Enter');
+ await expect.poll(()=>page.evaluate(()=>(window as any).undoWaiting)).toBe(true);
+ expect(await typed(page,a)).not.toContain('Capture before writing');
+ await page.evaluate(()=>(window as any).releaseUndo());
+ await expect.poll(()=>typed(page,a),{timeout:8000}).toContain('Capture before writing');
 });
 test('while the AI works a message waits, can be taken back, and then goes out by itself',async({page})=>{
  await ready(page);const [a]=await ids(page);await open(page);const c=chat(page),box=c.locator('textarea');await say(page,0,WORK);await expect(c.locator('.ai-foot')).toContainText('Working…');await expect(c.locator('.ai-stop')).toBeVisible();
@@ -229,4 +238,49 @@ test('it says so when a conversation cannot be read, and a lost picture breaks n
 for(const [w,h] of [[700,500],[1000,650],[1920,1080]] as const)test(`everything stays inside its pane at ${w} by ${h}`,async({page})=>{
  await page.setViewportSize({width:w,height:h});await ready(page,[...START,{key:'l',who:'ai',text:'A '+'verylongword'.repeat(30)+'\n\n| a | b | c | d | e | f |\n|---|---|---|---|---|---|\n| '+Array(6).fill('wide-cell-content-here').join(' | ')+' |\n\n```\n'+'x'.repeat(300)+'\n```'}],{accounts:2});
  for(let i=0;i<2;i++){await open(page,i);await page.waitForTimeout(150);expect(await chat(page,i).evaluate(c=>{const r=c.getBoundingClientRect(),t=c.querySelector('.ai-talk')!;return{sideways:t.scrollWidth-t.clientWidth,out:[...c.querySelectorAll('form,textarea,.ai-foot button,.ai-file,.ai-said')].filter(e=>{const x=e.getBoundingClientRect();return x.width&&(x.left<r.left-1||x.right>r.right+1);}).length,box:c.querySelector('form')!.getBoundingClientRect().bottom<=innerHeight};})).toEqual({sideways:0,out:0,box:true});}
+});
+
+test('Grok recorded chat is neutral and read only with a terminal exit',async({page})=>{
+ await ready(page,[{key:'u',who:'you',text:'Please check the greeting.'},{key:'s',who:'steps',text:'',steps:[{kind:'command',label:'printf hello',detail:'printf hello\nGrok does not keep the output. Look at the terminal.',state:'recorded'},{kind:'edit',label:'greeting.txt',file:'greeting.txt',detail:'-Hello\n+Welcome',state:'recorded'}]},{key:'a',who:'ai',text:'**Recorded** steps.'}],{accounts:6});
+ await page.getByRole('button',{name:'Grok One, Ready. Open',exact:true}).click();await open(page,5);const c=chat(page,5);
+ await expect(c.locator('.ai-steps>summary')).toContainText('Recorded 2 steps');
+ await c.locator('.ai-steps>summary').click();await expect(c.locator('.ai-step').first()).toHaveAttribute('data-state','recorded');
+ await expect(c.locator('.ai-file')).toHaveCount(0);await expect(c.locator('form')).toBeHidden();await expect(c).toContainText('Read-only Grok chat');
+ await c.getByRole('button',{name:'Show the terminal',exact:true}).click();await expect(c).toBeHidden();
+});
+
+test('an open large picture survives message removal and is released on close',async({page})=>{
+ await ready(page);await open(page);const c=chat(page);await c.getByRole('button',{name:'Show cart.png larger',exact:true}).click();const dialog=page.locator('#ai-picture-dialog');await expect(dialog).toBeVisible();const src=await dialog.locator('img').getAttribute('src');expect(src).toMatch(/^blob:/);
+ const [id]=await ids(page);await page.evaluate(id=>{const x=(window as any).chat[id];x.messages=x.messages.filter((m:any)=>m.key!=='u1');x.rev+='gone';},id);await expect(c.locator('.by-you')).toHaveCount(0);expect(await page.evaluate(async u=>{try{return(await fetch(u!)).ok;}catch{return false;}},src)).toBe(true);
+ await dialog.getByRole('button',{name:'Close',exact:true}).click();await expect(dialog).toHaveCount(0);expect(await page.evaluate(async u=>{try{return(await fetch(u!)).ok;}catch{return false;}},src)).toBe(false);
+});
+test('hidden chat releases picture URLs and reloads the same kept pictures',async({page})=>{
+ await ready(page);await open(page);const c=chat(page);await expect(c.locator('.ai-picture img').first()).toHaveAttribute('src',/^blob:/);const src=await c.locator('.ai-picture img').first().getAttribute('src');await page.locator('.pane-view').click();expect(await page.evaluate(async u=>{try{return(await fetch(u!)).ok;}catch{return false;}},src)).toBe(false);
+ await page.locator('.pane-view').click();await expect(c.locator('.ai-picture img').first()).toHaveAttribute('src',/^blob:/);expect(await c.locator('.ai-picture img').first().getAttribute('src')).not.toBe(src);await expect(c.locator('.by-you')).toContainText('Fix the cart');expect(await calls(page,'terminal_picture')).toHaveLength(4);
+});
+
+test('picture budget eviction keeps decoded thumbnails and large view reloads originals',async({page})=>{
+ // Six real pictures of 9 MiB are more than the 48 MiB that all chats together may keep.
+ await page.addInitScript(()=>{const w=window as any;if(w.top!==w)return;const live=new Map<string,number>(),make=URL.createObjectURL.bind(URL),drop=URL.revokeObjectURL.bind(URL);w.kept=()=>[...live.values()].reduce((a,b)=>a+b,0);w.most=0;URL.createObjectURL=(b:any)=>{const u=make(b);if(/^image/.test(b.type)){live.set(u,b.size);w.most=Math.max(w.most,w.kept());}return u;};URL.revokeObjectURL=u=>{live.delete(u);drop(u);};});
+ await ready(page,[{key:'pics',who:'you',text:'Pictures',pictures:[0,1,2,3,4,5].map(n=>({key:`p${n}`,name:`pic${n}.png`,mime:'image/png'}))}]);
+ await page.evaluate(PNG=>{const w=window as any,i=w.__TAURI_INTERNALS__,invoke=i.invoke.bind(i);i.invoke=async(c:string,a:any)=>{if(c==='terminal_picture'){w.calls.push({c,a});const b=new Uint8Array(9*1024*1024);b.set(PNG);return b.buffer;}return invoke(c,a);};},PNG);
+ await open(page);const c=chat(page),img=c.locator('.ai-picture img');await expect(img).toHaveCount(6);await expect.poll(()=>img.evaluateAll(all=>all.every(x=>(x as HTMLImageElement).naturalWidth===1))).toBe(true);
+ const [kept,most]=await page.evaluate(()=>[(window as any).kept(),(window as any).most]);expect(most).toBeLessThanOrEqual(48*1024*1024);expect(kept).toBe(45*1024*1024);
+ await c.getByRole('button',{name:'Show pic0.png larger',exact:true}).click();await expect.poll(()=>page.locator('#ai-picture-dialog img').evaluate(x=>(x as HTMLImageElement).naturalWidth)).toBe(1);
+});
+
+test('document visibility releases pictures before background timers can pause',async({page})=>{
+ await ready(page);await open(page);const img=chat(page).locator('.ai-picture img').first();await expect(img).toHaveAttribute('src',/^blob:/);const src=await img.getAttribute('src');
+ await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'));});
+ expect(await page.evaluate(async u=>{try{return(await fetch(u!)).ok;}catch{return false;}},src)).toBe(false);
+ await page.evaluate(()=>{delete (document as any).hidden;document.dispatchEvent(new Event('visibilitychange'));});await expect(img).toHaveAttribute('src',/^blob:/);expect(await img.getAttribute('src')).not.toBe(src);
+});
+test('Grok stays a terminal when all AIs are shown as a chat, because nobody can write in its chat',async({page})=>{
+ await ready(page,START,{accounts:6});await page.keyboard.press('Control+Shift+P');await page.locator('#palette-input').fill('Show all AIs as a chat');await page.keyboard.press('Enter');
+ const pane=page.locator('.terminal-pane');for(const n of [0,1,2,3,4])await expect(pane.nth(n)).toHaveAttribute('data-view','chat');await expect(pane.nth(5)).toHaveAttribute('data-view','terminal');
+});
+test('what TX brings for Grok goes into its terminal, also while its chat is open',async({page})=>{
+ await ready(page,START,{accounts:6});await page.getByRole('button',{name:'Grok One, Ready. Open',exact:true}).click();await open(page,5);const id=(await ids(page))[5];
+ await page.locator('.terminal-pane .xterm-helper-textarea').nth(5).evaluate(e=>{const d=new DataTransfer();d.items.add(new File([new Uint8Array([137,80,78,71])],'x.png',{type:'image/png'}));e.dispatchEvent(new ClipboardEvent('paste',{clipboardData:d,bubbles:true,cancelable:true}));});
+ await expect.poll(()=>typed(page,id)).toContain('tx-1.png');await expect(chat(page,5)).toBeHidden();
 });

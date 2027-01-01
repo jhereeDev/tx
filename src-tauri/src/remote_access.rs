@@ -12,16 +12,21 @@ const CODE_LIVES: Duration = Duration::from_secs(120);
 const TRIES: u32 = 5;
 const UNUSED: u64 = 30 * 24 * 3600;
 const KEYS: [&str; 15] = ["enter", "esc", "up", "down", "1", "2", "3", "4", "5", "6", "7", "8", "9", "y", "n"];
-const POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
-const PAGE: [(&str, &str, &str); 4] = [
+const POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+const PAGE: [(&str, &str, &str); 7] = [
     ("/", "text/html; charset=utf-8", include_str!("../remote/index.html")),
     ("/app.js", "text/javascript; charset=utf-8", include_str!("../remote/app.js")),
+    ("/link.js", "text/javascript; charset=utf-8", include_str!("../remote/link.js")),
     ("/marks.js", "text/javascript; charset=utf-8", include_str!("../remote/marks.js")),
     ("/app.css", "text/css; charset=utf-8", include_str!("../remote/app.css")),
+    ("/sw.js", "text/javascript; charset=utf-8", include_str!("../remote/sw.js")),
+    ("/manifest.webmanifest", "application/manifest+json", include_str!("../remote/manifest.webmanifest")),
 ];
 
 /// For the Home Screen of a phone.
-const ICON: &[u8] = include_bytes!("../icons/icon.png");
+const ICON: &[u8] = include_bytes!("../remote/icon.png");
+const ICON_192: &[u8] = include_bytes!("../remote/icon-192.png");
+const ICON_512: &[u8] = include_bytes!("../remote/icon-512.png");
 fn error(e: impl std::fmt::Display) -> String { e.to_string() }
 fn now() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() }
 fn random(bytes: usize) -> Result<String, String> { let mut b = vec![0_u8; bytes]; getrandom::fill(&mut b).map_err(error)?; Ok(b.iter().map(|b| format!("{b:02x}")).collect()) }
@@ -36,6 +41,36 @@ fn new_code() -> Result<String, String> {
 }
 fn plain(text: &str, most: usize) -> String { text.chars().filter(|c| !c.is_control()).take(most).collect::<String>().trim().to_owned() }
 
+
+fn phone_title(text: &str) -> String {
+    let line = text.lines().next().unwrap_or("").replace('`', " ");
+    let mut out = String::new();
+    for word in line.split_whitespace() {
+        let path = word.contains('/') || word.contains('\\') || word.starts_with("./");
+        if path { continue; }
+        if !out.is_empty() { out.push(' '); }
+        out.push_str(word);
+    }
+    plain(&out, 70)
+}
+fn phone_tasks(given: &Value) -> Vec<Value> {
+    given["tasks"].as_array().into_iter().flatten().take(40).filter_map(|task| {
+        let state = task["state"].as_str()?;
+        if !["Waiting", "Doing", "Needs you", "Done"].contains(&state) { return None; }
+        let title = phone_title(task["title"].as_str().unwrap_or(""));
+        if title.is_empty() { return None; }
+        Some(json!({"title": title, "state": state}))
+    }).collect()
+}
+fn phone_usage(given: &Value) -> Vec<Value> {
+    given["usage"].as_array().into_iter().flatten().take(40).filter_map(|row| {
+        let name = plain(row["name"].as_str().unwrap_or(""), 60);
+        if name.is_empty() || name.contains('/') || name.contains('\\') { return None; }
+        let used = row.get("used").and_then(Value::as_f64).filter(|n| n.is_finite() && *n >= 0.0).map(|n| json!(n.round() as i64)).unwrap_or(Value::Null);
+        let reset = row.get("reset").and_then(Value::as_f64).filter(|n| n.is_finite() && *n >= 0.0).map(|n| json!(n.round() as i64)).unwrap_or(Value::Null);
+        Some(json!({"name": name, "used": used, "reset": reset}))
+    }).collect()
+}
 /// This PC inside a network that belongs to its user alone.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Network { pub host: String, pub owner: String, pub name: String, /** Stays the same when the network is renamed. */ pub id: String }
@@ -64,6 +99,7 @@ struct Asking { /** Shown to TX's window, so that a yes is for this device and n
 struct Inner {
     devices: Vec<Device>, code: Option<(String, Instant)>, wrong: u32, asking: HashMap<String, Asking>,
     ais: Vec<Value>, screens: HashMap<String, (u64, String)>, rev: u64, log: VecDeque<Value>, used: HashMap<String, VecDeque<Instant>>, seen: HashMap<String, Instant>, /** Ids of commands that came already. */ once: VecDeque<String>,
+    tasks: Vec<Value>, usage: Vec<Value>, sessions: HashMap<String, String>,
 }
 pub struct Request<'a> { pub method: &'a str, pub path: &'a str, pub query: &'a str, pub header: &'a dyn Fn(&str) -> Option<String>, pub body: &'a [u8] }
 #[derive(Debug)]
@@ -120,7 +156,9 @@ impl Door {
         // A page of another site may link here, but not load, frame or call anything.
         if header("sec-fetch-site").is_some_and(|s| !["same-origin", "none"].contains(&s.as_str()) && r.path != "/") { return no(403, "Not from another page."); }
         if r.method == "GET" { if let Some((_, kind, text)) = PAGE.iter().find(|p| p.0 == r.path) { return Reply { status: 200, kind, body: text.as_bytes().to_vec(), cookie: None }; }
-            if r.path == "/icon.png" { return Reply { status: 200, kind: "image/png", body: ICON.to_vec(), cookie: None }; } }
+            if r.path == "/icon.png" { return Reply { status: 200, kind: "image/png", body: ICON.to_vec(), cookie: None }; }
+            if r.path == "/icon-192.png" { return Reply { status: 200, kind: "image/png", body: ICON_192.to_vec(), cookie: None }; }
+            if r.path == "/icon-512.png" { return Reply { status: 200, kind: "image/png", body: ICON_512.to_vec(), cookie: None }; } }
         let given = match r.method {
             "GET" => Value::Null,
             "POST" => {
@@ -147,7 +185,9 @@ impl Door {
         // Written seldom: this runs with every look.
         if device.last + 3600 < time { let id = device.id.clone(); let _ = self.change(&mut inner, |all| for d in all { if d.id == id { d.last = time; } }); }
         match (r.method, r.path) {
-            ("GET", "/api/state") => say(200, json!({"pc": short, "workspace": self.title, "may": device.may, "rev": inner.rev, "ais": inner.ais})),
+            ("GET", "/api/state") => say(200, json!({"pc": short, "workspace": self.title, "may": device.may, "rev": inner.rev, "at": time, "ais": inner.ais})),
+            ("GET", "/api/tasks") => say(200, json!({"tasks": inner.tasks})),
+            ("GET", "/api/usage") => say(200, json!({"usage": inner.usage})),
             ("GET", "/api/screen") => {
                 let id = r.query.split('&').find_map(|p| p.strip_prefix("id=")).unwrap_or("");
                 match (inner.screens.get(id), inner.ais.iter().find(|a| a["id"] == id)) { (Some((screen, text)), Some(ai)) => say(200, json!({"id": id, "screen": screen, "text": text, "status": ai["status"]})), _ => no(404, "This AI is not open any more.") }
@@ -161,6 +201,27 @@ impl Door {
                 // Reading a file takes a moment, and nobody else should wait for it.
                 drop(inner);
                 say(200, json!({"id": id.to_string(), "chat": (self.chat)(id, &seen)}))
+            }
+            ("POST", "/api/stop") => {
+                if device.may != May::Type { return no(403, "This device may only look."); }
+                let id = given["id"].as_str().unwrap_or("").to_owned();
+                if !inner.ais.iter().any(|a| a["id"] == id.as_str()) { return no(404, "This AI is not open any more."); }
+                let session = given["session"].as_str().unwrap_or("");
+                if session.is_empty() || inner.sessions.get(&id).map(String::as_str) != Some(session) { return say(200, json!({"state": "refused", "why": "The session changed. Look again."})); }
+                let at = given["at"].as_u64().unwrap_or(0);
+                let clock = now();
+                if at == 0 || at > clock + 5 || clock.saturating_sub(at) > 30 { return say(200, json!({"state": "refused", "why": "That stop is too old. Look again."})); }
+                let Some(once) = given["once"].as_str().filter(|o| (16..=64).contains(&o.len()) && o.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')).map(|o| format!("{} {o}", device.id)) else { return no(400, "This page is too old. Load it again.") };
+                if inner.once.contains(&once) { return say(200, json!({"state": "refused", "why": "TX already got this. Look at the screen."})); }
+                if Self::often(&mut inner, format!("{} stop", device.id), 20) { return no(429, "Too many at once. Wait a minute."); }
+                inner.once.push_back(once); while inner.once.len() > 500 { inner.once.pop_front(); }
+                Self::note(&mut inner, "stop", &device.name);
+                drop(inner);
+                match (self.ask)(json!({"kind": "stop", "id": id, "session": session, "device": device.id})) {
+                    Ok(v) if matches!(v["state"].as_str(), Some("stopped" | "asked" | "refused")) => say(200, v),
+                    Ok(_) => say(200, json!({"state": "refused", "why": "The PC did not answer that stop."})),
+                    Err(e) => say(200, json!({"state": "refused", "why": plain(&e, 300)})),
+                }
             }
             ("POST", path @ ("/api/send" | "/api/key")) => {
                 if device.may != May::Type { return no(403, "This device may only look."); }
@@ -235,8 +296,15 @@ impl Door {
                     let (screen, text) = (given["screens"][id]["screen"].as_u64().unwrap_or(0), given["screens"][id]["text"].as_str().unwrap_or(""));
                     screens.insert(id.to_owned(), (screen, text.chars().take(24_000).collect()));
                 }
-                if ais != inner.ais { inner.rev += 1; }
-                inner.ais = ais; inner.screens = screens;
+                let mut sessions = HashMap::new();
+                for ai in &ais {
+                    let id = ai["id"].as_str().ok_or("An AI has no id.")?;
+                    if let Some(session) = ai["session"].as_str().filter(|s| !s.is_empty() && s.len() <= 120) { sessions.insert(id.to_owned(), session.to_owned()); }
+                }
+                let tasks = phone_tasks(given);
+                let usage = phone_usage(given);
+                if ais != inner.ais || tasks != inner.tasks || usage != inner.usage { inner.rev += 1; }
+                inner.ais = ais; inner.screens = screens; inner.sessions = sessions; inner.tasks = tasks; inner.usage = usage;
             }
             "code" => { let code = new_code()?; inner.wrong = 0; inner.asking.clear(); inner.code = Some((code.clone(), Instant::now())); return Ok(json!({"code": code, "seconds": CODE_LIVES.as_secs()})); }
             "allow" => {
@@ -392,7 +460,7 @@ mod tests {
     fn door(name: &str) -> Case { at(&place(name), 0, "/shop") }
     fn at(base: &Path, slot: usize, workspace: &str) -> Case {
         let asked = Arc::new(Mutex::new(vec![])); let seen = asked.clone();
-        let door = Door::new(base, slot, workspace, net(), Box::new(move |v| { seen.lock().unwrap().push(v); Ok(json!({"state": "sent"})) }), Box::new(|id, seen| (id == 5).then(|| json!({"rev": "r1", "messages": if seen == "r1" { vec![] } else { vec![json!({"who": "ai", "text": "Hello"})] }})))).unwrap();
+        let door = Door::new(base, slot, workspace, net(), Box::new(move |v| { seen.lock().unwrap().push(v.clone()); Ok(if v["kind"] == "stop" { json!({"state": "stopped"}) } else { json!({"state": "sent"}) }) }), Box::new(|id, seen| (id == 5).then(|| json!({"rev": "r1", "messages": if seen == "r1" { vec![] } else { vec![json!({"who": "ai", "text": "Hello"})] }})))).unwrap();
         door.window(&json!({"action": "publish", "workspace": workspace, "ais": [{"id": "5", "name": "Claude", "status": "waiting"}], "screens": {"5": {"screen": 3, "text": "Proceed?"}}})).unwrap();
         Case { door, asked }
     }
@@ -496,6 +564,38 @@ mod tests {
         assert_eq!(c.asked.lock().unwrap().len(), 1);
         let many = (0..30).filter(|_| call(&c.door, &ok, "POST", "/api/send", json!({"id": "5", "text": "x"})).0 == 429).count(); assert_eq!(many, 10);
         assert_eq!(call(&c.door, &ok, "POST", "/api/send", json!({"id": "5", "text": "x".repeat(TEXT + 1)})).0, 413);
+    }
+    #[test]
+    fn tasks_usage_and_stop_stay_closed_until_the_door_serves_them() {
+        let c = door("phone-calls");
+        let look = paired(&c.door, "look");
+        let typing = paired(&c.door, "type");
+        c.door.window(&json!({"action": "publish", "workspace": "/shop", "ais": [{"id": "5", "name": "Claude", "status": "working", "session": "5:one"}], "screens": {"5": {"screen": 3, "text": "Proceed?"}},
+            "tasks": [{"title": "Show a greeting", "state": "Doing", "path": "/secret/app.ts", "code": "fn main(){}", "screen": "terminal text"}],
+            "usage": [{"name": "Claude", "used": 40, "reset": 12}, {"name": "Grok", "used": null, "reset": null}]})).unwrap();
+        let tasks = call(&c.door, &look, "GET", "/api/tasks", Value::Null);
+        assert_eq!(tasks.0, 200, "tasks");
+        assert_eq!(tasks.1["tasks"], json!([{"title": "Show a greeting", "state": "Doing"}]));
+        let dumped = tasks.1.to_string();
+        assert!(!dumped.contains("/secret") && !dumped.contains("fn main") && !dumped.contains("terminal text"));
+        let usage = call(&c.door, &look, "GET", "/api/usage", Value::Null);
+        assert_eq!(usage.0, 200, "usage");
+        assert_eq!(usage.1["usage"], json!([{"name": "Claude", "used": 40, "reset": 12}, {"name": "Grok", "used": null, "reset": null}]));
+        assert_eq!(usage.1["usage"][1]["used"], Value::Null);
+        let state = call(&c.door, &typing, "GET", "/api/state", Value::Null).1;
+        let pc_at = state["at"].as_u64().expect("the PC gives its own time with the state");
+        let stop = json!({"id": "5", "once": "bbbbbbbbbbbbbbbb", "session": "5:one", "at": pc_at});
+        assert_eq!(call(&c.door, &look, "POST", "/api/stop", stop.clone()).0, 403);
+        assert_eq!(call(&c.door, &typing, "POST", "/api/stop", stop.clone()).1["state"], "stopped");
+        assert_eq!(call(&c.door, &typing, "POST", "/api/stop", stop).1["state"], "refused");
+        let changed = json!({"id": "5", "once": "cccccccccccccccc", "session": "5:old", "at": pc_at});
+        assert_eq!(call(&c.door, &typing, "POST", "/api/stop", changed).1["state"], "refused");
+        let old = json!({"id": "5", "once": "dddddddddddddddd", "session": "5:one", "at": pc_at.saturating_sub(31)});
+        assert_eq!(call(&c.door, &typing, "POST", "/api/stop", old).1["state"], "refused");
+        // A phone clock five minutes off is not what the door compares.
+        let skewed = json!({"id": "5", "once": "eeeeeeeeeeeeeeee", "session": "5:one", "at": pc_at});
+        assert_eq!(call(&c.door, &typing, "POST", "/api/stop", skewed).1["state"], "stopped");
+        assert_eq!(c.asked.lock().unwrap().iter().filter(|w| w["kind"] == "stop").count(), 2);
     }
     #[test]
     fn it_answers_on_this_pc_only_and_stops() {

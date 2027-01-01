@@ -25,6 +25,7 @@ playwright-report/
 !/docs/LOCAL-AI.md
 !/docs/REMOTE.md
 !/docs/images/
+!/docs/media/
 /scripts/*
 !/scripts/build-wsl-helper.sh
 !/scripts/build-windows.mjs
@@ -32,6 +33,7 @@ playwright-report/
 !/scripts/tx-drive.mjs
 !/scripts/tx-drive/
 !/scripts/check-terminal-bridge.py
+!/scripts/screenshots.spec.ts
 !/scripts/generate-notices.py
 /tests/windows/
 .env.*
@@ -44,5 +46,17 @@ playwright-report/
 !/src-tauri/resources/.gitkeep
 
 !/docs/UPDATES.md
+!/docs/task-record-contract.md
 !/scripts/update-manifest.mjs
 !/scripts/update-manifest.test.mjs
+!/docs/git-contract.md
+
+!/docs/undo-contract.md
+
+!/docs/link-contract.md
+
+!/docs/ai-control-contract.md
+
+!/docs/ai-conversation.md
+
+!/docs/display-recovery.md

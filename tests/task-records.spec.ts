@@ -1,0 +1,65 @@
+import {readFileSync,readdirSync} from 'node:fs';
+import {expect,test,type Page} from '@playwright/test';
+import {calls,opened} from './shell-fixture';
+const terms={accounts:[{id:'c1',name:'Claude One',provider:'claude',role:'builder'},{id:'x1',name:'Codex One',provider:'codex',role:'challenger'}],command:'node --test {test}',check:'npm test',maxAttempts:3,maxRepairRounds:3,maxSeconds:1800,maxTasksPerDay:10};
+const task=(id:string,state:string,over:object={})=>({id,sessionId:1,accountId:'c1',builder:'Claude One',provider:'claude',runtime:'native',revision:'r-'+id,stopGeneration:2,state,taskRevision:7,reason:{code:'',text:''},at:1798434000,updated:1798434000,request:{text:'Add a <b>coupon</b> to the cart\nOne per customer',sourceId:'m1',at:1,origin:'user',complete:true},corrections:[],capture:{complete:true,missing:[],source:'transcript',finished:true},capability:{mode:'automatic',reason:{code:'automatic',text:'Matching public turn records'}},claims:null,attemptedBehaviours:[],proofIds:[],budget:{attempts:0,repairs:0,startedAt:null,deadlineAt:null},mixedChanges:false,...over});
+const view=(over:object={})=>({version:1,sequence:1,project:'p',policy:{...terms,mode:'automatic',proposalId:'p1',used:2,reserved:0},proposal:null,capabilities:[],tasks:[],running:false,events:[],...over});
+const put=(page:Page,next:object)=>page.evaluate(n=>{const w=window as any;w.records={...n,sequence:(w.records?.sequence??0)+1};},next);
+const asked=async(page:Page,action:string)=>(await calls(page,'task_records')).map((a:any)=>a.given).filter((g:any)=>g.action===action);
+async function start(page:Page,first:object){await page.addInitScript(v=>{(window as any).records=v;},first);await opened(page,{accounts:2});await expect.poll(async()=>(await asked(page,'scan')).length,{timeout:8000}).toBeGreaterThan(0);}
+test('one yes starts everything, and it names what may run',async({page})=>{
+ await start(page,view({policy:null,proposal:{...terms,id:'p1',reasons:[]},tasks:[task('t1','prepared')]}));await expect(page.locator('.toast')).toContainText('test each other’s work');
+ await page.locator('#challenge-open').click();const box=page.locator('.records-offer');await expect(box).toContainText('Codex One (tests)');await expect(box).toContainText('npm test');await expect(box).toContainText('10 tasks a day, 30 minutes each');await expect(page.locator('#records-dialog').locator('input,textarea')).toHaveCount(0);
+ expect(await asked(page,'configure')).toEqual([]);await expect(page.getByRole('button',{name:'Try to break it'})).toHaveCount(0);await box.getByRole('button',{name:'Yes, by itself'}).click();await expect.poll(async()=>(await asked(page,'configure'))[0]).toMatchObject({proposalId:'p1',mode:'automatic',approved:true,workspaceRoot:'C:\\fixture'});
+});
+test('a task is followed from the words to the proof, without markup',async({page})=>{
+ await start(page,view({tasks:[task('t1','attacking',{budget:{attempts:1,repairs:0,startedAt:1,deadlineAt:2}})],running:true}));await expect(page.locator('#challenge-open')).toContainText('looks for a way to break it');await page.locator('#challenge-open').click();
+ const card=page.locator('[data-record=t1]');await expect(card.locator('strong')).toHaveText('Add a <b>coupon</b> to the cart');await expect(card.locator('[aria-current=step]')).toHaveText('Tested');await card.getByRole('button',{name:'Stop'}).click();await expect.poll(async()=>(await asked(page,'stop'))[0]?.taskId).toBe('t1');
+ await page.locator('#records-close').click();await put(page,view({tasks:[task('t1','broken',{proofIds:['c9'],reason:{code:'proof',text:'A coupon works twice.'},budget:{attempts:1,repairs:3,startedAt:1,deadlineAt:2},claims:{text:'All done and tested'},attemptedBehaviours:[{phase:'blind',text:'Use it twice',evidenceRunIds:['a']},{phase:'contract',text:'Rename digits',evidenceRunIds:[]}]})]}));
+ await expect(page.locator('.toast').filter({hasText:'It breaks'})).toHaveCount(1);await page.locator('.toast').filter({hasText:'It breaks'}).getByRole('button',{name:'Show'}).click();await expect(card).toContainText('A coupon works twice.');await expect(card).not.toContainText('All done and tested');
+ await card.locator('.record-head').click();await expect(card).toContainText('One per customer');await expect(card).toContainText('Claude One claims, not checked');await expect(card.locator('li').filter({hasText:'Rename digits'})).toContainText('Where two parts meet · no test ran');
+});
+test('nothing found is never called safe, and what TX cannot follow says why',async({page})=>{
+ await start(page,view({tasks:[task('t1','held',{budget:{attempts:2,repairs:0,startedAt:1,deadlineAt:2}}),task('t2','prepared',{at:1,capability:{mode:'none',reason:{code:'unsupported',text:'Grok does not say when it has finished.'}}}),task('t3','prepared',{at:0,capability:{mode:'ask',reason:{code:'',text:''}},capture:{complete:true,missing:[],finished:true}})]}));
+ await page.locator('#challenge-open').click();await expect(page.locator('[data-record=t1]')).toContainText('not a guarantee');await expect(page.locator('#records-dialog')).not.toContainText(/safe|verified|correct\b/i);await expect(page.locator('[data-record=t2]')).toContainText('Grok does not say');await expect(page.locator('[data-record=t2]').getByRole('button',{name:'Try to break it'})).toHaveCount(0);
+ await page.locator('[data-record=t3]').getByRole('button',{name:'Try to break it'}).click();await expect.poll(async()=>(await asked(page,'start'))[0]).toMatchObject({taskId:'t3',revision:'r-t3',stopGeneration:2});
+});
+test('parts given out by the lead stand under what the user asked, also at 360 pixels',async({page})=>{
+ await start(page,view({tasks:[task('t1','prepared',{capture:{complete:true,missing:[],finished:false}}),task('t2','repairing',{parentTaskId:'t1',builder:'Codex One',provider:'codex',at:5,assignment:{text:'Write the Rust side'},budget:{attempts:1,repairs:1,startedAt:1,deadlineAt:2}})],running:true}));
+ await page.setViewportSize({width:360,height:640});await page.evaluate(()=>document.getElementById('challenge-open')!.click());const cards=page.locator('.record');await expect(cards).toHaveCount(2);await expect(cards.nth(0)).toContainText('Being built');await expect(cards.nth(1)).toHaveAttribute('data-part','true');await expect(cards.nth(1).locator('strong')).toHaveText('Write the Rust side');
+ await page.waitForTimeout(400);expect(await page.evaluate(()=>{const d=document.getElementById('records-dialog')!,b=d.querySelector('.records')!,r=d.getBoundingClientRect();return[d.scrollWidth<=d.clientWidth,b.scrollWidth<=b.clientWidth,r.right<=innerWidth,r.bottom<=innerHeight,d.scrollHeight-d.clientHeight<=1];})).toEqual([true,true,true,true,true]);await page.screenshot({path:'test-results/records-360.png'});
+ await page.setViewportSize({width:1380,height:880});await page.waitForTimeout(200);await page.screenshot({path:'test-results/records-1380.png'});
+});
+test('without a task record the old Challenge opens',async({page})=>{await opened(page,{accounts:2});await page.locator('#challenge-open').click();await expect(page.locator('#challenge-goal')).toBeVisible();});
+test('a plan and a separate copy start from what the user already asked, and stay editable',async({page})=>{
+ await start(page,view({tasks:[task('t1','prepared',{at:5,corrections:[{text:'Also on mobile'}]}),task('t0','held',{at:1,request:{text:'Older'}}),task('t2','queued',{at:9,parentTaskId:'t1',request:{text:'Part'}})]}));await page.keyboard.press('F10');await expect(page.locator('.pane-status').first()).toHaveText('Ready');
+ await page.locator('#plan-open').click();await expect(page.locator('#plan-goal')).toHaveValue('Add a <b>coupon</b> to the cart\nOne per customer\nAlso on mobile');await expect(page.locator('#plan-dialog')).toContainText('what you asked for last');expect((await calls(page,'terminal_board')).some((a:any)=>a.given.action==='plan-ask')).toBe(false);await page.keyboard.press('Escape');
+ await page.keyboard.press('Control+Shift+P');await page.locator('#palette-input').fill('separate copies');await page.keyboard.press('Enter');const name=page.locator('#copy-name');await expect(name).toHaveValue('Add a b coupon b to the cart');await name.fill('mine');await expect(name).toHaveValue('mine');
+});
+const folder='tests/fixtures/task-records/',written=readdirSync(folder).filter(f=>f.endsWith('.json')&&f!=='pairing-response.json').map(f=>({name:f.slice(0,-5),view:JSON.parse(readFileSync(folder+f,'utf8'))}));
+test('all examples from Rust are here',()=>{expect(written.length).toBeGreaterThan(15);});
+// The window asks every two seconds, so the examples are shared over three tests.
+for(const part of [0,1,2])test(`every state Rust can send is shown in words, with nothing raw, part ${part+1}`,async({page})=>{
+ await start(page,view());await page.locator('#challenge-open').click();const box=page.locator('.records');
+ for(const {name,view:next} of written.filter((_,i)=>i%3===part)){await put(page,next);await expect(page.locator('.record'),name).toHaveCount(next.tasks.length,{timeout:6000});for(const t of next.tasks){const card=page.locator(`[data-record="${t.id}"]`);await expect(card,name).toHaveAttribute('data-state',t.state,{timeout:6000});await expect(card.locator('.record-state'),name).not.toHaveText(/^$|[a-z][A-Z]|undefined/);}
+  await expect(box,name).not.toContainText(/\[object|undefined|null/);}
+});
+test('Forget names the version of that task, after a second click',async({page})=>{
+ await start(page,view({tasks:[task('t1','held')]}));await page.locator('#challenge-open').click();await page.locator('[data-record=t1] .record-head').click();await page.getByRole('button',{name:'Forget',exact:true}).click();expect(await asked(page,'forget')).toEqual([]);await page.getByRole('button',{name:'Forget these words?'}).click();await expect.poll(async()=>(await asked(page,'forget'))[0]).toMatchObject({taskId:'t1',expectedTaskRevision:7});
+});
+test('a shared result is said once, and unfinished parts cannot be started',async({page})=>{
+ const both={batchTaskIds:['t1','t2'],mixedChanges:true};await start(page,view({tasks:[task('t1','proving',both),task('t2','proving',both)],running:true}));await put(page,view({tasks:[task('t1','broken',both),task('t2','broken',both),task('t3','prepared',{headline:'waitingChildren',capture:{complete:true,missing:[],finished:true,childrenFinished:false}})]}));
+ await expect(page.locator('.toast').filter({hasText:'It breaks'})).toHaveCount(1);await page.waitForTimeout(500);await expect(page.locator('.toast').filter({hasText:'It breaks'})).toHaveCount(1);await page.locator('#challenge-open').click();const waits=page.locator('[data-record=t3]');await expect(waits).toContainText('Waits for its parts');await expect(waits.getByRole('button',{name:'Try to break it'})).toHaveCount(0);
+});
+test('steps on the way are not announced as the result, and a repair is told as one',async({page})=>{
+ await start(page,view({tasks:[task('t1','proving')],running:true}));await put(page,view({tasks:[task('t1','broken',{proofIds:['c1']})],running:true}));await expect.poll(async()=>(await asked(page,'scan')).length).toBeGreaterThan(2);await page.waitForTimeout(2300);await expect(page.locator('.toast').filter({hasText:'It breaks'})).toHaveCount(0);
+ await put(page,view({tasks:[task('t1','held',{proofIds:['c1'],budget:{attempts:2,repairs:1,startedAt:1,deadlineAt:2}})]}));await expect(page.locator('.toast').filter({hasText:'Broken, then fixed'})).toHaveCount(1,{timeout:6000});await page.locator('#challenge-open').click();await expect(page.locator('[data-record=t1]')).toContainText('not a guarantee');await expect(page.locator('[data-record=t1] .record-state')).toHaveText('Broken, then fixed');
+});
+test('a separate copy is named, and an AI that tested its own work is said',async({page})=>{
+ const read=(n:string)=>JSON.parse(readFileSync(folder+n+'.json','utf8'));await start(page,read('copy-task'));await page.locator('#challenge-open').click();await expect(page.locator('.record')).toContainText('in copy “greeting”');await expect(page.locator('.record')).not.toContainText('/fixture/copies');
+ await put(page,read('imported-copy'));await expect(page.locator('.record')).toContainText('brought in from a copy',{timeout:6000});await put(page,read('held-after-fix'));await expect(page.locator('.record')).toContainText('Tested by an AI that also worked on it',{timeout:6000});await expect(page.locator('.record-state')).toHaveText('Broken, then fixed');
+});
+test('when Grok may still work, the user can test anyway with one click',async({page})=>{
+ const v=JSON.parse(readFileSync(folder+'grok-test-anyway.json','utf8'));await start(page,v);await page.locator('#challenge-open').click();await expect(page.locator('.record')).toContainText('Grok may still be working');await expect(page.getByRole('button',{name:'Try to break it'})).toHaveCount(0);
+ await page.getByRole('button',{name:'Test anyway'}).click();await expect.poll(async()=>(await asked(page,'start'))[0]).toMatchObject({taskId:v.tasks[0].id,testAnyway:true,expectedTaskRevision:v.tasks[0].taskRevision,revision:v.tasks[0].revision});
+});

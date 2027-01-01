@@ -1,7 +1,7 @@
 [package]
 autobins = false
 name = "lean-ide"
-version = "1.11.0"
+version = "2.0.0"
 description = "A Windows coding workspace for real AI CLI terminals"
 license = "MIT"
 repository = "https://github.com/jhereeDev/tx"
@@ -22,11 +22,13 @@ required-features = ["bridge"]
 
 [features]
 bridge = []
-default = ["desktop"]
+link = ["dep:iroh"]
+default = ["desktop", "link"]
 desktop = ["dep:tauri", "dep:tauri-build", "dep:tauri-plugin-updater", "dep:tauri-plugin-dialog", "dep:tauri-plugin-notification", "dep:tauri-winrt-notification", "dep:webview2-com", "dep:windows-core"]
 custom-protocol = ["tauri/custom-protocol"]
 
 [dependencies]
+iroh = { version = "=1.7.0", optional = true }
 serde = { version = "1", features = ["derive"] }
 portable-pty = "0.9"
 dunce = "1"
@@ -40,11 +42,16 @@ getrandom = "0.3"
 hyper = { version = "1", features = ["server", "http1"] }
 hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
 http-body-util = "0.1"
-tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "net", "time", "sync"] }
+tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "rt", "net", "time", "sync", "macros", "io-util"] }
+tokio-websockets = { version = "=0.13.4", default-features = false, features = ["client", "ring", "rustls-webpki-roots", "getrandom"] }
+http = "1"
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
 tauri = { version = "2", optional = true , features = ["tray-icon", "unstable"] }
 tauri-plugin-updater = { version = "2", optional = true }
 semver = "1"
+# Already pinned transitively; parse Codex keys using TOML syntax, including escaped quoted keys.
+toml = { version = "=1.2.3", default-features = false, features = ["std", "parse", "serde"] }
 base64 = "0.22"
 minisign-verify = "0.3"
 tauri-plugin-dialog = { version = "2", optional = true }
@@ -58,7 +65,7 @@ libc = "0.2"
 webview2-com = { version = "0.39", optional = true }
 windows-core = { version = "0.62", optional = true }
 tauri-winrt-notification = { version = "0.8", optional = true }
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_LibraryLoader", "Win32_Security", "Win32_Security_Cryptography", "Win32_System_Memory", "Win32_System_Power", "Win32_Storage_FileSystem", "Win32_System_SystemInformation", "Wdk_System_SystemServices", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_LibraryLoader", "Win32_Security", "Win32_Security_Cryptography", "Win32_Security_Credentials", "Win32_System_Memory", "Win32_System_Power", "Win32_Storage_FileSystem", "Win32_System_SystemInformation", "Wdk_System_SystemServices", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse"] }
 
 [build-dependencies]
 tauri-build = { version = "2", optional = true , features = [] }
@@ -70,3 +77,4 @@ strip = true
 
 [dev-dependencies]
 minisign = "0.8"
+tokio-websockets = { version = "=0.13.4", default-features = false, features = ["server"] }

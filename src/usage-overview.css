@@ -1,0 +1,32 @@
+.usage-overview{display:flex;flex-direction:column;gap:12px;width:min(860px,86vw);max-width:100%;container-type:inline-size;color:var(--text,#cdd6f4)}
+.usage-note{margin:0;color:var(--muted,#9399b2);font-size:12px}
+.usage-count,#usage-overview-count{margin:0;font-size:13px}
+.usage-filters{display:flex;flex-wrap:wrap;gap:8px}
+.usage-filters label{display:flex;flex-direction:column;gap:3px;font-size:11px;color:var(--muted,#9399b2)}
+.usage-filters select{min-width:120px;max-width:220px;padding:4px 6px;color:var(--text,#cdd6f4);background:var(--panel,#111116);border:1px solid var(--border,#26262f)}
+.usage-heat{--day:clamp(9px,calc((100cqw - 38px)/53 - 3px),12px);display:grid;grid-template-columns:auto 1fr;grid-template-rows:auto auto;gap:4px 6px;overflow-x:auto;padding-bottom:4px}
+.usage-months{grid-column:2;display:grid;grid-auto-flow:column;grid-auto-columns:var(--day);gap:3px;font-size:10px;color:var(--muted,#9399b2);min-height:12px}
+.usage-months span{overflow:visible;white-space:nowrap}
+.usage-weekdays{grid-row:2;display:grid;grid-template-rows:repeat(7,var(--day));gap:3px;font-size:10px;color:var(--muted,#9399b2);line-height:var(--day)}
+.usage-cells{grid-column:2;grid-row:2;display:grid;grid-auto-flow:column;grid-template-rows:repeat(7,var(--day));grid-auto-columns:var(--day);gap:3px}
+.usage-day{width:var(--day);height:var(--day);padding:0;border:0;border-radius:2px;background:#2a2a2a;color:transparent}
+.usage-day[data-level="1"]{background:#3d4a3a}
+.usage-day[data-level="2"]{background:#5d7a52}
+.usage-day[data-level="3"]{background:#86b56f}
+.usage-day[data-level="4"]{background:#c6e6a8}
+.usage-day:focus-visible{outline:2px solid var(--accent,#cba6f7);outline-offset:1px}
+.usage-day:disabled{visibility:hidden}
+.usage-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px 14px;margin:0}
+.usage-stat{min-width:0}
+.usage-stats dt{font-size:11px;color:var(--muted,#9399b2)}
+.usage-stats dd{margin:0;font-size:15px;color:var(--text,#cdd6f4);overflow-wrap:anywhere}
+.usage-providers{margin:0;padding:0;list-style:none;display:flex;flex-wrap:wrap;gap:8px 16px;font-size:12px;color:var(--muted,#9399b2)}
+#usage-overview-dialog{width:min(920px,96vw);max-width:96vw;background:#14141a;color:#cdd6f4}
+#usage-overview-dialog .ax-dialog-body{max-height:min(72vh,680px);overflow:auto}
+@media (max-width:420px){
+ .usage-overview{width:100%}
+ .usage-stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .usage-filters select{max-width:100%;min-width:0}
+ #usage-overview-dialog{width:96vw}
+}
+.usage-more{display:flex;justify-content:flex-start}

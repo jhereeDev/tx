@@ -4,9 +4,10 @@ import {resolve} from 'node:path';
 
 // Serve only through routes: no preview server, credentials or connection to a real PC.
 const origin = 'http://tx.test';
-const csp = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+const csp = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const folder = resolve(import.meta.dirname, '../src-tauri/remote');
-const files = new Map(['index.html','marks.js','app.js','app.css'].map(name=>[name,readFileSync(resolve(folder,name),'utf8')]));
+const files = new Map(['index.html','marks.js','app.js','link.js','app.css','sw.js','manifest.webmanifest'].map(name=>[name,readFileSync(resolve(folder,name),'utf8')]));
+const icons = new Map(['icon.png','icon-192.png','icon-512.png'].map(name=>[name,readFileSync(resolve(folder,name))]));
 type Call = {path:string; body:any; headers:Record<string,string>};
 async function boot(page:Page, options:{paired?:boolean; may?:'look'|'type'; status?:string; text?:string} = {}) {
   const mock = {
@@ -14,10 +15,10 @@ async function boot(page:Page, options:{paired?:boolean; may?:'look'|'type'; sta
     sendState:'sent', sendError:0, abortSend:false, sendWhy:'', keyError:0,
     screen:7, screenStatus:options.status ?? 'ready', text:options.text ?? 'Hello from the PC',
     calls:[] as Call[], chat:undefined as undefined | null | {rev:string; messages:{who:string; text:string; count?:number}[]}, gate:null as null | Promise<void>, screenGate:null as null | Promise<void>,
-    state:{pc:'My PC',workspace:'Personal',may:options.may ?? 'type',rev:1,ais:[
+    state:{pc:'My PC',workspace:'Personal',may:options.may ?? 'type',rev:1,at:1700000000,ais:[
       {id:'ready',name:'Codex',provider:'codex',project:'Other',status:'ready',title:'Building'},
       {id:'ask /?&',name:'Claude',provider:'claude',project:'TX',status:'waiting',title:'Needs a choice'},
-      {id:'second',name:'Grok',provider:'grok',project:'TX',status:'working',title:'Reviewing'},
+      {id:'second',name:'Grok',provider:'grok',project:'TX',status:'working',title:'Reviewing',session:'second:1'},
     ]},
   };
   if (mock.paired) await page.addInitScript(()=>localStorage.setItem('tx-remote-key','fixture-pair-key'));
@@ -28,12 +29,15 @@ async function boot(page:Page, options:{paired?:boolean; may?:'look'|'type'; sta
     const url = new URL(request.url());
     if (!url.pathname.startsWith('/api/')) {
       const name = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
+      const icon = icons.get(name);
+      if (icon) return route.fulfill({status:200,body:icon,contentType:'image/png',headers:{'Content-Security-Policy':csp}});
       const body = files.get(name);
-      return route.fulfill({status:body ? 200 : 404,body:body ?? '',contentType:name.endsWith('.js')?'text/javascript':name.endsWith('.css')?'text/css':'text/html',headers:{'Content-Security-Policy':csp}});
+      const contentType = name.endsWith('.js')?'text/javascript':name.endsWith('.css')?'text/css':name.endsWith('.webmanifest')?'application/manifest+json':'text/html';
+      return route.fulfill({status:body ? 200 : 404,body:body ?? '',contentType,headers:{'Content-Security-Policy':csp}});
     }
     mock.calls.push({path:url.pathname,body:request.method()==='POST'?request.postDataJSON():null,headers:request.headers()});
     if (!['/api/pair','/api/pair-wait'].includes(url.pathname) && request.headers()['x-tx-key'] !== 'fixture-pair-key') return json(route,{error:'Missing page key'},401);
-    if (['/api/send','/api/key'].includes(url.pathname)) {
+    if (['/api/send','/api/key','/api/stop'].includes(url.pathname)) {
       const once = request.postDataJSON().once;
       if (typeof once !== 'string' || !/^[a-z0-9-]{16,64}$/i.test(once) || usedCommands.has(once)) return json(route,{error:'Invalid or reused command ID'},400);
       usedCommands.add(once);
@@ -58,6 +62,9 @@ async function boot(page:Page, options:{paired?:boolean; may?:'look'|'type'; sta
         if (mock.abortSend) return route.abort('connectionfailed');
         return json(route,mock.sendError ? {error:'Send error'} : {state:mock.sendState,why:mock.sendWhy},mock.sendError || 200);
       case '/api/key': return json(route,mock.keyError ? {error:'Screen changed'} : {state:'sent'},mock.keyError || 200);
+      case '/api/tasks': return json(route,{tasks:[]});
+      case '/api/usage': return json(route,{usage:[]});
+      case '/api/stop': return json(route,{state:'stopped'});
       default: return json(route,{error:'Missing route'},404);
     }
   });
@@ -65,7 +72,9 @@ async function boot(page:Page, options:{paired?:boolean; may?:'look'|'type'; sta
   return mock;
 }
 async function open(page:Page, name='Codex') {
-  await page.locator('button.ai').filter({has:page.locator('strong',{hasText:name})}).click();
+  await page.getByRole('button',{name:name === 'Claude' ? 'Needs you' : 'AIs',exact:true}).click();
+  const list = name === 'Claude' ? '#needs-list' : '#ais-list';
+  await page.locator(list+' button.card').filter({hasText:name}).click();
   await expect(page.locator('#screen')).not.toHaveText('Loading screen…');
 }
 const calls = (mock:Awaited<ReturnType<typeof boot>>, path='/api/send')=>mock.calls.filter(call=>call.path===path);
@@ -79,19 +88,19 @@ for (const width of [360,1440]) {
       await page.getByLabel('Device name').fill('My phone');
       await page.getByRole('button',{name:'Ask to connect'}).click();
       await expect(page.locator('#pair-wait')).toBeVisible();
-      await expect(page.locator('#list')).toBeHidden();
+      await expect(page.locator('#needs')).toBeHidden();
       const call = calls(mock,'/api/pair')[0];
       expect(call.body).toEqual({code:'ABCD1234',name:'My phone'});
       expect(call.headers['x-tx']).toBe('1');
       expect(call.headers['content-type']).toBe('application/json');
       expect(call.headers.origin).toBe(origin);
       mock.approval='yes';
-      await expect(page.locator('#list')).toBeVisible();
+      await expect(page.locator('#needs')).toBeVisible();
       expect(calls(mock,'/api/pair')).toHaveLength(1);
       expect(call.headers['x-tx-key']).toBeUndefined();
       expect(await page.evaluate(()=>localStorage.getItem('tx-remote-key'))).toBe('fixture-pair-key');
       await page.reload();
-      await expect(page.locator('#list')).toBeVisible();
+      await expect(page.locator('#needs')).toBeVisible();
     });
     test('accepts the displayed pairing code with spaces or hyphens',async({page})=>{
       const mock=await boot(page,{paired:false});
@@ -144,8 +153,10 @@ for (const width of [360,1440]) {
       mock.screenGate=new Promise<void>(resolve=>release=resolve);
       const failed:string[]=[];
       page.on('requestfailed',request=>failed.push(new URL(request.url()).pathname));
-      await page.locator('.ai').filter({has:page.locator('strong',{hasText:'Codex'})}).click();
-      await expect.poll(()=>calls(mock,'/api/screen').length).toBe(1);
+      await page.getByRole('button',{name:'AIs',exact:true}).click();
+      await page.locator('button.card').filter({hasText:'Codex'}).click();
+      // Needs you also reads the waiting screen, so the open AI is the second read.
+      await expect.poll(()=>calls(mock,'/api/screen').length).toBe(2);
       await page.clock.runFor(9000);
       expect(failed).toEqual([]);
       await page.clock.runFor(1001);
@@ -164,15 +175,19 @@ for (const width of [360,1440]) {
     });
     test('groups projects with waiting AIs first and keeps keyboard focus',async({page})=>{
       await boot(page);
-      await expect(page.locator('#projects h2')).toHaveText(['TX','Other']);
-      await expect(page.locator('.ai strong')).toHaveText(['Claude','Grok','Codex']);
-      await page.locator('.ai').first().focus();
+      await expect(page.locator('#needs-list .card')).toContainText('Claude');
+      await expect(page.locator('#needs-list .card strong')).toHaveText(['Hello from the PC']);
+      await expect(page.locator('#needs-list .need-answers')).toHaveCount(0);
+      await page.getByRole('button',{name:'AIs',exact:true}).click();
+      await expect(page.locator('#ais-list .card strong')).toHaveText(['Codex','Claude','Grok']);
+      await page.locator('#ais-list .card').first().focus();
       await page.waitForTimeout(2200);
-      await expect(page.locator('.ai').first()).toBeFocused();
+      await expect(page.locator('#ais-list .card').first()).toBeFocused();
       await page.keyboard.press('Enter');
-      await expect(page.locator('#detail')).toBeVisible();
-      await page.getByRole('button',{name:'All AIs'}).click();
-      await expect(page.locator('.ai').first()).toBeFocused();
+      await expect(page.locator('#chat')).toBeVisible();
+      await page.getByRole('button',{name:'Back'}).click();
+      // Codex was opened from the AIs list, so Back returns there and keeps that card focused.
+      await expect(page.locator('#ais-list .card').first()).toBeFocused();
     });
     test('renders terminal text and server names literally under CSP',async({page})=>{
       const errors:string[]=[];
@@ -284,7 +299,7 @@ for (const width of [360,1440]) {
       const mock=await boot(page);
       await open(page);
       mock.screenError=503;
-      await expect(page.locator('#notice')).toContainText('No connection');
+      await expect(page.locator('#notice')).toContainText('Your PC cannot be reached');
       await expect(page.locator('#send')).toBeDisabled();
       mock.screenError=0;
       await expect(page.locator('#retry')).toBeHidden();
@@ -334,14 +349,14 @@ for (const width of [360,1440]) {
       mock.text+='\nNew line';
       await expect(page.locator('#screen')).toContainText('New line');
       expect(await top()).toBe(40);
-      await page.getByRole('button',{name:'Go to latest text'}).click();
+      await page.getByRole('button',{name:'Newest'}).click();
       await expect.poll(top).toBeGreaterThan(500);
     });
     test('shows the conversation as messages, and the screen on request',async({page})=>{
       const mock=await boot(page);
       mock.chat={rev:'1',messages:[{who:'you',text:'Check *this*',count:1},{who:'steps',text:'Bash',count:12},{who:'ai',text:'## Done\n\nAll **good**, see `a.ts`.\n\n| # | Do | See |\n|---|---|---|\n| A | Tap **it** | A `x` list |\n\n1. one\n2. two\n\n```\nnpm test\n```\n[site](https://example.com/a) and https://example.com/b.'},{who:'other',text:'[TX] Message 1 of 6 from Codex: hi'}]};
       await open(page);
-      const chat=page.locator('#chat');
+      const chat=page.locator('#messages');
       await expect(chat).toBeVisible();await expect(page.locator('#screen')).toBeHidden();
       await expect(chat.locator('.by-you')).toContainText('Check *this*');await expect(chat.locator('.by-you')).toContainText('1 picture');
       await expect(chat.locator('.by-steps')).toHaveText('12 stepsBash');await expect(chat.locator('.by-ai h2')).toHaveText('Done');
@@ -349,19 +364,19 @@ for (const width of [360,1440]) {
       await expect(chat.locator('ol li')).toHaveText(['one','two']);await expect(chat.locator('.by-ai>pre')).toHaveText('npm test');
       await expect(chat.locator('a')).toHaveText(['site','https://example.com/b']);await expect(chat.locator('a').first()).toHaveAttribute('rel','noopener noreferrer');
       await expect(chat.locator('.by-other p')).toBeHidden();
-      // Answers use the whole width there is, also a row of a table.
-      const wide=(await chat.boundingBox())!.width;for(const part of ['.by-ai','.by-ai tr >> nth=-1'])expect((await chat.locator(part).boundingBox())!.width).toBeGreaterThan(Math.min(wide,760)*.85);
+      // Bubbles stay inside the chat, and a table row still uses the bubble.
+      const wide=(await chat.boundingBox())!.width;expect((await chat.locator('.by-ai').boundingBox())!.width).toBeLessThanOrEqual(wide);expect((await chat.locator('.by-ai tr >> nth=-1').boundingBox())!.width).toBeGreaterThan(40);
       expect(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth)).toBe(false);
       await page.getByRole('button',{name:'Screen',exact:true}).click();await expect(page.locator('#screen')).toHaveText('Hello from the PC');await expect(chat).toBeHidden();
       await page.getByRole('button',{name:'Chat',exact:true}).click();await expect(chat).toBeVisible();
       mock.chat={rev:'2',messages:[...mock.chat.messages,{who:'ai',text:'More'}]};await expect(chat.locator('.said').last()).toHaveText('More');
-      await page.getByRole('button',{name:'All AIs'}).click();mock.chat=null;await open(page,'Grok');await expect(page.locator('#screen')).toBeVisible();await expect(chat).toBeHidden();await expect(page.locator('#swap')).toBeHidden();
+      await page.getByRole('button',{name:'Back'}).click();mock.chat=null;await open(page,'Grok');await expect(page.locator('#screen')).toBeVisible();await expect(chat).toBeHidden();await expect(page.locator('#swap')).toBeHidden();
     });
     test('words of an AI never become HTML or a dangerous link',async({page})=>{
       const mock=await boot(page);const bad='<img src=x onerror="window.pwned=1"> [a](javascript:window.pwned=1) [b](data:text/html,x) **<script>window.pwned=1</script>**\n\n| <b>h</b> |\n|---|\n| <img src=x> |';
       mock.chat={rev:'1',messages:[{who:'ai',text:bad},{who:'you',text:bad},{who:'other',text:bad},{who:'<x>',text:'odd'}]};
-      await open(page);await expect(page.locator('#chat')).toContainText('<img src=x onerror');
-      expect(await page.locator('#chat img,#chat script,#chat a,#chat b').count()).toBe(0);expect(await page.evaluate(()=>(window as any).pwned)).toBeUndefined();
+      await open(page);await expect(page.locator('#messages')).toContainText('<img src=x onerror');
+      expect(await page.locator('#messages img,#messages script,#messages a,#messages b').count()).toBe(0);expect(await page.evaluate(()=>(window as any).pwned)).toBeUndefined();
     });
     test('a question shows the end of the screen above its answer keys',async({page})=>{
       const mock=await boot(page,{status:'waiting',text:'First line\n'+'old\n'.repeat(60)+'─'.repeat(40)+' Allow this? '+'─'.repeat(40)+'\n│ Run npm test?        │\n│ 1. Yes               │\n│ 2. No                │\n\n'});
@@ -369,15 +384,21 @@ for (const width of [360,1440]) {
       await open(page,'Claude');const q=page.locator('#question');await expect(q).toBeVisible();await expect(q).toContainText('Run npm test?\n1. Yes\n2. No');expect(await q.textContent()).not.toContain('│');
       // Nothing is left out, and the end is in view.
       await expect(q).toContainText('First line');await expect(q).toContainText('──────── Allow this? ────────');expect(await q.evaluate(e=>e.scrollHeight-e.clientHeight-e.scrollTop)).toBeLessThan(3);
-      await page.getByRole('button',{name:'1',exact:true}).click();await expect.poll(()=>calls(mock,'/api/key').length).toBe(1);expect(calls(mock,'/api/key')[0].body).toMatchObject({key:'1',screen:7});
+      await page.locator('#keys').getByRole('button',{name:'Yes',exact:true}).click();await expect.poll(()=>calls(mock,'/api/key').length).toBe(1);expect(calls(mock,'/api/key')[0].body).toMatchObject({key:'1',screen:7});
       mock.screenStatus='ready';await expect(q).toBeHidden();
     });
     test('the conversation stays where the user reads and a failing one leaves the screen',async({page})=>{
       const mock=await boot(page);const many=Array.from({length:30},(_,n)=>({who:'ai',text:`Answer ${n}\n\nwith a second line`}));mock.chat={rev:'1',messages:many};
-      await open(page);const chat=page.locator('#chat'),top=()=>chat.evaluate(e=>e.scrollTop);await expect.poll(top).toBeGreaterThan(500);
+      await open(page);const chat=page.locator('#messages'),top=()=>chat.evaluate(e=>e.scrollTop);await expect.poll(top).toBeGreaterThan(500);
       await chat.evaluate(e=>{e.scrollTop=30;e.dispatchEvent(new Event('scroll'));});mock.chat={rev:'2',messages:[...many,{who:'ai',text:'Newest'}]};
-      await expect(chat).toContainText('Newest');expect(await top()).toBe(30);await page.getByRole('button',{name:'Go to latest text'}).click();await expect.poll(top).toBeGreaterThan(500);
-      mock.chat={rev:'3',messages:[{who:'ai'} as any]};await page.waitForTimeout(2300);await expect(chat).toContainText('Newest');await expect(page.locator('#notice')).toBeEmpty();
+      await expect(chat).toContainText('Newest');expect(await top()).toBe(30);await page.getByRole('button',{name:'Newest'}).click();await expect.poll(top).toBeGreaterThan(500);
+      const long='Start of the long answer. '+'The phone should keep this paragraph readable. '.repeat(40);
+      mock.chat={rev:'4',messages:[...many,{who:'ai',text:long}]};
+      await expect(chat).toContainText('Start of the long answer.');
+      await expect(chat.getByText('Start of the long answer.')).toBeVisible();
+      const tall=await chat.evaluate(el=>{const last=el.querySelector('.said:last-child');return !!last&&last.offsetHeight>el.clientHeight;});
+      if(tall) await expect.poll(async()=>chat.evaluate(el=>{const last=el.querySelector('.said:last-child');return last?Math.round(last.getBoundingClientRect().top-el.getBoundingClientRect().top):999;})).toBeLessThan(20);
+      mock.chat={rev:'5',messages:[{who:'ai'} as any]};await page.waitForTimeout(2300);await expect(chat).toContainText('Start of the long answer.');await expect(page.locator('#notice')).toBeEmpty();
     });
     test('fits the viewport with 44px targets, including a keyboard-height viewport',async({page})=>{
       await boot(page,{status:'waiting'});
@@ -405,8 +426,9 @@ for (const width of [360,1440]) {
       mock.stateError=409;
       await expect(page.locator('#notice')).toContainText('off or closing');
       const count=calls(mock,'/api/screen').length;
-      await page.getByRole('button',{name:'All AIs'}).click();
-      await page.locator('.ai').filter({has:page.locator('strong',{hasText:'Claude'})}).click();
+      await page.getByRole('button',{name:'Back'}).click();
+      await page.getByRole('button',{name:'Needs you',exact:true}).click();
+      await page.locator('#needs-list button.card').filter({hasText:'Claude'}).click();
       await expect(page.locator('#retry')).toBeVisible();
       expect(calls(mock,'/api/screen')).toHaveLength(count);
       mock.stateError=0;
@@ -428,7 +450,7 @@ for (const width of [360,1440]) {
       await expect(page.locator('#pair-wait')).toBeVisible();
       expect(calls(mock,'/api/state')).toHaveLength(1);
       mock.approval='yes';
-      await expect(page.locator('#list')).toBeVisible();
+      await expect(page.locator('#needs')).toBeVisible();
     });
     test('restores answer focus and names additional supported answers',async({page})=>{
       const mock=await boot(page,{status:'waiting'});
@@ -452,12 +474,12 @@ for (const width of [360,1440]) {
       await open(page);
       await page.locator('#prompt').fill('To Codex');
       await page.locator('#send').click();
-      await page.getByRole('button',{name:'All AIs'}).click();
+      await page.getByRole('button',{name:'Back'}).click();
       await open(page,'Claude');
       release();
       await expect(page.locator('#prompt')).not.toHaveAttribute('readonly');
       await expect(page.locator('#notice')).toBeEmpty();
-      await page.getByRole('button',{name:'All AIs'}).click();
+      await page.getByRole('button',{name:'Back'}).click();
       await open(page);
       await expect(page.locator('#notice')).toContainText('not sent');
     });
@@ -466,10 +488,10 @@ for (const width of [360,1440]) {
       await open(page);
       await page.locator('#prompt').fill('A draft');
       mock.stateError=503;
-      await expect(page.locator('#notice')).toContainText('No connection');
+      await expect(page.locator('#notice')).toContainText('Your PC cannot be reached');
       const screens=calls(mock,'/api/screen').length;
       await expect.poll(()=>calls(mock,'/api/screen').length).toBeGreaterThan(screens);
-      await expect(page.locator('#notice')).toContainText('No connection');
+      await expect(page.locator('#notice')).toContainText('Your PC cannot be reached');
       await expect(page.locator('#send')).toBeDisabled();
       await expect(page.locator('#prompt')).toBeEditable();
     });
@@ -477,7 +499,7 @@ for (const width of [360,1440]) {
       const mock=await boot(page);
       await open(page);
       mock.state.ais=mock.state.ais.filter(ai=>ai.id!=='ready');
-      await expect(page.locator('#list-title')).toBeFocused();
+      await expect(page.locator('#ais-title')).toBeFocused();
       await open(page,'Claude');
       mock.paired=false;
       await expect(page.locator('#pair-title')).toBeFocused();
@@ -510,7 +532,7 @@ for (const width of [360,1440]) {
       await page.locator('#prompt').fill('Second');
       await page.locator('#send').click();
       await expect(page.locator('#uncertain')).toBeVisible();
-      await page.getByRole('button',{name:'All AIs'}).click();
+      await page.getByRole('button',{name:'Back'}).click();
       await open(page);
       await expect(page.locator('#uncertain')).toBeVisible();
       await expect(page.locator('#notice')).not.toContainText('Sent to the PC.');
@@ -524,12 +546,12 @@ for (const width of [360,1440]) {
       await open(page);
       await page.locator('#prompt').fill('To Codex');
       await page.locator('#send').click();
-      await page.getByRole('button',{name:'All AIs'}).click();
+      await page.getByRole('button',{name:'Back'}).click();
       await open(page,'Claude');
       release();
       await expect(page.locator('#prompt')).not.toHaveAttribute('readonly');
       await expect(page.locator('#notice')).toBeEmpty();
-      await page.getByRole('button',{name:'All AIs'}).click();
+      await page.getByRole('button',{name:'Back'}).click();
       await open(page);
       await expect(page.locator('#notice')).toHaveText('Send error');
     });
@@ -547,7 +569,7 @@ for (const width of [360,1440]) {
       await page.locator('#send').click();
       await expect(page.locator('#notice')).toContainText('not sent');
       mock.screenError=503;
-      await expect(page.locator('#notice')).toContainText('No connection');
+      await expect(page.locator('#notice')).toContainText('Your PC cannot be reached');
       mock.screenError=0;
       await expect(page.locator('#notice')).toContainText('not sent');
     });
@@ -559,10 +581,11 @@ for (const width of [360,1440]) {
       await open(page);
       await page.locator('#prompt').fill('Maybe delivered');
       await page.locator('#send').click();
-      await page.getByRole('button',{name:'All AIs'}).click();
+      await page.getByRole('button',{name:'Back'}).click();
       let oldScreen!:()=>void;
       mock.screenGate=new Promise<void>(resolve=>oldScreen=resolve);
-      await page.locator('.ai').filter({has:page.locator('strong',{hasText:'Codex'})}).click();
+      await page.getByRole('button',{name:'AIs',exact:true}).click();
+      await page.locator('button.card').filter({hasText:'Codex'}).click();
       await expect.poll(()=>calls(mock,'/api/screen').length).toBeGreaterThanOrEqual(2);
       let freshScreen!:()=>void;
       mock.screenGate=new Promise<void>(resolve=>freshScreen=resolve);
@@ -593,4 +616,17 @@ for (const width of [360,1440]) {
 test('the page has the same marks as TX',()=>{
   const inTx=/const marks:Record<string,string\[\]>=(\{.*?\});/s.exec(readFileSync(resolve(import.meta.dirname,'../src/ai-icons.ts'),'utf8'))![1];
   expect(files.get('marks.js')).toContain(inTx);
+});
+
+test('on 360 the Screen button stays beside Stop',async({page})=>{
+  await page.setViewportSize({width:360,height:740});
+  const mock=await boot(page,{status:'working',text:'Reviewing'});
+  mock.state.ais=[{id:'grok',name:'Grok',provider:'grok',project:'TX',status:'working',title:'Reviewing',session:'grok:1'}];
+  mock.chat={rev:'1',messages:[{who:'ai',text:'Working'}]};
+  await open(page,'Grok');
+  const stop=await page.locator('#stop').boundingBox();
+  const screen=await page.locator('#swap').boundingBox();
+  expect(stop&&screen).toBeTruthy();
+  expect(Math.abs(stop!.y-screen!.y)).toBeLessThan(4);
+  expect(screen!.x).toBeGreaterThan(stop!.x);
 });

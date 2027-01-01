@@ -34,6 +34,8 @@ pub struct ProcessResult {
     pub stderr: String,
     pub cancelled: bool,
 }
+/// Some computers have hundreds of them.
+pub const MAX_ENV: usize = 1024;
 fn validate(r: &Request) -> Result<(), String> {
     if !r.program.is_absolute() || !r.cwd.is_absolute() {
         return Err("Program and working directory must be absolute.".into());
@@ -41,7 +43,7 @@ fn validate(r: &Request) -> Result<(), String> {
     if r.stdin.len() > INPUT
         || r.args.len() > 128
         || r.args.iter().any(|a| a.len() > 8192 || a.contains('\0'))
-        || r.env.len() > 128
+        || r.env.len() > MAX_ENV
         || r.remove_env.len() > 128
     {
         return Err("Agent request exceeds its input limits.".into());
@@ -276,6 +278,9 @@ fn run_inner(
     #[cfg(not(target_os = "linux"))]
     let worker = std::env::current_exe().map_err(|_| "App executable unavailable.")?;
     let mut cmd = Command::new(worker);
+    // The installed app has no console, but a build for development has one, and each helper would open a window.
+    #[cfg(windows)]
+    { use std::os::windows::process::CommandExt; cmd.creation_flags(0x08000000); }
     #[cfg(not(test))]
     cmd.arg("--ax-agent-worker");
     #[cfg(test)]
@@ -801,5 +806,47 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
         assert!(result.unwrap().cancelled);
         assert!(started.elapsed() < Duration::from_secs(5));
+    }
+}
+
+/// TX has no console of its own, so Windows opens one on the user's screen for every console program that is started
+/// without this flag. Read from the source, because no test sees that screen.
+#[cfg(test)]
+mod console_tests {
+    use std::{fs, path::Path};
+    /// The source without its test modules.
+    fn shipped(source: &str) -> String {
+        let (mut out, mut inside, mut marked) = (String::new(), false, false);
+        for line in source.lines() {
+            if inside { inside = line != "}"; out.push('\n'); continue; }
+            if (marked || line.starts_with("#[cfg(test)]")) && line.contains("mod ") && line.contains('{') { inside = true; out.push('\n'); continue; }
+            marked = line.starts_with("#[cfg(") && line.contains("test") || marked && line.starts_with("#[");
+            out.push_str(line);
+            out.push('\n');
+        }
+        out
+    }
+    #[test]
+    fn no_program_is_started_with_a_console_on_the_users_screen() {
+        // Started only on Linux or a Mac.
+        const ELSEWHERE: [&str; 4] = ["\"xdg-open\"", "\"/init\"", "\"/usr/bin/", "shell)"];
+        let (mut open, mut seen) = (vec![], 0);
+        for file in fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("src")).unwrap().flatten() {
+            let name = file.file_name().to_string_lossy().into_owned();
+            if !name.ends_with(".rs") || name.ends_with("_tests.rs") { continue; }
+            let source = shipped(&fs::read_to_string(file.path()).unwrap().replace("\r\n", "\n"));
+            for (at, start) in source.match_indices("Command::new(") {
+                let after = &source[at + start.len()..];
+                seen += 1;
+                // Up to the end of its function.
+                let head = source[..at].lines().rev().find(|l| l.contains("fn ")).unwrap_or("");
+                let close = format!("\n{}}}\n", &head[..head.len() - head.trim_start().len()]);
+                let end = after.find(&close).unwrap_or(after.len());
+                if after[..end].contains("creation_flags(") || ELSEWHERE.iter().any(|p| after.starts_with(p)) { continue; }
+                open.push(format!("{name}:{} {}", source[..at].lines().count(), after.lines().next().unwrap_or("").chars().take(60).collect::<String>()));
+            }
+        }
+        assert!(seen > 10, "the starts of programs were not found any more: {seen}");
+        assert!(open.is_empty(), "these show a console:\n{}", open.join("\n"));
     }
 }

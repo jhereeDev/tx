@@ -54,13 +54,13 @@ test('automatic checking runs again after six hours without installing',async({p
 });
 test('confirmation names working and waiting AIs by their display names',async({page})=>{
  await opened(page,{accounts:2});await mock(page);await page.keyboard.press('F10');await expect.poll(()=>page.evaluate(()=>Object.keys((window as any).terms).length)).toBe(2);
- for(const [index,name] of ['Claude Personal','Codex Pro'].entries()){
+ for(const [index,name] of ['Claude One','Codex Two'].entries()){
   await page.locator('.terminal-pane-title').nth(index).click({button:'right'});await page.getByRole('menuitem',{name:'Rename...',exact:true}).click();await page.getByLabel('Terminal name',{exact:true}).fill(name);await page.locator('#terminal-rename-save').click();
  }
  await say(page,0,'\x1b[2J\x1b[H✻ Working… (3s · esc to interrupt)\r\n');await say(page,1,'\x1b[2J\x1b[HDo you want to proceed?\r\n❯ 1. Yes\r\n');
  await expect(page.locator('.pane-status').nth(0)).toHaveText('Working');await expect(page.locator('.pane-status').nth(1)).toHaveText('Needs you');
  await check(page);await page.locator('#update-install').click();
- await expect(page.locator('#close-description')).toHaveText('Updating stops TX. These AIs are still working and will stop: Claude Personal. These AIs are waiting for an answer and will stop: Codex Pro. Local checkpoints and existing handoffs will be saved.');await page.locator('#close-cancel').click();
+ await expect(page.locator('#close-description')).toHaveText('Updating stops TX. These AIs are still working and will stop: Claude One. These AIs are waiting for an answer and will stop: Codex Two. Local checkpoints and existing handoffs will be saved.');await page.locator('#close-cancel').click();
 });
 test('default updates are omitted from saved settings, including Advanced JSON',async({page})=>{
  await opened(page);await mock(page);

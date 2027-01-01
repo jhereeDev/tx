@@ -54,9 +54,19 @@ async function taskFixture(page:Page){
 test('both presets fill the form without running, and News exposes Grok',async({page})=>{
  await opened(page,{accounts:1});await taskFixture(page);await palette(page,'Scheduled tasks');const d=page.locator('#plans-dialog');
  await d.getByRole('button',{name:'News (Grok)',exact:true}).click();await expect(d.locator('#plan-account')).toHaveValue('g1');
- await expect(d.locator('#plan-people')).toHaveValue('Elon Musk, Sam Altman, Dario Amodei, xAI, OpenAI, Anthropic');
+ await expect(d.locator('#plan-people')).toHaveValue('');
+ await expect.poll(async()=>d.locator('#plan-prompt').inputValue()).toContain('typescript');
+ expect(await d.locator('#plan-prompt').inputValue()).toContain('"lesson"');
+ await page.evaluate(()=>{(window as any).disk['package.json']=JSON.stringify({dependencies:{react:'1','@company/tool':'1','secret-lib':'1'}});});
+ await d.getByRole('button',{name:'News (Grok)',exact:true}).click();
+ await expect.poll(async()=>d.locator('#plan-prompt').inputValue()).toContain('react');
+ expect(await d.locator('#plan-prompt').inputValue()).not.toMatch(/company|secret-lib|@company/);
  await d.locator('#plan-people').fill('OpenAI, xAI');
- expect(await d.locator('#plan-prompt').inputValue()).toContain('last day about OpenAI, xAI');
+ expect(await d.locator('#plan-prompt').inputValue()).toContain('about OpenAI, xAI');
+ expect(await d.locator('#plan-prompt').inputValue()).toContain('shared on X');
+ expect(await d.locator('#plan-prompt').inputValue()).toContain('At most 10 items');
+ expect(await d.locator('#plan-prompt').inputValue()).toContain('Date only when the page states it');
+ expect(await d.locator('#plan-prompt').inputValue()).toContain('Theme at most 60 characters');
  await expect(d).toContainText("Grok's own connected servers may start with it, but this run cannot use them.");
  expect(await asked(page,'plan')).toHaveLength(0);expect(await asked(page,'now')).toHaveLength(0);
  await d.getByRole('button',{name:'Pull requests and updates',exact:true}).click();await expect(d.locator('#plan-title')).toHaveValue('Pull requests and updates');await expect(d.locator('#plan-people')).toBeHidden();
@@ -74,8 +84,99 @@ test('startup slot runs once, skips a restart within four hours, and permits a l
  await page.clock.runFor(4*3600*1000);expect(await page.evaluate(()=>(window as any).asks.runs.length)).toBe(1);
  await page.evaluate(()=>{(window as any).started+=14400;});await page.clock.runFor(21000);expect(await page.evaluate(()=>(window as any).asks.runs.length)).toBe(2);
 });
+test('one click plans daily news, then offers the first run and Change',async({page})=>{
+ await opened(page,{accounts:1});await palette(page,'Scheduled tasks');const bare=page.locator('#plans-dialog');
+ await expect(bare).toContainText('News needs a Grok account.');await expect(bare.getByRole('button',{name:'Add a Grok account'})).toBeVisible();
+ await expect(bare.getByRole('button',{name:'Get news every day'})).toHaveCount(0);await page.locator('#plans-close').click();
+ await taskFixture(page);await palette(page,'Scheduled tasks');const d=page.locator('#plans-dialog');
+ await expect(d).toContainText('Uses the Grok plan, held back from 75%.');
+ await d.getByRole('button',{name:'Get news every day'}).click();
+ await expect(d.locator('article').first()).toContainText('Every day at 09:00 · Grok One');
+ expect((await asked(page,'plan')).at(-1)).toMatchObject({kind:'news',people:'',title:'News',accountIds:['g1'],time:'09:00',days:[0,1,2,3,4,5,6],date:''});
+ expect((await asked(page,'plan')).at(-1).prompt).toContain('typescript');
+ expect((await asked(page,'plan')).at(-1).prompt).toContain('shared on X');
+ await expect(d.getByRole('button',{name:'Get the first news now'})).toBeVisible();
+ await d.getByRole('button',{name:'Change'}).click();await expect(d.locator('#plan-title')).toHaveValue('News');await expect(d.locator('#plan-time')).toHaveValue('09:00');
+ await d.getByRole('button',{name:'Get the first news now'}).click();
+ await expect.poll(()=>asked(page,'now')).toHaveLength(1);expect((await asked(page,'now'))[0].accountIds).toEqual(['g1']);
+ await expect(d.getByRole('button',{name:'Get the first news now'})).toHaveCount(0);
+});
 test('a failed Grok run is shown as failed and never sent to a terminal',async({page})=>{
  await opened(page,{accounts:1});await taskFixture(page);await palette(page,'Ask several');const d=page.locator('#asks-dialog');await d.getByLabel('Claude One').uncheck();await d.getByLabel('Grok One').check();await d.locator('#ask-question').fill('News?');await d.locator('#asks-go').click();
  await page.evaluate(()=>{const a=(window as any).asks.runs[0].answers[0];Object.assign(a,{state:'failed',text:'',note:'Grok could not finish this web task.'});});
  await expect(d.locator('[data-state="failed"]')).toContainText('Grok could not finish this web task.');expect(await calls(page,'terminal_write')).toHaveLength(0);
+});
+test('a result that arrives just as its window closes still waits for the user',async({page})=>{
+ await opened(page,{accounts:2});await palette(page,'Scheduled tasks');const d=page.locator('#plans-dialog');await expect(d).toBeVisible();
+ // The close event comes after the answer, as on a busy computer.
+ await page.evaluate(()=>{const w=window as any,e=document.getElementById('plans-dialog') as HTMLDialogElement;const late=(x:Event)=>{x.stopImmediatePropagation();e.removeEventListener('close',late,true);setTimeout(()=>e.dispatchEvent(new Event('close')),4000);};e.addEventListener('close',late,true);
+  w.asks={runs:[{id:5,plan:1,title:'Morning check',prompt:'p',at:1798434000,slot:'2026-12-28 09:00',seen:false,answers:[{account:'c1',name:'Claude One',provider:'claude',state:'done',text:'Two files.',note:'',ended:1}]}],plans:[]};e.close();});
+ await expect(page.locator('#status-team')).toHaveText('Team · 1 for you',{timeout:4000});await page.waitForTimeout(2500);expect(await asked(page,'seen')).toEqual([]);
+});
+test('a failed build starts its task once, with the end of the log',async({page})=>{
+ await page.addInitScript(()=>{const w=window as any;w.runs=[];let real:any;Object.defineProperty(w,'__TAURI_INTERNALS__',{configurable:true,get:()=>real,set:v=>{const old=v.invoke.bind(v);v.invoke=async(c:string,a:any)=>{if(c!=='builds')return old(c,a);w.calls.push({c,a});return a.given.log?{text:'x'.repeat(9000)+'cart.test.ts failed'}:{branch:'main',runs:structuredClone(w.runs)};};real=v;}});});
+ await opened(page,{accounts:3});await palette(page,'Scheduled tasks');const d=page.locator('#plans-dialog');await d.getByRole('button',{name:'Look into a failed build'}).click();await expect(page.locator('#plan-time')).toBeHidden();await d.getByRole('button',{name:'Add scheduled task'}).click();
+ await expect.poll(async()=>(await asked(page,'plan')).at(-1)).toMatchObject({event:'build',at_start:false,days:[],date:''});await expect(d.locator('[data-plan]')).toContainText('When a GitHub build fails');expect(await asked(page,'due')).toEqual([]);
+ await page.evaluate(()=>{(window as any).runs=[{id:7,attempt:1,name:'Tests',url:'https://github.com/a/b/actions/runs/7',done:true,failed:true}];});await page.clock.install().catch(()=>{});await page.clock.fastForward(61_000);
+ await expect.poll(async()=>(await asked(page,'due')).length,{timeout:9000}).toBeGreaterThan(0);const due=(await asked(page,'due'))[0];expect(due.event).toBe('7|1');expect(due.facts).toContain('cart.test.ts failed');expect(due.facts.length).toBeLessThan(7400);await page.clock.fastForward(125_000);await page.waitForTimeout(400);expect(await asked(page,'due')).toHaveLength(1);await expect(d.locator('.ask-run')).toHaveCount(1);
+});
+
+test('an opened pull request starts its task once, and a draft does not unless chosen',async({page})=>{
+ await page.addInitScript(()=>{const w=window as any;w.openedPrs=[{number:3,title:'Open since last week',url:'https://github.com/a/b/pull/3',draft:false},{number:2,title:'Old draft',url:'https://github.com/a/b/pull/2',draft:true}];let real:any;Object.defineProperty(w,'__TAURI_INTERNALS__',{configurable:true,get:()=>real,set:v=>{const old=v.invoke.bind(v);v.invoke=async(c:string,a:any)=>{if(c!=='pull_requests')return old(c,a);w.calls.push({c,a});if(a.given?.action==='opened')return{pulls:structuredClone(w.openedPrs)};return old(c,a);};real=v;}});});
+ await opened(page,{accounts:3});await palette(page,'Scheduled tasks');const d=page.locator('#plans-dialog');
+ await d.locator('#plan-repeat').selectOption('pull');
+ await page.locator('#plan-title').fill('Opened pull request');await page.locator('#plan-prompt').fill('Look at the new pull request');
+ await d.getByRole('button',{name:'Add scheduled task'}).click();
+ await expect.poll(async()=>(await asked(page,'plan')).at(-1)).toMatchObject({event:'pull',at_start:false,days:[],date:''});
+ await expect(d.locator('[data-plan]')).toContainText('When a pull request opens');
+ await expect.poll(async()=>(await calls(page,'pull_requests')).filter((x:any)=>x.given.action==='opened').length,{timeout:9000}).toBeGreaterThan(0);await page.waitForTimeout(100);
+ expect(await asked(page,'due')).toEqual([]);
+ await page.evaluate(()=>{(window as any).openedPrs=[{number:2,title:'Old draft',url:'https://github.com/a/b/pull/2',draft:false},{number:3,title:'Open since last week',url:'https://github.com/a/b/pull/3',draft:false},{number:4,title:'Keep the cart',url:'https://github.com/a/b/pull/4',draft:true}];});
+ const observed=(await calls(page,'pull_requests')).filter((x:any)=>x.given.action==='opened').length;
+ await page.clock.install().catch(()=>{});await page.clock.fastForward(61_000);
+ await expect.poll(async()=>(await calls(page,'pull_requests')).filter((x:any)=>x.given.action==='opened').length,{timeout:9000}).toBeGreaterThan(observed);
+ await page.waitForTimeout(400);expect(await asked(page,'due')).toEqual([]);
+ await page.evaluate(()=>{(window as any).openedPrs=[{number:3,title:'Open since last week',url:'https://github.com/a/b/pull/3',draft:false},{number:5,title:'Keep the cart',url:'https://github.com/a/b/pull/5',draft:false}];});
+ await page.clock.fastForward(61_000);
+ await expect.poll(async()=>(await asked(page,'due')).length,{timeout:9000}).toBeGreaterThan(0);
+ const due=(await asked(page,'due'))[0];expect(due.event).toBe('5');expect(due.facts).toContain('Keep the cart');
+ await page.clock.fastForward(125_000);await page.waitForTimeout(400);expect(await asked(page,'due')).toHaveLength(1);
+});
+test('a chosen draft pull request can start the task',async({page})=>{
+ await page.addInitScript(()=>{const w=window as any;w.openedPrs=[];let real:any;Object.defineProperty(w,'__TAURI_INTERNALS__',{configurable:true,get:()=>real,set:v=>{const old=v.invoke.bind(v);v.invoke=async(c:string,a:any)=>{if(c!=='pull_requests')return old(c,a);w.calls.push({c,a});if(a.given?.action==='opened')return{pulls:structuredClone(w.openedPrs)};return old(c,a);};real=v;}});});
+ await opened(page,{accounts:3});await palette(page,'Scheduled tasks');const d=page.locator('#plans-dialog');
+ await d.locator('#plan-repeat').selectOption('pull');
+ await page.locator('#plan-title').fill('Opened pull request');await page.locator('#plan-prompt').fill('Look at the new pull request');
+ await d.locator('#plan-drafts').check();
+ await d.getByRole('button',{name:'Add scheduled task'}).click();
+ await expect.poll(async()=>(await asked(page,'plan')).at(-1)).toMatchObject({event:'pull',drafts:true});
+ await expect.poll(async()=>(await calls(page,'pull_requests')).filter((x:any)=>x.given.action==='opened').length,{timeout:9000}).toBeGreaterThan(0);await page.waitForTimeout(100);
+ await page.evaluate(()=>{(window as any).openedPrs=[{number:8,title:'Draft cart',url:'https://github.com/a/b/pull/8',draft:true}];});
+ await page.clock.install().catch(()=>{});await page.clock.fastForward(61_000);
+ await expect.poll(async()=>(await asked(page,'due')).length,{timeout:9000}).toBeGreaterThan(0);
+ expect((await asked(page,'due'))[0].event).toBe('8');
+});
+
+test('each scheduled task decides for itself about drafts, and starts once when the draft is ready',async({page})=>{
+ await page.addInitScript(()=>{const w=window as any;w.openedPrs=[];let real:any;Object.defineProperty(w,'__TAURI_INTERNALS__',{configurable:true,get:()=>real,set:v=>{const old=v.invoke.bind(v);v.invoke=async(c:string,a:any)=>{if(c!=='pull_requests')return old(c,a);w.calls.push({c,a});if(a.given?.action==='opened')return{pulls:structuredClone(w.openedPrs)};return old(c,a);};real=v;}});});
+ await opened(page,{accounts:3});await palette(page,'Scheduled tasks');const d=page.locator('#plans-dialog');
+ await d.locator('#plan-repeat').selectOption('pull');
+ await page.locator('#plan-title').fill('Opened pull request');await page.locator('#plan-prompt').fill('Look at the new pull request');
+ await d.getByRole('button',{name:'Add scheduled task'}).click();
+ await d.locator('#plan-repeat').selectOption('pull');
+ await page.locator('#plan-title').fill('Drafts allowed here only');await page.locator('#plan-prompt').fill('Look at drafts too');
+ await d.locator('#plan-drafts').check();
+ await d.getByRole('button',{name:'Add scheduled task'}).click();
+ await expect.poll(async()=>(await asked(page,'plan')).at(-1)).toMatchObject({event:'pull',drafts:true});
+ await expect.poll(async()=>(await calls(page,'pull_requests')).filter((x:any)=>x.given.action==='opened').length,{timeout:9000}).toBeGreaterThan(0);await page.waitForTimeout(100);
+ await page.evaluate(()=>{(window as any).openedPrs=[{number:8,title:'Draft cart',url:'https://github.com/a/b/pull/8',draft:true}];});
+ await page.clock.install().catch(()=>{});await page.clock.fastForward(61_000);
+ await expect.poll(async()=>(await asked(page,'due')).length,{timeout:9000}).toBeGreaterThan(0);
+ const due=await asked(page,'due');expect(due[0].event).toBe('8');
+ expect(due.some((g:any)=>g.id===1),'The task with drafts disabled must not be scheduled for a draft').toBe(false);
+ await page.evaluate(()=>{(window as any).openedPrs=[{number:8,title:'Draft cart',url:'https://github.com/a/b/pull/8',draft:false}];});
+ await page.clock.fastForward(61_000);
+ await expect.poll(async()=>(await asked(page,'due')).filter((g:any)=>g.id===1).map((g:any)=>g.event),{timeout:9000}).toEqual(['8']);
+ await page.clock.fastForward(61_000);await page.waitForTimeout(500);
+ const all=await asked(page,'due');expect(all.filter((g:any)=>g.id===1)).toHaveLength(1);expect(all.filter((g:any)=>g.id===2)).toHaveLength(1);
 });

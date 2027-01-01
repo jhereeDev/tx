@@ -1,3 +1,4 @@
+import {chatPictures} from './chat-pictures';
 import {invoke} from '@tauri-apps/api/core';
 import {listen} from '@tauri-apps/api/event';
 import {createDialog} from './ui';
@@ -11,7 +12,7 @@ import {statusLabel,type AgentStatus} from './agent-status';
  * what it keeps in its own file, and types into it like the user. Everything shown here was written by others, so none of
  * it can act by itself.
  */
-export type Step={kind:string;label:string;detail?:string;state:'running'|'done'|'failed';file?:string;added?:number;removed?:number};
+export type Step={kind:string;label:string;detail?:string;state:'running'|'done'|'failed'|'recorded';file?:string;added?:number;removed?:number};
 export type Picture={key:string;name?:string;mime:string};
 export type Message={key:string;who:'you'|'ai'|'other'|'steps';text:string;at?:string;steps?:Step[];pictures?:Picture[]};
 /** As the CLI wrote it into its own file last. */
@@ -45,6 +46,7 @@ export function setAllViews(view:View){localStorage.setItem(VIEWS,JSON.stringify
 const count=(n:number,one:string,many:string)=>n===1?one:many.replace('#',String(n));
 /** "Ran 2 commands, edited 3 files", as a person would say it. */
 export function summary(steps:Step[]){
+ if(steps.length&&steps.every(s=>s.state==='recorded'))return `Recorded ${steps.length} ${steps.length===1?'step':'steps'}`;
  const of=(...kinds:string[])=>steps.filter(s=>kinds.includes(s.kind)),files=(all:Step[])=>new Set(all.map((s,i)=>s.file??`${i}`)).size,parts:string[]=[];
  const add=(n:number,one:string,many:string)=>{if(n)parts.push(count(n,one,many));};
  add(of('command').length,'ran a command','ran # commands');add(files(of('edit')),'edited a file','edited # files');add(files(of('read')),'read a file','read # files');
@@ -55,7 +57,7 @@ export function summary(steps:Step[]){
 /** The files changed in these steps, each once. */
 export function changed(steps:Step[]){
  const all=new Map<string,{path:string;added?:number;removed?:number}>();
- for(const s of steps){if(s.kind!=='edit'||!s.file||s.state==='failed')continue;const f=all.get(s.file)??{path:s.file};
+ for(const s of steps){if(s.kind!=='edit'||!s.file||(s.state==='failed'||s.state==='recorded'))continue;const f=all.get(s.file)??{path:s.file};
   if(s.added!==undefined)f.added=(f.added??0)+s.added;if(s.removed!==undefined)f.removed=(f.removed??0)+s.removed;all.set(s.file,f);}
  return[...all.values()];
 }
@@ -103,6 +105,7 @@ export function modeName(mode:string|undefined,bypass:boolean):{text:string;free
 
 const drafts=new Map<number,string>();
 export function createAiChat(t:Terminal,hooks:Hooks){
+ const readOnly=t.command==='grok';
  const box=node('div','','ai-chat'),talk=node('div','','ai-talk'),older=node('p','Older messages are in the terminal.','ai-chat-note'),ask=node('section','','ai-ask'),foot=node('div','','ai-foot'),line=node('p','','ai-chat-note'),form=node('form','','ai-box'),text=node('textarea'),send=node('button','','ai-send'),stop=push('',()=>halt(),'ai-stop');
  const icon=(b:HTMLButtonElement,name:string,label:string)=>{b.append(uiIcon(name));b.setAttribute('aria-label',label);b.title=label;return b;};
  const add=icon(push('',()=>file.click(),'ai-round'),'plus','Add a picture'),mic=icon(push('',()=>hooks.mic?.(t.id),'ai-round ai-mic'),'mic','Talk'),file=node('input'),list=node('div','','ai-commands'),below=node('div','','ai-below');
@@ -113,7 +116,7 @@ export function createAiChat(t:Terminal,hooks:Hooks){
  const failed=(e:unknown)=>hooks.notice(plain(e),true);
  let view:View='terminal',shown:Conversation|undefined,unknown=false,reading=false,next=0,gone=false,follow=true,sending=false,held='',note='',asked='',strange=0,picking=false,since=0,had=false,flight='',turn=0;
  /** When each message was first seen here. What stood there already has no time. */
- const seen=new Map<string,number>(),drawn=new Map<string,{json:string;element:HTMLElement}>(),pictures=new Map<string,Promise<string>>(),urls:string[]=[];
+ const seen=new Map<string,number>(),drawn=new Map<string,{json:string;element:HTMLElement}>();
  let live:{message:string;text:string;next:number;at:number;final:boolean;element:HTMLElement}[]=[];const over=new Set<string>();
  let mine:{text:string;at:number;element:HTMLElement}|undefined;
  text.rows=1;text.setAttribute('aria-label',`Message to ${t.name()}`);text.value=drafts.get(t.id)??'';send.type='submit';line.setAttribute('role','status');ask.setAttribute('aria-label','What the AI asks');ask.tabIndex=-1;talk.tabIndex=0;talk.setAttribute('role','log');talk.setAttribute('aria-label',`Conversation with ${t.name()}`);
@@ -123,15 +126,19 @@ export function createAiChat(t:Terminal,hooks:Hooks){
   const b=push('',()=>large(all,all.indexOf(p)),'ai-picture'),img=node('img');img.alt=p.name||'Picture';b.title=p.name||'Show larger';b.setAttribute('aria-label',`Show ${p.name||'the picture'} larger`);b.append(img);
   void load(p).then(url=>{img.src=url;},()=>{b.replaceChildren(node('span','This picture is not available any more.'));b.disabled=true;});return b;
  }
- function load(p:Picture){let got=pictures.get(p.key);if(!got){got=invoke<ArrayBuffer|number[]>('terminal_picture',{id:t.id,key:p.key}).then(bytes=>{
-   if(!/^image\/(png|jpeg|gif|webp)$/.test(p.mime)||!bytes)throw Error('Not a picture');const url=URL.createObjectURL(new Blob([new Uint8Array(bytes)],{type:p.mime}));if(gone)URL.revokeObjectURL(url);else urls.push(url);return url;});
-   pictures.set(p.key,got);got.catch(()=>pictures.delete(p.key));}return got;}
+ function load(p:Picture){return chatPictures.get(t.id,p.key,p.mime,()=>invoke<ArrayBuffer|number[]>('terminal_picture',{id:t.id,key:p.key}));}
+ let picturesVisible=false;
+ function syncPictures(){const visible=view==='chat'&&t.visible()&&!document.hidden&&!gone;
+  if(visible===picturesVisible)return;picturesVisible=visible;chatPictures.visibility(t.id,visible);
+  if(!visible){for(const img of talk.querySelectorAll<HTMLImageElement>('.ai-picture img'))img.removeAttribute('src');}
+  else{for(const m of shown?.messages??[])if(m.pictures?.length){const d=drawn.get(m.key);if(d)d.json='';}drawAll();}
+ }
  function large(all:Picture[],at:number){
-  const body=node('div','','ai-large'),img=node('img'),name=node('p','','ai-chat-note');
-  const go=(by:number)=>{at=(at+by+all.length)%all.length;const p=all[at];img.alt=p.name||'Picture';name.textContent=[p.name,all.length>1?`${at+1} of ${all.length}`:''].filter(Boolean).join(' · ');void load(p).then(url=>{if(all[at]===p)img.src=url;},failed);};
+  const body=node('div','','ai-large'),img=node('img'),name=node('p','','ai-chat-note');let unpin=()=>{},closed=false;
+  const go=(by:number)=>{at=(at+by+all.length)%all.length;const p=all[at];const prior=unpin;unpin=chatPictures.pin(t.id,p.key);prior();img.alt=p.name||'Picture';name.textContent=[p.name,all.length>1?`${at+1} of ${all.length}`:''].filter(Boolean).join(' · ');void load(p).then(url=>{if(!closed&&all[at]===p)img.src=url;},failed);};
   body.append(img,name);const steps=node('div','','machines-row');if(all.length>1){steps.append(push('Previous',()=>go(-1),'ax-button ax-button-secondary'),push('Next',()=>go(1),'ax-button ax-button-secondary'));body.append(steps);}
   body.onkeydown=e=>{if(all.length>1&&(e.key==='ArrowLeft'||e.key==='ArrowRight')){e.preventDefault();go(e.key==='ArrowLeft'?-1:1);}};
-  const dialog=createDialog({id:'ai-picture-dialog',title:'Picture',body,actions:[{id:'ai-picture-close',label:'Close',cancel:true}],onClose:()=>dialog.destroy()});go(0);dialog.open();
+  const dialog=createDialog({id:'ai-picture-dialog',title:'Picture',body,actions:[{id:'ai-picture-close',label:'Close',cancel:true}],onClose:()=>{closed=true;unpin();dialog.destroy();}});go(0);dialog.open();
  }
  /** An answer. Pages of a server on this PC open beside the terminals, and files that were worked on open in TX. */
  function words(markdown:string){
@@ -145,6 +152,7 @@ export function createAiChat(t:Terminal,hooks:Hooks){
  const runs=(m:Message)=>t.status()==='working'&&shown?.messages.filter(x=>x.who==='steps').at(-1)===m;
  function step(s:Step,going:boolean){
   const row=node(s.detail?'details':'div','','ai-step'),head=node(s.detail?'summary':'div');row.dataset.state=s.state;head.append(node('span',s.label||s.kind,'ai-step-name'));
+  if(s.state==='recorded')head.append(node('small','Recorded'));
   if(s.state==='failed'||s.state==='running'&&going)head.append(node('small',s.state==='failed'?'Failed':'Running…'));row.append(head);if(s.detail)row.append(node('pre',s.detail));return row;
  }
  function draw(m:Message){
@@ -163,6 +171,7 @@ export function createAiChat(t:Terminal,hooks:Hooks){
  const opened=(e:HTMLElement)=>[...e.querySelectorAll('details')].map(d=>d.open);
  function drawAll(){
   const list=shown?.messages??[],keep=new Set(list.map(m=>m.key)),order:HTMLElement[]=[];
+  chatPictures.keep(t.id,new Set(list.flatMap(m=>(m.pictures??[]).map(p=>p.key))),view==='chat'&&t.visible()&&!document.hidden&&!gone);
   for(const [key,d] of drawn)if(!keep.has(key)){d.element.remove();drawn.delete(key);}
   for(const m of list){const json=JSON.stringify(m)+(m.steps?.some(s=>s.state==='running')&&runs(m));let d=drawn.get(m.key);
    if(d?.json!==json){const element=draw(m),was=d?opened(d.element):[];element.querySelectorAll('details').forEach((x,i)=>{if(was[i])x.open=true;});d?.element.replaceWith(element);d={json,element};drawn.set(m.key,d);}order.push(d.element);}
@@ -172,7 +181,7 @@ export function createAiChat(t:Terminal,hooks:Hooks){
   if(!list.length&&!live.length&&!mine)talk.append(node('p',empty(),'ai-empty'));
   if(follow)talk.scrollTop=talk.scrollHeight;
  }
- const empty=()=>t.status()==='waiting'?'':unknown&&t.status()==='working'?'Working…':t.status()==='starting'?'Starting…':`Ask ${t.name()} anything about this project.`;
+ const empty=()=>t.status()==='waiting'?'':unknown&&t.status()==='working'?'Working… This can take several minutes.':t.status()==='starting'?'Starting… TX is opening this AI. This usually takes less than a minute.':`Ask ${t.name()} anything about this project.`;
  /** The file has it now, so what was shown ahead of it goes. Only a message that came after it began can be the same one. */
  function settle(now:number){
   const news=(shown?.messages??[]).filter(m=>(seen.get(m.key)??0)>0),after=(m:Message,at:number)=>seen.get(m.key)!>=at-3000;
@@ -200,6 +209,7 @@ export function createAiChat(t:Terminal,hooks:Hooks){
  let past=0;
  const limit=()=>{const until=hooks.limited?.(t.id);return until&&until!==past&&until*1000>Date.now()?until:0;};
  async function deliver(words:string,queued=false){
+  if(readOnly)return;
   sending=true;held='';flight=words;note='';paint();const own=turn;let got:'refused'|'pasted'|'sent'='refused';
   try{got=await t.send(words,()=>own===turn);}catch(e){note=plain(e);}finally{sending=false;}
   // Without this pane the words stay with left(), for the pane that takes its place.
@@ -250,9 +260,9 @@ export function createAiChat(t:Terminal,hooks:Hooks){
   for(let i=0;i<=all.length;i++){
    const now=choices(screen).list,on=now.findIndex(c=>c.on),to=now.findIndex(c=>c.label===label);if(on<0||to<0||now.length!==all.length||now.some((c,n)=>c.label!==all[n]))return'The question changed. Look again.';
    const why=await t.press(on===to?'enter':to>on?'down':'up',screen);if(why||on===to||gone)return why;
-   const before=screen;for(let n=0;n<30&&(screen===before||frame(screen)!==whole);n++){await new Promise(r=>setTimeout(r,50));screen=t.screen();}if(frame(screen)!==whole)return'The question changed. Look again.';if(screen===before)return'The mark did not move. Use the arrows, or the terminal.';
+   const before=screen;for(let n=0;n<30&&(screen===before||frame(screen)!==whole);n++){await new Promise(r=>setTimeout(r,50));screen=t.screen();}if(frame(screen)!==whole)return'The question changed. Look again.';if(screen===before)return'The mark did not move. Click the arrows, then Enter.';
   }
-  return'The mark did not get there. Use the arrows, or the terminal.';
+  return'The mark did not get there. Click the arrows, then Enter.';
  }
  function question(){
   if(picking&&t.status()==='waiting')return;const waiting=t.status()==='waiting',screen=waiting?t.screen():'';if(screen===asked&&ask.hidden===!waiting)return;const inside=ask.contains(document.activeElement),typing=document.activeElement===text;asked=screen;ask.hidden=!waiting;ask.replaceChildren();
@@ -265,16 +275,18 @@ export function createAiChat(t:Terminal,hooks:Hooks){
  }
  function paint(){
   swap.textContent=view==='chat'?'Terminal':'Chat';swap.title=view==='chat'?'Show the terminal of this AI':'Show this AI as a chat';if(view!=='chat')return;
+  if(readOnly){form.hidden=true;below.hidden=true;ask.hidden=true;stop.hidden=true;model.hidden=true;effort.hidden=true;may.hidden=true;mic.hidden=true;add.hidden=true;list.hidden=true;
+   if(line.dataset.say!=='grok-read-only'){line.dataset.say='grok-read-only';line.replaceChildren('Read-only Grok chat. Write and answer in the terminal. ',push('Show the terminal',()=>show('terminal',true),'ai-inline'));}return;}
   const status=t.status(),now=Date.now();question();strange=status==='unknown'?strange||now:0;const lost=!!strange&&now-strange>4000;
   stop.hidden=status!=='working';const full=status==='working'?0:limit();text.disabled=add.disabled=!!full;const stuck=!full&&!!held&&status==='ready'&&now-since>6000;send.disabled=!!full||sending||!!held||!t.alive()||t.wsl()||!text.value.trim();const goes=status==='working'?'Send next, when it is free':'Send';if(send.title!==goes){send.title=goes;send.setAttribute('aria-label',goes);}text.placeholder=full?'Usage limit reached':'Type / for commands';if(full)list.hidden=true;form.hidden=status==='waiting';below.hidden=form.hidden;if(form.hidden)list.hidden=true;
   const target=hooks.listening?.(),hears=target===t.id;mic.disabled=!!full&&!hears||target!==undefined&&!hears;mic.setAttribute('aria-pressed',String(hears));mic.title=hears?'Click to write what you said':'Talk';phone.dataset.on=String(!!hooks.reachable?.());
   const tell=(b:HTMLElement,words:string)=>{b.hidden=!words;if(b.textContent!==words)b.textContent=words;};tell(model,about.model?modelName(about.model):'');model.title='Choose the model';tell(effort,about.effort?about.effort==='xhigh'?'Extra high':about.effort[0].toUpperCase()+about.effort.slice(1):'');effort.title='Choose how long it thinks';const m=modeName(about.mode,t.bypass);tell(may,m?.text??'');may.dataset.free=String(!!m?.free);
-  const say=full?`Usage limit reached. It can work again at ${clock(full)}.${held?' Your message goes out then.':''}`:stuck?'There is other text in the prompt of the terminal. Send or clear it there, then your message goes out.':held?'Your message goes out when the AI is free.':note||(sending?'Sending…':status==='working'?'Working…':status==='exited'?'This AI has stopped. Open it again to go on.':lost?'The terminal shows something TX does not know.':'');
+  const say=full?`Usage limit reached. It can work again at ${clock(full)}.${held?' Your message goes out then.':''}`:stuck?'There is other text in the prompt of the terminal. Send or clear it there, then your message goes out.':held?'Your message goes out when the AI is free.':note||(sending?'Sending… This usually takes a few seconds.':status==='working'?'Working… This can take several minutes.':status==='exited'?'This AI has stopped. Open it again to go on.':lost?'The terminal shows something TX does not know.':'');
   if(status!=='ready'&&held)since=now;if(line.dataset.say!==say+!!held+lost){line.dataset.say=say+!!held+lost;line.replaceChildren(say);if(full){if(hooks.elsewhere)line.append(push('Continue in another AI',()=>hooks.elsewhere!(t.id),'ai-inline'));line.append(push('Write anyway',()=>{past=full;paint();text.focus();},'ai-inline'));}if(held)line.append(push('Take it back',()=>{put(held);held='';paint();text.focus();},'ai-inline'));else if(lost||stuck||/terminal/i.test(note))line.append(push('Show the terminal',()=>show('terminal',true),'ai-inline'));}
   line.dataset.status=status;const none=talk.querySelector('.ai-empty');if(none&&none.textContent!==empty())none.textContent=empty();
  }
  function tick(){
-  if(gone)return;
+  if(gone)return;syncPictures();
   // Also while the user looks elsewhere: it was promised to go out when the AI is free.
   if(held&&!sending&&t.idle()&&!limit())void deliver(held,true);
   if(view!=='chat'||!t.visible()||document.hidden)return;
@@ -283,16 +295,19 @@ export function createAiChat(t:Terminal,hooks:Hooks){
  // A question or a smaller pane takes room from below: the newest words stay in view.
  const room=new ResizeObserver(()=>{if(follow&&!gone)talk.scrollTop=talk.scrollHeight;});room.observe(talk);
  const timer=setInterval(tick,200);
+ document.addEventListener('visibilitychange',syncPictures);
  function show(to:View,chosen=false){
   // There is no chat for WSL yet. What the user chose for other projects stays as it is.
   swap.hidden=t.wsl();if(t.wsl()){to='terminal';chosen=false;}
-  view=to;if(chosen)setView(t.choice,to);const chat=to==='chat';box.hidden=!chat;t.body.toggleAttribute('inert',chat);t.host.dataset.view=to;t.fit();
+  // Nobody can write in this chat, so it opens only when the user asks for it, and not again by itself.
+  if(readOnly&&!chosen)to='terminal';
+  view=to;syncPictures();if(chosen&&!readOnly)setView(t.choice,to);const chat=to==='chat';box.hidden=!chat;t.body.toggleAttribute('inert',chat);t.host.dataset.view=to;t.fit();
   if(chat){grow();follow=true;next=0;live.forEach(l=>l.element.replaceChildren(words(l.text)));drawAll();tick();setTimeout(()=>{if(!gone&&view==='chat'&&t.visible()&&t.host.clientHeight<380)hooks.room?.();},300);}paint();if(chosen)t.focus();
  }
  show(viewOf(t.choice));grow();
- return{swap,show,live:onLive,view:()=>view,/** Text TX brings for this AI. It goes into the box the user sees. */insert:(words:string)=>{put(words);paint();if(!form.hidden)text.focus();},
+ return{swap,show,live:onLive,view:()=>view,/** Where text for this AI goes. A chat that is only for reading makes way for the terminal. */takes:()=>{if(readOnly&&view==='chat')show('terminal');return view==='chat';},/** Text TX brings for this AI. It goes into the box the user sees. */insert:(words:string)=>{put(words);paint();if(!form.hidden)text.focus();},
   /** What was not sent yet, for the pane that takes the place of this one. */left:()=>[flight,held,text.value].filter(w=>w.trim()).join('\n\n'),/** True when the chat took the focus. */focus:()=>{if(view!=='chat')return false;if(!form.hidden)text.focus();else(ask.querySelector<HTMLElement>('button:not(:disabled)')??talk).focus();return true;},
-  dispose:()=>{gone=true;clearInterval(timer);room.disconnect();drafts.delete(t.id);for(const u of urls)URL.revokeObjectURL(u);box.remove();}};
+  dispose:()=>{gone=true;clearInterval(timer);document.removeEventListener('visibilitychange',syncPictures);room.disconnect();drafts.delete(t.id);chatPictures.release(t.id);box.remove();}};
 }
 export type AiChat=ReturnType<typeof createAiChat>;
 /** Text while an AI writes it. It reaches only the main window. */

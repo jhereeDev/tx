@@ -69,3 +69,26 @@ test('an AI at its usage limit gets no step and makes no plan, and the step goes
  await page.evaluate(id=>{const w=window as any;w.planSend={token:7,session:id,text:'DO IT'};w.onPlan={'plan-take':(p:any)=>{p.rev++;p.steps[0].state='working';p.steps[0].sent='sending';}};const now=Date.now;Date.now=()=>now()+3601_000;},ids[0]);
  await expect.poll(()=>typed(page,ids[0]),{timeout:12000}).toContain('DO IT');expect(await given(page,'take')).toHaveLength(1);
 });
+
+test('one AI alone can ask for a plan, and TX shows its own check',async({page})=>{
+ await opened(page,{accounts:1});await page.keyboard.press('F10');await expect(page.locator('.pane-status')).toHaveText('Ready');
+ await say(page,0,'\x1b[?2004h\x1b[2J\x1b[H❯ ');
+ await page.locator('#plan-open').click();const dialog=page.locator('#plan-dialog');
+ await expect(dialog.getByRole('button',{name:'Ask for a plan'})).toBeVisible();
+ await expect(dialog).not.toContainText('Open at least one AI first');
+ await dialog.locator('#plan-goal').fill('Faster cart');
+ const ids=(await calls(page,'start_terminal')).map((a:any)=>a.id);
+ await page.evaluate(id=>{const w=window as any;w.planSend={token:1,session:id,text:'MAKE A PLAN'};w.onPlan={'plan-ask':(p:any)=>{p.stage='asked';p.rev++;p.crew=[{key:'A',session:id,name:'Claude One',provider:'claude',open:true}];}};},ids[0]);
+ await dialog.locator('#plan-ask').click();await expect(dialog).toContainText('Claude One looks at the project');
+ expect((await given(page,'ask'))[0]).toMatchObject({goal:'Faster cart',lead:ids[0],ais:ids});
+ await set(page,'running',[{state:'yours',reviewer:null,result:{summary:'Changed a.ts',checks:'I looked',at:1,nothing:false},txCheck:{ok:true,ran:true,text:'TX ran: true'}}]);
+ await expect(dialog.locator('[data-step="1"]')).toContainText('TX ran: true',{timeout:8000});
+ await expect(dialog.getByRole('button',{name:'Accept',exact:true})).toBeVisible();
+});
+test('before the user approves, the plan says which commands TX runs itself',async({page})=>{
+ await ready(page);await page.keyboard.press('Control+Shift+P');await page.locator('#palette-input').fill('Plan: one AI');await page.keyboard.press('Enter');
+ await set(page,'proposed',[{check:'npm test'},{check:'Look at the page'},{check:'npx some-tool'}]);const rows=page.locator('.plan-edit li');await expect(rows).toHaveCount(3,{timeout:8000});
+ for(const n of [0,1,2])await rows.nth(n).locator('details').evaluate((d:HTMLDetailsElement)=>{d.open=true;});
+ await expect(rows.nth(0).locator('.plan-runs')).toHaveText('TX runs this command on your PC when the step is handed in, for at most 5 minutes.');await expect(rows.nth(1).locator('.plan-runs')).toHaveText('');await expect(rows.nth(2).locator('.plan-runs')).toHaveText('');
+ const field=rows.nth(1).getByLabel('How to check it');await field.fill('cargo test');await expect(rows.nth(1).locator('.plan-runs')).toContainText('TX runs this command');await field.fill('cargo publish');await expect(rows.nth(1).locator('.plan-runs')).toHaveText('');await field.fill('cargo build --release');await expect(rows.nth(1).locator('.plan-runs')).toContainText('TX runs this command');await field.fill('cargo test && del x');await expect(rows.nth(1).locator('.plan-runs')).toHaveText('');
+});

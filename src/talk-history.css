@@ -1,0 +1,22 @@
+.talk-history{display:flex;flex-direction:column;gap:10px;min-width:0;width:100%;color:var(--text)}
+.talk-controls{display:flex;flex-wrap:wrap;gap:8px}.talk-controls input{flex:1 1 180px;min-width:0}.talk-controls select{max-width:100%;min-width:0;flex:1 1 120px}
+.talk-history button,.talk-history input,.talk-history select{font:inherit;padding:7px;border:1px solid var(--border);color:var(--text);background:var(--panel)}
+.talk-updates{align-self:flex-start;box-sizing:border-box;height:34px;min-height:34px;max-height:34px}
+.talk-history button:disabled{opacity:.55}
+.talk-history :focus-visible{outline:2px solid var(--ring);outline-offset:2px}
+.talk-exchanges{height:min(55vh,620px);overflow:auto;scrollbar-gutter:stable;overflow-anchor:none;padding:2px;min-width:0}
+.talk-exchange{border:1px solid var(--border);padding:10px;margin-bottom:12px;overflow-wrap:anywhere;background:var(--panel)}
+.talk-exchange h3{font-size:14px;margin:0 0 8px}.talk-exchange>p,.talk-history-status{font-size:12px;color:var(--muted);margin:4px 0 10px}
+.talk-exchange article{padding:10px 0;border-top:1px solid var(--border)}.talk-exchange header{display:flex;flex-direction:column;gap:4px}.talk-exchange header span{font-size:12px;color:var(--muted)}
+.talk-exchange article[data-state=failed] header span,.talk-exchange article[data-state=cancelled] header span{color:var(--danger)}
+.talk-exchange article[data-state=waiting] header span,.talk-exchange article[data-state=sending] header span{color:var(--yellow)}
+.talk-message-text,.talk-summary p{white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0;line-height:1.5}
+.talk-message-text.collapsed{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;max-height:3em}
+.talk-exchange small{display:block;margin-top:8px;white-space:pre-wrap}.talk-exchange-actions{display:flex;gap:8px;margin-top:8px}
+.talk-summary{background:var(--raised);padding:8px;margin:8px 0}.talk-summary strong{font-size:12px;color:var(--accent)}
+#talk-dialog,#talk-export,#talk-delete{box-sizing:border-box;width:min(720px,calc(100vw - 24px));max-width:calc(100vw - 24px);max-height:calc(100vh - 24px)}
+#talk-dialog{display:flex;flex-direction:column}
+#talk-dialog .ax-dialog-body{overflow:auto;min-width:0;flex:1}
+#talk-dialog .ax-dialog-body{overflow:hidden;min-width:0}.talk-export-preview{white-space:pre-wrap;overflow-wrap:anywhere;max-height:55vh;overflow:auto;font:12px/1.5 var(--mono)}
+
+.talk-exchange article[data-state=unconfirmed] header span{color:var(--yellow)}

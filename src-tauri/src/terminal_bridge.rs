@@ -143,13 +143,14 @@ fn folder_lock(folder:&Path)->String{use sha2::Digest;format!("copy-{}",sha2::Sh
 pub fn hold_folder(base:&Path,folder:&Path)->Option<fs::File>{
     fs::create_dir_all(base.join("locks")).ok()?;
     let file=fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(base.join("locks").join(folder_lock(folder))).ok()?;
-    fs2::FileExt::try_lock_exclusive(&file).ok()?;
+    // A program that starts at this moment holds a copy of an old lock for an instant.
+    crate::windows::lock_soon(||fs2::FileExt::try_lock_exclusive(&file)).ok()?;
     let mut left=String::new();(&file).take(200).read_to_string(&mut left).ok()?;(!survivor(&left)).then_some(file)
 }
 /// Call only once the CLI and its child processes are confirmed stopped, or never started.
 #[cfg(test)]
 pub fn own_for_test(id:u64){let path=std::env::temp_dir().join(format!("tx-own-{}-{id}",std::process::id()));let file=fs::File::create(&path).unwrap();let _=fs::remove_file(path);OWNED.lock().unwrap().push((id,"test".into(),file));}
-pub fn release(id:u64){crate::terminal_live::remove(id);if let Ok(mut owned)=OWNED.lock(){owned.retain(|(owner,_,file)|{if *owner==id{let _=file.set_len(0);}*owner!=id});}}
+pub fn release(id:u64){crate::terminal_live::remove(id);if let Ok(mut owned)=OWNED.lock(){owned.retain(|(owner,_,file)|{if *owner==id{let _=file.set_len(0);}*owner!=id});}crate::terminal_conversation::release(id);}
 /// True when the conversation this terminal moved to is also open somewhere else.
 fn conflicts(base:&Path,id:u64,conversation:&str)->bool{
     if !owns(id){return false;}
@@ -201,6 +202,52 @@ pub fn state(base:&Path,id:u64,workspace:&Path,hint:Option<&str>)->Result<Value,
     let conversation=current_conversation(&directory,&config).map(|c|c.id);
     Ok(json!({"conflict":conversation.as_deref().is_some_and(|c|conflicts(base,id,c)),"handoff":read_handoff(base,id,workspace)?,"peers":config.peers.iter().map(|a|json!({"id":a.id,"name":a.name,"provider":a.provider})).collect::<Vec<_>>(),"approvedPeers":approved,"conversation":conversation}))
 }
+/// Read-only launch metadata. The actual attach still locks and revalidates the source.
+pub fn continue_info(base:&Path,workspace:&Path,given:&Value)->Result<Value,String>{
+    let no=|reason:&str|Ok(json!({"canContinue":false,"reason":reason}));
+    let workspace=fs::canonicalize(workspace).map_err(error)?;
+    let mut matches=vec![];
+    let ids:Vec<u64>=if let Some(id)=given["source"].as_u64(){vec![id]}else{
+        let session=given["session"].as_str().filter(|v|conversation_ok(v)).ok_or("This conversation has no usable saved session ID. Use a hand-over instead.")?;
+        fs::read_dir(base).into_iter().flatten().flatten().take(20000).filter_map(|e|e.file_name().to_str()?.parse::<u64>().ok())
+            .filter(|id|conversation(base,*id).as_deref()==Some(session)).collect()
+    };
+    for id in ids {
+        let Some(c)=config(base,id)else{continue};
+        if c.workspace!=workspace||given["provider"].as_str().is_some_and(|p|p!=c.provider){continue;}
+        if let Some(session)=current_conversation(&session_dir(base,id),&c){matches.push((c,session));}
+    }
+    if matches.is_empty(){return no("TX cannot match this conversation to its saved account and project. Open its original project, or use a hand-over instead.");}
+    if matches.iter().any(|(c,_)|running(base,c.session)){return no("This conversation is already open in a TX terminal. Use that terminal instead.");}
+    matches.sort_by_key(|(c,_)|std::cmp::Reverse(c.session));
+    let (c,conversation)=&matches[0];
+    if matches.iter().any(|(other,_)|other.account!=c.account||other.home!=c.home||other.folder!=c.folder){return no("TX found different accounts or folders for this conversation. Use a hand-over instead.");}
+    let exists=match c.provider.as_str(){
+        "claude"|"grok"=>conversation.transcript.as_ref().is_some_and(|p|p.is_file()),
+        "codex"=>c.home.as_ref().is_some_and(|home|complete_id(home,&conversation.id,c.at()).as_deref()==Some(&conversation.id)),
+        _=>false,
+    };
+    if !exists{return no("The CLI's saved conversation is missing or cannot be verified. Use a hand-over instead.");}
+    let copy=if let Some(folder)=&c.folder {
+        let ws=crate::workspace::Workspace::open(workspace.to_str().ok_or("Project name is not readable")?)?;
+        match base.parent().and_then(|data|crate::copies::name_for_folder(data,&ws,folder)){Some(name)=>Some(name),None=>return no("The separate copy for this conversation is no longer available. Use a hand-over instead.")}
+    }else{None};
+    Ok(json!({"canContinue":true,"source":c.session,"provider":c.provider,"accountId":c.account,"conversation":conversation.id,"copy":copy,"work":c.work,"workspace":c.workspace}))
+}
+/// Explicit Continue must never silently open an unrelated new conversation.
+#[allow(clippy::too_many_arguments)]
+pub fn attach_checked(base:&Path,id:u64,workspace:&Path,folder:Option<&Path>,work:Option<&str>,provider:&str,account:Option<&Account>,peers:Vec<Account>,resume:Option<u64>,args:&mut Vec<String>,shared:&crate::shared_setup::Shared,strict:bool)->Result<Option<String>,String>{
+    if !strict{return attach_shared(base,id,workspace,folder,work,provider,account,peers,resume,args,shared);}
+    let source=resume.ok_or("No saved conversation was selected.")?;
+    let info=continue_info(base,workspace,&json!({"source":source,"provider":provider}))?;
+    if info["canContinue"]!=true{return Err(info["reason"].as_str().unwrap_or("Use a hand-over instead.").into());}
+    let wanted=info["conversation"].as_str().ok_or("Saved conversation is missing.")?;
+    let result=attach_shared(base,id,workspace,folder,work,provider,account,peers,resume,args,shared);
+    if result.is_err(){return result;}
+    let correct=args.windows(2).any(|a|a[0]==if provider=="codex"{"resume"}else{"--resume"}&&a[1]==wanted);
+    if !correct{release(id);return Err("This launch profile chooses a different conversation. Use a normal profile or a hand-over instead.".into());}
+    result
+}
 pub fn authorize(base:&Path,id:u64,workspace:&Path,account:&str,allow:bool)->Result<(),String>{
     let view=state(base,id,workspace,None)?;
     if !view["peers"].as_array().is_some_and(|peers|peers.iter().any(|p|p["id"]==account)){return Err("Peer is not part of this terminal session.".into());}
@@ -217,6 +264,29 @@ pub fn attach(base: &Path, id: u64, workspace: &Path, folder: Option<&Path>, pro
 fn instructions(work: Option<&str>) -> String {
     match work { None=>INSTRUCTIONS.into(), Some(work)=>format!("{INSTRUCTIONS} This workspace holds several projects. The user opened this terminal for the project in the folder {work}. Unless they say otherwise, their requests are about that project, so read its notes there first. Its code may be in another place, and then the notes say where.") }
 }
+/// Whether the user set `developer_instructions`, which a launch option would replace.
+fn own_codex_instructions(config:&Config,args:&[String])->bool{
+    fn has(table:&toml::Table)->bool {
+        table.contains_key("developer_instructions")||table.values().any(|value|match value {
+            toml::Value::Table(child)=>has(child),
+            toml::Value::Array(items)=>items.iter().any(|value|value.as_table().is_some_and(has)),
+            _=>false,
+        })
+    }
+    let set=|text:&str|match text.parse::<toml::Table>() {
+        Ok(table)=>has(&table),
+        // Preserve the prior conservative behavior for unfinished/invalid files too. Never repair
+        // the user's file here; the CLI owns its diagnostics and settings.
+        Err(_)=>text.lines().filter_map(|l|l.split_once('=')).any(|(key,_)|key.rsplit('.').next().unwrap_or("").trim().trim_matches(['"','\'']).trim()=="developer_instructions"),
+    };
+    let files=config.home.iter().map(|h|h.join("config.toml")).chain(config.at().ancestors().map(|d|d.join(".codex").join("config.toml")));
+    args.iter().any(|a|set(a)||a.strip_prefix("--config=").is_some_and(set))||files.into_iter().any(|f|fs::read_to_string(f).is_ok_and(|t|set(&t)))
+}
+/// TX's own words, with the user's rules for every AI when the launch could not carry them.
+fn told(directory:&Path,own:String)->String{
+    if !directory.join("rules.told").is_file(){return own;}
+    match fs::read_to_string(directory.join("rules.txt")){Ok(rules)=>format!("{own}\n\n{rules}"),Err(_)=>own}
+}
 /// The folder of a project inside the workspace, as TX's own window names it.
 fn project_folder(workspace: &Path, work: &str) -> Result<(), String> {
     use std::path::Component;
@@ -225,15 +295,18 @@ fn project_folder(workspace: &Path, work: &str) -> Result<(), String> {
 }
 /// `work`: the project inside the workspace that the user opened this AI for.
 #[allow(clippy::too_many_arguments)]
-pub fn attach_for(base: &Path, id: u64, workspace: &Path, folder: Option<&Path>, work: Option<&str>, provider: &str, account: Option<&Account>, peers: Vec<Account>, resume: Option<u64>, args: &mut Vec<String>) -> Result<Option<String>, String> {
+pub fn attach_for(base: &Path, id: u64, workspace: &Path, folder: Option<&Path>, work: Option<&str>, provider: &str, account: Option<&Account>, peers: Vec<Account>, resume: Option<u64>, args: &mut Vec<String>) -> Result<Option<String>, String> { attach_shared(base,id,workspace,folder,work,provider,account,peers,resume,args,&Default::default()) }
+/// The same, with the rules and connections the user set for every AI.
+#[allow(clippy::too_many_arguments)]
+pub fn attach_shared(base: &Path, id: u64, workspace: &Path, folder: Option<&Path>, work: Option<&str>, provider: &str, account: Option<&Account>, peers: Vec<Account>, resume: Option<u64>, args: &mut Vec<String>, shared: &crate::shared_setup::Shared) -> Result<Option<String>, String> {
     if !crate::agent_cli::is_cli(provider) { return Ok(None); }
     if let Some(work)=work {project_folder(workspace,work)?;}
-    let result=own(base,id,&format!("terminal-{id}"),true).and_then(|_|folder.map_or(Ok(()),|f|own(base,id,&folder_lock(f),true).map_err(|_|"An AI already works in this copy.".to_owned()))).and_then(|_|prepare(base,id,workspace,folder,work,provider,account,peers,resume,args));
+    let result=own(base,id,&format!("terminal-{id}"),true).and_then(|_|folder.map_or(Ok(()),|f|own(base,id,&folder_lock(f),true).map_err(|_|"An AI already works in this copy.".to_owned()))).and_then(|_|prepare(base,id,workspace,folder,work,provider,account,peers,resume,args,shared));
     if result.is_err(){release(id);}
     result
 }
 #[allow(clippy::too_many_arguments)]
-fn prepare(base: &Path, id: u64, workspace: &Path, folder: Option<&Path>, work: Option<&str>, provider: &str, account: Option<&Account>, peers: Vec<Account>, resume: Option<u64>, args: &mut Vec<String>) -> Result<Option<String>, String> {
+fn prepare(base: &Path, id: u64, workspace: &Path, folder: Option<&Path>, work: Option<&str>, provider: &str, account: Option<&Account>, peers: Vec<Account>, resume: Option<u64>, args: &mut Vec<String>, shared: &crate::shared_setup::Shared) -> Result<Option<String>, String> {
     let previous=match resume {
         None=>None,
         Some(source)=>{
@@ -263,11 +336,17 @@ fn prepare(base: &Path, id: u64, workspace: &Path, folder: Option<&Path>, work: 
     #[cfg(not(target_os="linux"))]
     let command=dunce::simplified(&std::env::current_exe().map_err(error)?).to_string_lossy().into_owned();
     let tool_args=vec!["--ax-agent-tools".to_owned(),dunce::simplified(&path).to_string_lossy().into_owned()];
-    let mut extra=vec![];let mut first=vec![];let mut note=None;let mut conversation=None;
+    let rules=shared.text();let rules_file=directory.join("rules.txt");
+    // TX's own tools hand them over where the launch cannot, because the user has instructions of their own there. Measured
+    // on 2026-12-31: Codex 0.180 did not follow rules it only got that way, so the user is told.
+    let told=!rules.is_empty()&&match provider {"codex"=>own_codex_instructions(&config,args),"claude"=>args.iter().any(|a|a.starts_with("--append-system-prompt")),_=>false};
+    if !rules.is_empty() {fs::write(&rules_file,&rules).map_err(error)?;}
+    if told {fs::write(directory.join("rules.told"),"").map_err(error)?;}
+    let mut extra=vec![];let mut first=vec![];let mut note=told.then(||"This AI has instructions of its own, so it may not follow your rules for all AIs.".to_owned());let mut conversation=None;
     if provider=="claude" {
         let existing=args.iter().any(|a|a.starts_with("--append-system-prompt"));
         let mcp=directory.join("mcp.json");
-        fs::write(&mcp,json!({"mcpServers":{"ax_terminal":{"command":command,"args":tool_args}}}).to_string()).map_err(error)?;
+        fs::write(&mcp,{let mut all=shared.claude();all.insert("ax_terminal".into(),json!({"command":command,"args":tool_args}));json!({"mcpServers":all}).to_string()}).map_err(error)?;
         extra.extend(["--mcp-config".into(),dunce::simplified(&mcp).to_string_lossy().into_owned()]);
         let given=|names:&[&str]|args.iter().any(|a|names.iter().any(|n|a==n||a.starts_with(&format!("{n}="))));
         if !given(&["--settings"]) {
@@ -278,10 +357,13 @@ fn prepare(base: &Path, id: u64, workspace: &Path, folder: Option<&Path>, work: 
                 let wait=json!({"type":"command","command":command,"args":["--ax-talk-wait",tool_args[1]],"asyncRewake":true,"timeout":604800});
                 // Tells TX how full the chat is, and gives Claude what TX answers.
                 let fresh=json!({"type":"command","command":command,"args":["--ax-fresh",tool_args[1]],"timeout":15});
-                let allow:Vec<_>=["save_handoff"].iter().chain(&crate::terminal_talk::TOOLS).chain(&crate::terminal_board::TOOLS).chain(&crate::terminal_plan::TOOLS).map(|t|format!("mcp__ax_terminal__{t}")).collect();
-                let mut settings=json!({"permissions":{"allow":allow},"hooks":{"StopFailure":[{"matcher":"rate_limit","hooks":[{"type":"command","command":command,"args":["--ax-usage",tool_args[1]],"timeout":10}]}],"SessionStart":[{"hooks":[{"type":"command","command":command,"args":["--ax-session-hook",tool_args[1]],"timeout":10},wait]}],"PostToolUse":[{"hooks":[fresh]}],"UserPromptSubmit":[{"hooks":[wait,fresh]}],"Stop":[{"hooks":[wait,fresh]}]}});
+                let allow:Vec<_>=["save_handoff"].iter().chain(&crate::terminal_talk::TOOLS).chain(&crate::terminal_board::TOOLS).chain(&crate::terminal_plan::TOOLS).chain(&crate::terminal_control::TOOLS).map(|t|format!("mcp__ax_terminal__{t}")).collect();
+                let guard=json!({"type":"command","command":command,"args":["--ax-file-guard",tool_args[1]],"timeout":3});
+                let mut settings=json!({"permissions":{"allow":allow},"hooks":{"PreToolUse":[{"matcher":"^(Edit|Write|MultiEdit|NotebookEdit|Bash|Read)$","hooks":[guard]}],"StopFailure":[{"matcher":"rate_limit","hooks":[{"type":"command","command":command,"args":["--ax-usage",tool_args[1]],"timeout":10}]}],"SessionStart":[{"hooks":[{"type":"command","command":command,"args":["--ax-session-hook",tool_args[1]],"timeout":10},wait]}],"PostToolUse":[{"hooks":[fresh]}],"UserPromptSubmit":[{"hooks":[wait,fresh]}],"Stop":[{"hooks":[wait,fresh]}]}});
                 if let Some(display)=crate::terminal_live::hook(base,&config){settings["hooks"]["MessageDisplay"]=json!([{ "hooks":[display] }]);}
                 if !crate::terminal_usage::has_status_line(config.at(),config.home.as_deref()){if let Some(line)=crate::terminal_usage::status_line(&command,&tool_args[1]){settings["statusLine"]=line;}}
+                // Claude's own dictation, held on by TX's talk key. Nothing is recorded until then.
+                settings["voice"]=json!({"enabled":true,"mode":"hold"});
                 settings}.to_string()).map_err(error)?;
             extra.extend(["--settings".into(),dunce::simplified(&hooks).to_string_lossy().into_owned()]);
         }
@@ -295,10 +377,17 @@ fn prepare(base: &Path, id: u64, workspace: &Path, folder: Option<&Path>, work: 
                 let id=new_uuid()?;extra.extend(["--session-id".into(),id.clone()]);conversation=Some(Conversation{id,transcript:None});
             }
         }
-        if !existing {extra.extend(["--append-system-prompt".into(),instructions(work)]);}
+        if !existing {
+            if rules.is_empty() {extra.extend(["--append-system-prompt".into(),instructions(work)]);}
+            else {
+                // Lines and quotes cannot be in an argument, so Claude reads both from a file.
+                let file=directory.join("prompt.txt");fs::write(&file,format!("{}\n\n{rules}",instructions(work))).map_err(error)?;
+                extra.extend(["--append-system-prompt-file".into(),dunce::simplified(&file).to_string_lossy().into_owned()]);
+            }
+        }
     } else if provider=="grok" {
-        // Grok 2.0.25 loads only the hooks of a plugin folder, and has no flag for MCP servers. So the tools are one
-        // shell command, allowed for this launch. Nothing is written to Grok's own settings or to the project.
+        // Grok 2.0.31 validates MCP components in plugin folders. Keep shared servers beside
+        // this launch's hooks; TX's own bridge stays a shell command. No global/project settings change.
         let given=|names:&[&str]|args.iter().any(|a|names.iter().any(|n|a==n||a.starts_with(&format!("{n}="))));
         // As with Claude, a conversation without an answer is not stored.
         let chosen=given(&["--session-id","-s","--resume","-r","--load","--continue","-c","--fork"]);
@@ -318,13 +407,15 @@ fn prepare(base: &Path, id: u64, workspace: &Path, folder: Option<&Path>, work: 
         let plugin=directory.join("plugin");
         fs::create_dir_all(plugin.join("hooks")).map_err(error)?;
         fs::write(plugin.join("plugin.json"),json!({"name":"tx-terminal","version":env!("CARGO_PKG_VERSION"),"description":"TX terminal"}).to_string()).map_err(error)?;
+        fs::write(plugin.join(".mcp.json"),json!({"mcpServers":shared.claude()}).to_string()).map_err(error)?;
+
         let hook=|mode:&str|json!([{"hooks":[{"type":"command","command":format!("{program} {mode} {session}"),"timeout":15}]}]);
-        fs::write(plugin.join("hooks").join("hooks.json"),json!({"hooks":{"SessionStart":hook("--ax-session-hook"),"Stop":hook("--ax-talk-stop")}}).to_string()).map_err(error)?;
+        fs::write(plugin.join("hooks").join("hooks.json"),json!({"hooks":{"SessionStart":hook("--ax-session-hook"),"UserPromptSubmit":hook("--ax-session-hook"),"SessionEnd":hook("--ax-session-hook"),"PreToolUse":[{"hooks":[{"type":"command","command":format!("{program} --ax-file-guard {session}"),"timeout":3},{"type":"command","command":format!("{program} --ax-session-hook {session}"),"timeout":15}]}],"PostToolUse":hook("--ax-session-hook"),"StopCancelled":hook("--ax-session-hook"),"StopFailure":hook("--ax-session-hook"),"Notification":hook("--ax-session-hook"),"Stop":hook("--ax-talk-stop")}}).to_string()).map_err(error)?;
         extra.extend(["--plugin-dir".into(),dunce::simplified(&plugin).to_string_lossy().into_owned()]);
         if given(&["--rules","--append-system-prompt"]) {note=Some("This profile sets its own --rules, so TX's tools are not offered to Grok here.".to_owned());}
         else {
             let tool=format!("{program} --ax-tool {session}");
-            extra.extend(["--rules".into(),format!("{} {GROK_TOOLS} The command is: {tool} help",instructions(work)),"--allow".into(),format!("Bash({tool} *)")]);
+            extra.extend(["--rules".into(),format!("{}{} {GROK_TOOLS} The command is: {tool} help",instructions(work),shared.line(&shell_word(&dunce::simplified(&rules_file).to_string_lossy())?)),"--allow".into(),format!("Bash({tool} *)")]);
         }
         if !chosen {
             if let Some(kept)=kept {extra.extend(["--resume".into(),kept.id.clone()]);conversation=Some(kept);}
@@ -338,9 +429,13 @@ fn prepare(base: &Path, id: u64, workspace: &Path, folder: Option<&Path>, work: 
             if text.contains("'''")||text.chars().any(char::is_control){return Err("TX tools path cannot be represented as a TOML literal.".into());}
             Ok(if text.contains('\''){format!("'''{text}'''")}else{format!("'{text}'")})
         };
+        if let Some(all)=shared.codex() {extra.extend(["-c".into(),all]);}
+        if !rules.is_empty()&&!told {extra.extend(["-c".into(),format!("developer_instructions={}",literal(&format!("{} ",shared.line(&dunce::simplified(&rules_file).to_string_lossy()).trim()))?)]);}
         extra.extend(["-c".into(),format!("mcp_servers.ax_terminal.command={}",literal(&command)?),"-c".into(),format!("mcp_servers.ax_terminal.args=[{},{}]",literal(&tool_args[0])?,literal(&tool_args[1])?),"-c".into(),"mcp_servers.ax_terminal.tool_timeout_sec=660".into()]);
         // The user's switch is the permission for messages; they refuse while it is off. The board is only TX's own data.
-        for tool in crate::terminal_talk::TOOLS.iter().chain(&crate::terminal_board::TOOLS).chain(&crate::terminal_plan::TOOLS) {extra.extend(["-c".into(),format!("mcp_servers.ax_terminal.tools.{tool}.approval_mode='approve'")]);}
+        // What TX does for an AI is asked in TX itself. One value, because a profile can have only 32 arguments.
+        let allowed:Vec<_>=crate::terminal_talk::TOOLS.iter().chain(&crate::terminal_board::TOOLS).chain(&crate::terminal_plan::TOOLS).chain(&crate::terminal_control::TOOLS).map(|tool|format!("{tool}={{approval_mode='approve'}}")).collect();
+        extra.extend(["-c".into(),format!("mcp_servers.ax_terminal.tools={{{}}}",allowed.join(","))]);
         // Shows the conversation id for this launch only. Someone who set their own title keeps it.
         if !args.iter().any(|a|a.contains("tui.terminal_title")) {
             extra.extend(["-c".into(),"tui.terminal_title=['activity','project-name','session-id']".into()]);
@@ -403,16 +498,19 @@ fn current_session(path:PathBuf)->PathBuf{
 }
 /// Grok runs this when it is about to finish an answer. Output here makes it go on with the message.
 fn stop_hook(path:PathBuf,input:impl Read,give:impl FnOnce(String)->Result<(),String>)->Result<(),String>{
-    let (config,event)=session_event(&path,input)?;
+    let (config,mut event)=session_event(&path,input)?;
     // Another one fires when the session closes, where nothing can be delivered any more.
-    if event["reason"]!="end_turn"{return Ok(());}
-    crate::terminal_talk::hand_over(&config,|text|give(json!({"decision":"block","reason":text}).to_string()))
+    if event["reason"]!="end_turn"{let _=crate::task_capture::hook(&path,&event);return Ok(());}
+    let mut continues=false;
+    let result=crate::terminal_talk::hand_over(&config,|text|{continues=true;give(json!({"decision":"block","reason":text}).to_string())});
+    if continues||result.is_err(){event["tx_continues"]=json!(true);}
+    let _=crate::task_capture::hook(&path,&event);result
 }
 fn tools() -> Value { let mut all=json!([
  {"name":"save_handoff","description":"Save the current TX session handoff after meaningful progress. Include goal, constraints, completed work, actual test outcomes, unresolved issues and next steps. Public facts only; no secrets or private reasoning. This is local storage, not a model request.","inputSchema":{"type":"object","properties":{"summary":{"type":"string"}},"required":["summary"],"additionalProperties":false}},
  {"name":"list_peers","description":"List the configured same-runtime CLI accounts available for separate read-only runs. For the AIs the user has open now, use list_ais. Ask a peer only when the user explicitly requests collaboration.","inputSchema":{"type":"object","properties":{},"additionalProperties":false}},
  {"name":"ask_peer_review","description":"Starts a separate run of an account that the user cannot see. Not for an AI that list_ais shows: use message_ai for that one. After the user explicitly requests collaboration, ask one configured peer for a read-only second opinion. You remain sole writer. No recursive reviewers. Peer CLI billing is checked; unverified billing is refused. Send only the relevant public context.","inputSchema":{"type":"object","properties":{"accountId":{"type":"string"},"request":{"type":"string"}},"required":["accountId","request"],"additionalProperties":false}}
-]);if let Some(all)=all.as_array_mut(){all.extend(crate::terminal_talk::tools());all.extend(crate::terminal_board::tools());all.extend(crate::terminal_plan::tools());}all }
+]);if let Some(all)=all.as_array_mut(){all.extend(crate::terminal_talk::tools());all.extend(crate::terminal_board::tools());all.extend(crate::terminal_plan::tools());all.extend(crate::terminal_control::tools());}all }
 fn tool_result(result: Result<String,String>) -> Value { match result { Ok(text)=>json!({"content":[{"type":"text","text":text}]}),Err(text)=>json!({"isError":true,"content":[{"type":"text","text":text}]}) } }
 fn call(config:&Config,directory:&Path,name:&str,args:&Value,peer_calls:&AtomicUsize,cancel:Arc<AtomicBool>)->Result<String,String>{
     match name {
@@ -449,6 +547,7 @@ fn call(config:&Config,directory:&Path,name:&str,args:&Value,peer_calls:&AtomicU
         },
         name if crate::terminal_talk::TOOLS.contains(&name)=>crate::terminal_talk::call(config,name,args),
         name if crate::terminal_plan::TOOLS.contains(&name)=>crate::terminal_plan::call(directory.parent().ok_or("Invalid session directory")?,config,name,args),
+        name if crate::terminal_control::TOOLS.contains(&name)=>crate::terminal_control::call(config,name,args),
         name if crate::terminal_board::TOOLS.contains(&name)=>crate::terminal_board::call(directory.parent().ok_or("Invalid session directory")?,config,name,args),
         _=>Err("Unknown TX tool.".into())
     }
@@ -492,7 +591,7 @@ fn serve(config:Config,directory:PathBuf)->Result<(),String>{
             pending.0.push((id,cancel,job));continue;
         }
         let result=match method {
-            "initialize"=>json!({"protocolVersion":"2024-11-05","capabilities":{"tools":{}},"serverInfo":{"name":"ax-terminal","version":env!("CARGO_PKG_VERSION")},"instructions":instructions(config.work.as_deref())}),
+            "initialize"=>json!({"protocolVersion":"2024-11-05","capabilities":{"tools":{}},"serverInfo":{"name":"ax-terminal","version":env!("CARGO_PKG_VERSION")},"instructions":told(&directory,instructions(config.work.as_deref()))}),
             "ping"=>json!({}),
             "tools/list"=>json!({"tools":tools()}),
             "tools/call" if request["params"]["name"]=="ask_peer_review"=>tool_result(Err("Peer review request limit reached. Start a new terminal.".into())),
@@ -503,7 +602,7 @@ fn serve(config:Config,directory:PathBuf)->Result<(),String>{
     }
 }
 /// Claude and Grok run this when a conversation starts. It must stay silent: output would be added to that conversation.
-fn session_hook(path:PathBuf,input:impl Read)->Result<(),String>{session_event(&path,input).map(|_|())}
+fn session_hook(path:PathBuf,input:impl Read)->Result<(),String>{let (_,event)=session_event(&path,input)?;crate::task_capture::hook(&path,&event)}
 /// Notes which conversation a hook speaks of.
 fn session_event(path:&Path,input:impl Read)->Result<(Config,Value),String>{
     let config:Config=serde_json::from_slice(&fs::read(path).map_err(error)?).map_err(error)?;
@@ -520,6 +619,10 @@ fn session_event(path:&Path,input:impl Read)->Result<(Config,Value),String>{
 }
 pub fn main_if_requested()->bool{
     let mut args=std::env::args_os();args.next();let mode=args.next();
+    if mode.as_deref()==Some(std::ffi::OsStr::new("--ax-file-guard")){
+        if let Some(path)=args.next(){if let Some(answer)=crate::file_guard::hook_input(&current_session(path.into()),std::io::stdin().lock()){println!("{answer}");}}
+        return true;
+    }
     if mode.as_deref()==Some(std::ffi::OsStr::new("--ax-session-hook")){
         if let Some(path)=args.next(){let _=session_hook(current_session(path.into()),std::io::stdin().lock());}
         return true;
@@ -586,6 +689,77 @@ mod tests{
         }
         let mut args=vec!["%".into()];assert!(attach(&root,100_103,&root,None,"codex",None,vec![],None,&mut args).is_err());assert_eq!(args,vec!["%"]);
         fs::remove_dir_all(root).unwrap();
+    }
+    #[test]fn file_guard_hooks_are_local_bounded_and_preserve_other_hooks(){
+        let root=std::env::temp_dir().join(format!("tx-guard-launch-{}",new_uuid().unwrap()));fs::create_dir_all(&root).unwrap();
+        for (id,provider) in [(100_901,"claude"),(100_902,"grok")]{
+            let mut args=vec![];attach(&root,id,&root,None,provider,None,vec![],None,&mut args).unwrap();
+            let d=session_dir(&root,id);let path=if provider=="claude"{d.join("hooks.json")}else{d.join("plugin/hooks/hooks.json")};
+            let hooks:Value=serde_json::from_slice(&fs::read(path).unwrap()).unwrap();let guard=&hooks["hooks"]["PreToolUse"][0]["hooks"][0];
+            assert_eq!(guard["timeout"],3);assert!(if provider=="claude"{guard["args"][0]=="--ax-file-guard"}else{guard["command"].as_str().unwrap().contains("--ax-file-guard")});if provider=="claude"{let matcher=hooks["hooks"]["PreToolUse"][0]["matcher"].as_str().unwrap();assert!(matcher.contains("Bash")&&matcher.contains("Read"),"{matcher}");}assert!(hooks["hooks"]["Stop"].is_array());assert!(hooks["hooks"]["SessionStart"].is_array());
+            if provider=="grok"{assert!(hooks["hooks"]["PreToolUse"][0]["hooks"][1]["command"].as_str().unwrap().contains("--ax-session-hook"));}release(id);
+        }
+        let mut args=vec!["--settings".into(),"user.json".into()];attach(&root,100_903,&root,None,"claude",None,vec![],None,&mut args).unwrap();assert!(!session_dir(&root,100_903).join("hooks.json").exists());assert_eq!(args.iter().filter(|a|a.as_str()=="--settings").count(),1);release(100_903);
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]fn every_ai_gets_the_users_rules_and_connections_for_this_launch(){
+        let root=std::env::temp_dir().join(format!("tx-shared-launch-{}",std::process::id()));let _=fs::remove_dir_all(&root);fs::create_dir_all(&root).unwrap();
+        let shared:crate::shared_setup::Shared=serde_json::from_value(json!({"rules":["Say \"done\" only at 100%."],"connections":[{"name":"linear","url":"https://mcp.linear.app/mcp"},{"name":"off","command":"node","on":false}]})).unwrap();let shared=shared.sane();
+        let after=|args:&[String],flag:&str|args.iter().position(|a|a==flag).map(|i|args[i+1].clone());
+        let start=|id:u64,provider:&str,given:&[&str],shared:&crate::shared_setup::Shared|{let mut args:Vec<String>=given.iter().map(|s|s.to_string()).collect();attach_shared(&root,id,&root,None,None,provider,None,vec![],None,&mut args,shared).unwrap();crate::terminal::launch_line(provider,&args).unwrap();release(id);args};
+        let said=|id:u64|told(&session_dir(&root,id),instructions(None));
+        let claude=start(100_201,"claude",&[],&shared);
+        let file=fs::read_to_string(after(&claude,"--append-system-prompt-file").unwrap()).unwrap();assert!(file.starts_with(INSTRUCTIONS)&&file.contains("- Say \"done\" only at 100%."));assert!(!claude.contains(&"--append-system-prompt".to_owned()));
+        let mcp:Value=serde_json::from_slice(&fs::read(after(&claude,"--mcp-config").unwrap()).unwrap()).unwrap();let names:Vec<_>=mcp["mcpServers"].as_object().unwrap().keys().cloned().collect();assert_eq!(names,["ax_terminal","linear"]);
+        assert_eq!(said(100_201),INSTRUCTIONS);
+        // A prompt of the user's own stays, and TX's tools tell the rules.
+        let own=start(100_202,"claude",&["--append-system-prompt","mine"],&shared);assert!(after(&own,"--append-system-prompt-file").is_none()&&said(100_202).contains("only at 100%."));
+        let codex=start(100_203,"codex",&[],&shared);let at=|text:&str|codex.iter().position(|a|a.starts_with(text)).unwrap();
+        assert!(at("mcp_servers={linear={url='https://mcp.linear.app/mcp'}}")<at("mcp_servers.ax_terminal.command")&&codex[at("developer_instructions=")].contains("(1) Say 'done' only at 100 percent.")&&said(100_203)==INSTRUCTIONS);
+        // Instructions of the user's own in Codex are not replaced.
+        fs::create_dir_all(root.join(".codex")).unwrap();fs::write(root.join(".codex/config.toml"),"model = 'x'\ndeveloper_instructions = 'mine'\n").unwrap();
+        let own=start(100_207,"codex",&[],&shared);assert!(!own.iter().any(|a|a.starts_with("developer_instructions"))&&said(100_207).contains("only at 100%."));
+        let grok=start(100_204,"grok",&[],&shared);let mcp:Value=serde_json::from_slice(&fs::read(session_dir(&root,100_204).join("plugin/.mcp.json")).unwrap()).unwrap();assert_eq!(mcp["mcpServers"]["linear"]["url"],"https://mcp.linear.app/mcp");assert!(mcp["mcpServers"].get("off").is_none());assert!(after(&grok,"--rules").unwrap().contains("(1) Say 'done' only at 100 percent."));
+        let long=crate::shared_setup::Shared{left_out:0,rules:(0..20).map(|n|format!("{n} {}","long rule ".repeat(25))).collect(),connections:vec![]}.sane();
+        let grok=start(100_205,"grok",&[],&long);assert!(after(&grok,"--rules").unwrap().contains("rules.txt")&&fs::read_to_string(session_dir(&root,100_205).join("rules.txt")).unwrap().contains("19 long rule"));
+        let plain=start(100_206,"claude",&[],&Default::default());assert!(after(&plain,"--append-system-prompt").is_some()&&!session_dir(&root,100_206).join("rules.txt").exists());
+        fs::remove_dir_all(&root).unwrap();
+    }
+    #[test]fn grok_measured_events_reach_capture_through_real_hook_routes(){
+        let root=std::env::temp_dir().join(format!("tx-grok-routes-{}",new_uuid().unwrap()));fs::create_dir_all(&root).unwrap();let path=root.join("session.json");fs::write(&path,json!({"workspace":root,"session":991,"provider":"grok","peers":[]}).to_string()).unwrap();fs::write(root.join("task-capture-enabled"),"1").unwrap();
+        let fixture:Value=serde_json::from_str(include_str!("../../tests/fixtures/task-capture/grok-native.json")).unwrap();
+        for event in fixture["events"].as_array().unwrap(){let input=event.to_string();if event["hook_event_name"]=="Stop"{stop_hook(path.clone(),input.as_bytes(),|_|panic!("nothing waits")).unwrap();}else{session_hook(path.clone(),input.as_bytes()).unwrap();}}
+        let state:Value=serde_json::from_str(&crate::settings::read_recovery(&root.join("task-hook")).unwrap().text).unwrap();assert_eq!(state["prompt_id"],fixture["events"][0]["promptId"]);assert_eq!(state["busy"],false);assert_eq!(state["open"],false);assert_eq!(state["answer"],"pong");assert!(state["stopped"].as_u64().unwrap()>0);fs::remove_dir_all(root).unwrap();
+    }
+    #[test]fn review_codex_escaped_instruction_keys_are_not_overridden(){
+        let root=std::env::temp_dir().join(format!("tx-review-toml-{}",new_uuid().unwrap()));fs::create_dir_all(root.join(".codex")).unwrap();
+        let config:Config=serde_json::from_value(json!({"workspace":root,"session":1,"peers":[],"provider":"codex"})).unwrap();
+        for key in [r#""developer\u005finstructions""#,r#""developer\U0000005finstructions""#]{
+            let _=fs::remove_file(root.join(".codex/config.toml"));
+            let text=format!("{key} = 'keep the users rules'");
+            assert!(own_codex_instructions(&config,&[text.clone()]),"argument key was missed: {key}");
+            fs::write(root.join(".codex/config.toml"),&text).unwrap();assert!(own_codex_instructions(&config,&[]),"file key was missed: {key}");
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]fn review_shared_connection_budget_fits_a_copy_launch(){
+        let root=std::env::temp_dir().join(format!("tx-review-args-{}",new_uuid().unwrap())).join("a".repeat(120));fs::create_dir_all(&root).unwrap();let copy=root.join("copy");fs::create_dir(&copy).unwrap();
+        let shared:crate::shared_setup::Shared=serde_json::from_value(json!({"rules":["a".repeat(295),"b".repeat(295)],"connections":[{"name":"one","command":"node","args":["x".repeat(900)]},{"name":"two","command":"node","args":["y".repeat(400)]}]})).unwrap();let shared=shared.sane();
+        assert_eq!(shared.connections.iter().filter(|c|c.on).count(),2);
+        let mut args=vec![];crate::agent_cli::ask_first("codex",&mut args);
+        let result=attach_shared(&root,100_991,&root,Some(&copy),None,"codex",None,vec![],None,&mut args,&shared);
+        release(100_991);assert!(result.is_ok(),"a valid shared list prevented copy launch: {result:?}");
+        remember(&session_dir(&root,100_991),"01a2bb0d-425b-7ef2-91ad-1889f85deec8");
+        let mut resumed=vec![];crate::agent_cli::ask_first("codex",&mut resumed);
+        let result=attach_shared(&root,100_992,&root,Some(&copy),None,"codex",None,vec![],Some(100_991),&mut resumed,&shared);
+        release(100_992);assert!(result.is_ok(),"a valid shared list prevented resume: {result:?}");
+        assert_eq!(resumed.first().map(String::as_str),Some("resume"));
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+    #[test]fn codex_instructions_of_the_user_are_found_in_every_spelling(){
+        let config:Config=serde_json::from_value(json!({"workspace":std::env::temp_dir(),"session":1,"peers":[],"provider":"codex"})).unwrap();
+        for own in ["developer_instructions='x'","\"developer_instructions\" = 'x'","'developer_instructions'='x'","profiles.a.developer_instructions=\"x\""]{assert!(own_codex_instructions(&config,&[own.into()]),"{own}");assert!(own_codex_instructions(&config,&[format!("--config={own}")]),"{own}");}
+        for other in ["model='x'","# no developer_instructions here","my_developer_instructions='x'"]{assert!(!own_codex_instructions(&config,&[other.into()]),"{other}");}
     }
     #[test]fn grok_gets_hooks_tools_and_its_conversation_without_touching_its_settings(){
         let root=std::env::temp_dir().join(format!("ax-grok-{}",std::process::id()));let _=fs::remove_dir_all(&root);fs::create_dir_all(&root).unwrap();
@@ -676,6 +850,25 @@ mod tests{
         // Conversation and settings chosen in a profile's own arguments are left alone.
         let mut args=vec!["--continue".to_owned(),"--settings=x".to_owned()];start(11,&one,"claude",None,None,&mut args).unwrap();
         assert!(!args.iter().any(|a|a=="--session-id"||a=="--resume"||a=="--settings"));
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn continue_info_preserves_account_folder_and_refuses_open_source() {
+        let root=std::env::temp_dir().join(format!("tx-continue-{}",new_uuid().unwrap()));
+        fs::create_dir_all(root.join("project")).unwrap();
+        let workspace=fs::canonicalize(root.join("project")).unwrap();
+        let base=root.join("sessions");let id=81001;
+        let directory=session_dir(&base,id);fs::create_dir_all(&directory).unwrap();
+        let transcript=root.join("fixture.jsonl");fs::write(&transcript,"fixture").unwrap();
+        let c=Config{workspace:workspace.clone(),session:id,peers:vec![],provider:"claude".into(),account:Some("saved-account".into()),home:None,login:Some("cli-current|".into()),room:None,folder:None,name:Some("Saved AI".into()),work:None};
+        fs::write(directory.join("session.json"),serde_json::to_vec(&c).unwrap()).unwrap();
+        let conversation=new_uuid().unwrap();remember_file(&directory,&conversation,&transcript);
+        let result=continue_info(&base,&workspace,&json!({"session":conversation,"provider":"claude"})).unwrap();
+        assert_eq!(result["canContinue"],true);assert_eq!(result["source"],id);assert_eq!(result["accountId"],"saved-account");
+        assert_eq!(result["conversation"],conversation);assert!(result.get("args").is_none());
+        own(&base,id,&format!("terminal-{id}"),false).unwrap();
+        let busy=continue_info(&base,&workspace,&json!({"source":id})).unwrap();assert_eq!(busy["canContinue"],false);assert!(busy["reason"].as_str().unwrap().contains("open"));release(id);
+        fs::remove_file(transcript).unwrap();assert_eq!(continue_info(&base,&workspace,&json!({"source":id})).unwrap()["canContinue"],false);
         fs::remove_dir_all(root).unwrap();
     }
     #[test]fn handoff_is_bound_to_source_and_oversize_does_not_replace_it(){

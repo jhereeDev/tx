@@ -3,8 +3,9 @@ import {createDialog} from './ui';
 import type {Item} from './terminals';
 import type {Profile} from './settings';
 import type {Copy} from './copies';
+import {ask as askCost,blocked as costBlocked,fill,paint as paintCost} from './cost';
 type Race={/** When it began. */at:number;/** The commit all of them started from. */from?:string;task:string;copies:{name:string;ai:string}[]};
-type Hooks={project:()=>string;ready:()=>string|undefined;room:()=>number;sessions:()=>Item[];ais:()=>Promise<Profile[]>;open:(profile:Profile,copy:string)=>Promise<Item|undefined>;idle:(id:number)=>boolean;type:(id:number,text:string,wanted:()=>boolean)=>Promise<'refused'|'pasted'|'sent'>;copies:()=>void;notice:(message:unknown,error?:boolean)=>void;tell:(text:string,id:number)=>void};
+type Hooks={/** What the user asked an AI for last. */asked?:()=>string;project:()=>string;ready:()=>string|undefined;room:()=>number;sessions:()=>Item[];ais:()=>Promise<Profile[]>;open:(profile:Profile,copy:string)=>Promise<Item|undefined>;idle:(id:number)=>boolean;type:(id:number,text:string,wanted:()=>boolean)=>Promise<'refused'|'pasted'|'sent'>;copies:()=>void;notice:(message:unknown,error?:boolean)=>void;tell:(text:string,id:number)=>void};
 const KEY='ax.races.v1',MOST=4,WAIT=30*60_000;
 /** What each AI is told besides the task. The dialog shows it. */
 export const NOTE='This folder is your own copy of the project. Other AIs do the same task in theirs, so work only here. Run the tests before you finish.';
@@ -15,6 +16,8 @@ export const shortName=(task:string)=>task.toLowerCase().replace(/[^a-z0-9]+/g,'
 /** One task for several AIs at once, each in its own copy. The user compares, and brings one in by hand. */
 export function createRace(hooks:Hooks){
  const waiting=new Map<number,{text:string;since:number;busy?:boolean}>();
+ /** A race whose before-reading is kept until every copy has worked and is ready again. */
+ let learning:{project:string;at:number;who:{key:string;name:string}[];worked:Set<string>}|undefined;
  /** Bumped when the project closes, so that a start still running stops. */
  let generation=0;
  // Always for the project it began in, which may no longer be the open one when an answer arrives.
@@ -27,6 +30,7 @@ export function createRace(hooks:Hooks){
  }
  /** A new terminal may first ask whether its folder can be trusted. The task waits until its message box is free. */
  function tick(now=Date.now()){
+  const open=learning;if(open&&open.project===hooks.project()){const race=mine(open.project).find(r=>r.at===open.at);if(race){for(const c of race.copies){const t=hooks.sessions().find(s=>s.running&&s.profile.copy===c.name);if(t?.status==='working')open.worked.add(c.name);}if(race.copies.length&&race.copies.every(c=>{const t=hooks.sessions().find(s=>s.running&&s.profile.copy===c.name);return !!t&&open.worked.has(c.name)&&t.status==='ready'&&!waiting.has(t.id);})){const who=open.who;learning=undefined;void fill(who,hooks.sessions()).then(rows=>askCost('race','finish',rows)).catch(()=>undefined);}}}
   for(const [id,job] of waiting){
    if(job.busy)continue;const t=hooks.sessions().find(t=>t.id===id);
    if(!t?.running){waiting.delete(id);continue;}
@@ -41,14 +45,22 @@ export function createRace(hooks:Hooks){
  function show(){
   const why=hooks.ready();if(why){hooks.notice(why,true);return;}
   const own=hooks.project(),mark=generation,body=node('div','','race'),task=node('textarea'),list=node('div','','race-who'),room=Math.min(MOST,hooks.room());let ais:Profile[]=[];
-  task.id='race-task';task.rows=5;task.placeholder='What should they do?';task.setAttribute('aria-label','Task');list.setAttribute('role','group');list.setAttribute('aria-label','AIs');
+  task.id='race-task';task.rows=5;task.placeholder='What should they do?';task.value=hooks.asked?.()??'';task.setAttribute('aria-label','Task');list.setAttribute('role','group');list.setAttribute('aria-label','AIs');
   const chosen=()=>[...list.querySelectorAll<HTMLInputElement>('input:checked')].map(i=>ais.find(p=>p.id===i.value)!);
   const limit=()=>{const full=chosen().length>=room;for(const i of list.querySelectorAll<HTMLInputElement>('input'))i.disabled=full&&!i.checked;};
-  body.append(task,list,node('p',`TX adds: “${NOTE}”`,'proof-note'));
+  const cost=node('div','','cost-card');cost.id='race-cost';
+  body.append(task,list,cost,node('p',`TX adds: “${NOTE}”`,'proof-note'));
+  const accountsOf=async()=>fill(chosen().map(p=>({key:p.accountId??p.id,name:p.label})),hooks.sessions());
+  const refreshCost=()=>{void accountsOf().then(rows=>askCost('race','estimate',rows)).then(view=>paintCost(cost,view,()=>refreshCost())).catch(()=>paintCost(cost,undefined,()=>{}));};
+  list.addEventListener('change',refreshCost);refreshCost();
   const dialog=createDialog({id:'race-dialog',title:'One task, several AIs',description:'Each AI starts on the task at once, in its own copy of your last commit. You compare the results and bring in one. Each uses its own plan.',body,actions:[{id:'race-cancel',label:'Cancel',cancel:true},{id:'race-start',label:'Start',variant:'primary',run:async()=>{
    const text=task.value.trim(),who=chosen(),short=shortName(text);
    if(!text)throw Error('Write the task first.');if(who.length<2)throw Error('Choose at least two AIs.');if(!short)throw Error('Begin the task with a few plain words. They become the name of the copies.');
-   const begun:Race={at:Date.now(),task:text,copies:[]};let failed='';
+   const rows=await fill(who.map(p=>({key:p.accountId??p.id,name:p.label})),hooks.sessions());
+   const costView=await askCost('race','estimate',rows).catch(()=>undefined);
+   if(costBlocked(costView))throw Error(costView?.hold||'A chosen AI is already at the stop mark. TX starts no new step. It can go on later, after the reset.');
+   await askCost('race','begin',rows).catch(()=>undefined);
+   const begun:Race={at:Date.now(),task:text,copies:[]};learning={project:own,at:begun.at,who:who.map(p=>({key:p.accountId??p.id,name:p.label})),worked:new Set()};let failed='';
    for(const profile of who){
     if(hooks.project()!==own||mark!==generation)return;
     try{
@@ -66,7 +78,7 @@ export function createRace(hooks:Hooks){
   }}],onClose:()=>dialog.destroy()});
   dialog.open(task);
   void hooks.ais().then(found=>{ais=found;for(const p of ais){const label=node('label'),box=node('input');box.type='checkbox';box.value=p.id;box.onchange=limit;label.append(box,p.label);list.append(label);}
-   if(ais.length<2)dialog.setError('This needs two AI accounts for this project. Add another one in Agents.');else if(room<2)dialog.setError('Close some terminals first. This needs room for at least two.');});
+   if(ais.length<2)dialog.setError('This needs two AI accounts for this project. Add another one in Agents.');else if(room<2)dialog.setError('Close some terminals first. This needs room for at least two.');refreshCost();});
  }
  function compare(){
   const own=hooks.project(),all=[...mine(own)].reverse();if(!all.length){hooks.notice('Nothing to compare yet. Start with “One task, several AIs…”.');return;}

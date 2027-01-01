@@ -1,15 +1,18 @@
 import {createDialog} from './ui';
-export const release={version:'1.11.0',title:"What's new in TX",points:[
- 'Chat: read and answer Claude and Codex as messages, with pictures, links and file cards. “Chat” at the top of an AI switches, and “Terminal” brings the terminal back. Settings has the choice for all.',
- 'Questions of an AI, and lists such as /model, are buttons in the chat.',
- 'Set up Claude or Codex without typing in a terminal.',
- 'An AI set to “Asks first” now really asks before it changes something. It counts from its next start. AIs that work without asking stay as they are.',
- 'Notifications say what an AI works on. Click one to go there.',
- 'At a usage limit the message box closes until the reset, or you go on in another AI.',
- 'See the AIs of your other PC over your own Tailscale network. Off until you switch it on. New, and not tried much yet.',
- 'TX tells you when a new version is out, from the next release on. It never installs by itself, and Settings can switch it off.',
- 'TX fits small windows.'
-],command:'click “Chat” at the top of a Claude or Codex.'};
+export const release={version:'2.0.0',title:"What's new in TX 2",points:[
+ 'A new look. Chat, files and AIs share one calm window, and it fits small screens.',
+ 'Give your AIs a plan. One AI splits the goal into steps, you approve them, and TX hands them out one at a time.',
+ 'Challenge: one AI builds, another tries to break it with a test. Only a test that failed twice counts.',
+ 'Git in one window: changes, branches, history, and proposing a change on GitHub.',
+ 'Undo what a prompt changed, where TX could save the files before it. See for each task what you asked, what changed and what was checked.',
+ 'Rules for your AIs: protected files, and things they must never do. TX checks what it can read. It is a safety net, not a lock, and Codex changes are shown afterwards.',
+ 'Speak instead of typing: with Claude\'s own dictation, with a free speech program on this PC, or with your own Deepgram key.',
+ 'Reach the AIs of your other PC with a code, without a network program.',
+ 'At a usage limit, hand the work to another AI. See what your open AIs reported about their plans in one place.',
+ 'Search your saved conversations, and go on with an old one.',
+ 'Set up a free local AI for small jobs with one click, if your PC is strong enough.',
+ 'Your AIs can change settings, views and tasks of TX for you. Risky changes ask you first.'
+],command:'open Commands with Ctrl+Shift+P and type what you want to do.'};
 export const VERSION_KEY='tx.whats-new.version';
 export function createWhatsNew(ready:()=>boolean){
  // Capture prior use before this launch opens a workspace or records recent projects.

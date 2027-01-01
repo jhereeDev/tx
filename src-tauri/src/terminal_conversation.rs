@@ -1,5 +1,5 @@
-//! Local main-window transcript projection. Never use this module in a remote route.
-//! Reads complete JSONL records incrementally; tool details and pictures stay local.
+//! Local transcript projection with a separate permission-limited paired-device projection.
+//! Remote callers must use remote_read through Machines, never the unrestricted local API.
 use crate::{
     terminal_bridge as bridge,
     terminal_chat::{self, Who},
@@ -74,6 +74,11 @@ pub struct Step {
     pub label: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    /// Bounded command/output or supplied diff, fetched lazily by paired devices.
+    #[serde(skip)]
+    remote_detail: Option<String>,
+    #[serde(skip)]
+    remote_key: String,
     pub state: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
@@ -112,15 +117,21 @@ struct Record {
 }
 struct Reader {
     identity: String,
+    epoch: u64,
+    owner: Option<u64>,
+    touched: std::time::Instant,
     path: PathBuf,
     root: PathBuf,
     codex: bool,
+    grok: bool,
     cards: bool,
     structured: bool,
     item_keys: HashMap<String, String>,
     file_id: String,
     offset: u64,
-    pending: Vec<u8>,
+    line_len:usize,
+    #[cfg(test)] pending: Vec<u8>,
+    #[cfg(test)] read_batch:usize,
     skipping: bool,
     stamp: String,
     prefix: Vec<u8>,
@@ -135,6 +146,13 @@ struct Reader {
     pictures: HashMap<String, StoredPicture>,
 }
 static CACHE: Mutex<Vec<Reader>> = Mutex::new(Vec::new());
+static EPOCH:std::sync::atomic::AtomicU64=std::sync::atomic::AtomicU64::new(1);
+fn prune_readers(cache:&mut Vec<Reader>,now:std::time::Instant){cache.retain(|r|now.saturating_duration_since(r.touched)<std::time::Duration::from_secs(300)&&r.owner.is_none_or(bridge::owns));}
+pub(crate) fn release(id:u64){if let Ok(mut cache)=CACHE.lock(){cache.retain(|r|r.owner!=Some(id));}}
+fn start_reaper(){static START:std::sync::Once=std::sync::Once::new();START.call_once(||{let _=std::thread::Builder::new().name("conversation-cache".into()).stack_size(128*1024).spawn(||loop{std::thread::sleep(std::time::Duration::from_secs(15));if let Ok(mut cache)=CACHE.lock(){prune_readers(&mut cache,std::time::Instant::now());}});});}
+#[path = "terminal_conversation_remote.rs"]
+mod remote;
+pub use remote::read as remote_read;
 fn hash(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
@@ -316,15 +334,21 @@ impl Reader {
     fn new(identity: String, path: PathBuf, root: PathBuf, codex: bool) -> Self {
         Self {
             identity,
+            epoch: EPOCH.fetch_add(1,std::sync::atomic::Ordering::Relaxed),
+            owner: None,
+            touched: std::time::Instant::now(),
             path,
             root,
             codex,
+            grok: false,
             cards: true,
             structured: false,
             item_keys: HashMap::new(),
             file_id: String::new(),
             offset: 0,
-            pending: vec![],
+            line_len:0,
+            #[cfg(test)] pending: vec![],
+            #[cfg(test)] read_batch:0,
             skipping: false,
             stamp: String::new(),
             prefix: vec![],
@@ -338,10 +362,114 @@ impl Reader {
             pictures: HashMap::new(),
         }
     }
+    fn desktop_messages(&self)->Vec<Message>{self.messages.iter().map(|m|Message{key:m.key.clone(),who:m.who,text:m.text.clone(),at:m.at.clone(),pictures:m.pictures.clone(),steps:m.steps.iter().map(|s|Step{kind:s.kind.clone(),label:s.label.clone(),detail:s.detail.clone(),state:s.state.clone(),file:s.file.clone(),added:s.added,removed:s.removed,remote_detail:None,remote_key:String::new(),patch:false}).collect()}).collect()}
     fn key(&self, start: u64, part: usize) -> String {
-        hash(format!("{}:{}:{start}:{part}", self.identity, self.generation).as_bytes())
+        hash(format!("{}:{}:{}:{start}:{part}", self.identity, self.epoch, self.generation).as_bytes())
     }
     fn update(&mut self) -> Option<()> {
+        let mut file = File::open(&self.path).ok()?;
+        let meta = file.metadata().ok()?;
+        let file_id = file_identity(&meta);
+        let stamp = format!(
+            "{file_id}-{}-{}",
+            meta.len(),
+            meta.modified()
+                .ok()?
+                .duration_since(UNIX_EPOCH)
+                .ok()?
+                .as_nanos()
+        );
+        if self.stamp == stamp {
+            return Some(());
+        }
+        let mut prefix = vec![];
+        (&mut file).take(256).read_to_end(&mut prefix).ok()?;
+        let rewrite = (!self.file_id.is_empty() && self.file_id != file_id)
+            || meta.len() < self.offset
+            || (!self.prefix.is_empty() && !prefix.starts_with(&self.prefix))
+            || (meta.len() == self.offset && !self.stamp.is_empty());
+        if rewrite {
+            self.generation += 1;
+            self.about = About::default();
+            self.structured = false;
+            self.item_keys.clear();
+            self.last_prompt = None;
+            self.offset = 0;
+            self.line_len=0;
+            self.messages.clear();
+            self.calls.clear();
+            self.edits.clear();
+            self.pictures.clear();
+            self.more = false;
+            self.skipping = false;
+        }
+        self.file_id = file_id;
+        self.prefix = prefix;
+        if self.offset == 0 && meta.len() > TAIL {
+            self.offset = meta.len() - TAIL;
+            self.skipping = true;
+            self.more = true;
+        }
+        // A stalled reader catches up with a bounded tail, instead of growing an unbounded backlog.
+        if meta.len().saturating_sub(self.offset) > TAIL {
+            self.offset = meta.len() - TAIL;
+            self.line_len=0;
+            self.skipping = true;
+            self.more = true;
+            self.messages.clear();
+            self.calls.clear();
+            self.edits.clear();
+            self.pictures.clear();
+        }
+        file.seek(SeekFrom::Start(self.offset)).ok()?;
+        let mut left=TAIL;let mut buffer=[0u8;64*1024];
+        while left>0 {
+            let count=file.read(&mut buffer[..(left as usize).min(64*1024)]).ok()?;if count==0{break;}left-=count as u64;
+            #[cfg(test)] {self.read_batch=self.read_batch.max(count);}
+            let batch_end=self.offset+count as u64;
+            for chunk in buffer[..count].split_inclusive(|b| *b==b'\n') {
+            let start = self.offset.saturating_sub(self.line_len as u64);
+            self.offset += chunk.len() as u64;
+            let complete = chunk.last() == Some(&b'\n');
+            if self.skipping {
+                if complete {
+                    self.skipping = false;
+                }
+                continue;
+            }
+            if self.line_len + chunk.len() > LINE {
+                self.line_len=0;
+                self.skipping = !complete;
+                self.more = true;
+                continue;
+            }
+            self.line_len+=chunk.len();
+            if complete {
+                // The incomplete payload stays in the file, not in each cached reader.
+                // Most lines stand whole in this batch and need no second read.
+                let size=self.line_len;let long;
+                let line:&[u8]=if size==chunk.len(){chunk}else{
+                    let mut whole=vec![0u8;size];
+                    file.seek(SeekFrom::Start(start)).ok()?;file.read_exact(&mut whole).ok()?;file.seek(SeekFrom::Start(batch_end)).ok()?;
+                    long=whole;&long
+                };
+                self.line_len=0;
+                if let Ok(value) = serde_json::from_slice(line) {
+                    self.record(&Record {
+                        value,
+                        start,
+                        size,
+                    });
+                }
+                self.trim();
+            }
+            }
+        }
+        self.stamp = stamp;
+        Some(())
+    }
+    #[cfg(test)]
+    fn update_legacy(&mut self) -> Option<()> {
         let mut file = File::open(&self.path).ok()?;
         let meta = file.metadata().ok()?;
         let file_id = file_identity(&meta);
@@ -399,6 +527,7 @@ impl Reader {
         file.seek(SeekFrom::Start(self.offset)).ok()?;
         let mut bytes = vec![];
         (&mut file).take(TAIL).read_to_end(&mut bytes).ok()?;
+        #[cfg(test)] {self.read_batch=self.read_batch.max(bytes.len());}
         for chunk in bytes.split_inclusive(|b| *b == b'\n') {
             let start = self.offset.saturating_sub(self.pending.len() as u64);
             self.offset += chunk.len() as u64;
@@ -448,6 +577,17 @@ impl Reader {
         {
             self.messages.remove(0);
             self.more = true;
+        }
+        // Extra remote output must never evict desktop conversation messages.
+        let mut bytes = self.messages.iter().flat_map(|m| &m.steps)
+            .map(|s| s.remote_detail.as_ref().map_or(0, String::len)).sum::<usize>();
+        for step in self.messages.iter_mut().flat_map(|m| &mut m.steps) {
+            if bytes <= 2 * 1024 * 1024 { break; }
+            if let Some(detail) = &mut step.remote_detail {
+                bytes -= detail.len();
+                *detail = "The output is too old to show here.".into();
+                bytes += detail.len();
+            }
         }
         self.item_keys
             .retain(|_, key| self.messages.iter().any(|m| &m.key == key));
@@ -572,8 +712,15 @@ impl Reader {
             None
         };
         let step = Step {
+            remote_key:hash(format!("{}:{id}",self.key(r.start,part)).as_bytes()),
             kind: kind.into(),
             label: label(name, kind, input, file.as_deref()),
+            remote_detail: if kind == "command" {command.map(|c|short(c,32*1024))} else if kind == "edit" {
+                input["old_string"].as_str().zip(input["new_string"].as_str()).map(|(old,new)|{
+                    let old=short(old,24*1024);let new=short(new,24*1024);
+                    format!("--- before snippet\n+++ after snippet\n@@ -1,{} +1,{} @@\n{}{}",old.lines().count(),new.lines().count(),old.lines().map(|l|format!("-{l}\n")).collect::<String>(),new.lines().map(|l|format!("+{l}\n")).collect::<String>())
+                })
+            } else {None},
             detail,
             state: "running".into(),
             file,
@@ -635,6 +782,18 @@ impl Reader {
         for (n, (path, added, removed)) in files.into_iter().enumerate() {
             let child = format!("{id}/file/{n}");
             self.call(r, n, &child, "apply_patch", &Value::Null);
+            // Keep only this file's recorded patch, never read the working file for a diff.
+            let mut index=0usize;let mut started=false;let mut lines=String::new();
+            for line in patch.lines(){
+                if line.starts_with("*** Update File: ")||line.starts_with("*** Add File: ")||line.starts_with("*** Delete File: "){
+                    if started{index+=1;}started=true;
+                }
+                if started&&index==n&&line!="*** End Patch"{lines.push_str(line);lines.push('\n');}
+                if index>n{break;}
+            }
+            if let Some((key,at))=self.calls.get(&child).and_then(|p|p.first()){
+                if let Some(step)=self.messages.iter_mut().find(|m|&m.key==key).and_then(|m|m.steps.get_mut(*at)){step.remote_detail=Some(short(&lines,60*1024));}
+            }
             self.edits
                 .insert(child.clone(), (path, Some((added, removed))));
             if let Some(mut p) = self.calls.remove(&child) {
@@ -676,6 +835,8 @@ impl Reader {
                 }
             }
             if step.kind == "command" {
+                let command=step.remote_detail.take().unwrap_or_default();
+                step.remote_detail=Some(format!("{}\n{}",short(&command,32*1024),plain(text,30*1024)));
                 let command = step.detail.take().unwrap_or_default();
                 step.detail = Some(plain(
                     &format!("{}\n{}", short(&command, 1024), plain(text, 3000)),
@@ -741,10 +902,39 @@ impl Reader {
     }
     fn record(&mut self, r: &Record) {
         self.record_about(&r.value);
-        if self.codex {
+        if self.grok {
+            self.grok_record(r);
+        } else if self.codex {
             self.codex_record(r);
         } else {
             self.claude_record(r);
+        }
+    }
+    fn grok_record(&mut self, r: &Record) {
+        // Grok's exported transcript has requests, not tool results or proof of completion.
+        let role=r.value["role"].as_str().unwrap_or("");
+        if !matches!(role,"user"|"assistant") { return; }
+        for (n,part) in r.value["message"]["content"].as_array().into_iter().flatten().enumerate() {
+            match part["type"].as_str() {
+                Some("text") => { if let Some(text)=part["text"].as_str() {
+                    if role=="assistant" { self.add(r,n,Who::Ai,text,vec![]); }
+                    else if let Some((who,text))=terminal_chat::given(text) { self.add(r,n,who,&text,vec![]); }
+                } },
+                Some("tool_use") if role=="assistant" => {
+                    let id=part["id"].as_str().unwrap_or("");
+                    let name=match part["name"].as_str().unwrap_or("tool") {"Shell"=>"Bash","StrReplace"=>"Edit",name=>name};
+                    self.call(r,n,id,name,&part["input"]);
+                    if let Some(places)=self.calls.get(id).cloned() { for (key,index) in places {
+                        if let Some(step)=self.messages.iter_mut().find(|m|m.key==key).and_then(|m|m.steps.get_mut(index)) {
+                            step.state="recorded".into();step.added=None;step.removed=None;
+                            let retained=step.remote_detail.clone().or_else(||step.detail.clone()).or_else(||part["input"]["contents"].as_str().map(|text|format!("+++ recorded new contents\n{}",short(text,48*1024).lines().map(|l|format!("+{l}\n")).collect::<String>()))).unwrap_or_default();
+                            let detail=format!("{}{}Grok does not keep the output. Look at the terminal.",retained,if retained.is_empty(){""}else{"\n\n"});
+                            step.detail=Some(format!("{}\n\nGrok does not keep the output. Look at the terminal.",short(&retained,3500)));step.remote_detail=Some(detail);
+                        }
+                    }}
+                },
+                _ => {},
+            }
         }
     }
     fn claude_record(&mut self, r: &Record) {
@@ -873,6 +1063,7 @@ impl Reader {
             _ => "running",
         };
         let step = |kind: &str, label: String, state: &str| Step {
+            remote_key:hash(format!("{}:{id}:{kind}:{label}",self.key(r.start,0)).as_bytes()),
             kind: kind.into(),
             label: label
                 .chars()
@@ -880,6 +1071,7 @@ impl Reader {
                 .take(200)
                 .collect(),
             detail: None,
+            remote_detail: None,
             state: state.into(),
             file: None,
             added: None,
@@ -896,11 +1088,11 @@ impl Reader {
                     .flatten()
                     .take(8)
                     .filter_map(|p| p["cmd"].as_str())
-                    .map(|s| short(s, 1024))
+                    .map(|s| short(s, 32*1024))
                     .collect::<Vec<_>>()
                     .join("\n");
                 let command = if !parsed.is_empty() {
-                    short(&parsed, 1024)
+                    short(&parsed, 32*1024)
                 } else {
                     let args = item["command"]
                         .as_array()
@@ -913,7 +1105,7 @@ impl Reader {
                         .iter()
                         .position(|a| ["-Command", "-command", "-c", "-lc", "/C", "/c"].contains(a))
                     {
-                        args.get(n + 1).map(|s| short(s, 1024)).unwrap_or_default()
+                        args.get(n + 1).map(|s| short(s, 32*1024)).unwrap_or_default()
                     } else {
                         short(
                             &args
@@ -921,7 +1113,7 @@ impl Reader {
                                 .map(|s| short(s, 256))
                                 .collect::<Vec<_>>()
                                 .join(" "),
-                            1024,
+                            32*1024,
                         )
                     }
                 };
@@ -940,6 +1132,7 @@ impl Reader {
                         .into(),
                     status,
                 );
+                s.remote_detail=Some(format!("{}\n{}",short(&command,32*1024),plain(item["aggregated_output"].as_str().unwrap_or(""),30*1024)));
                 s.detail = Some(plain(
                     &format!(
                         "{}\n{}",
@@ -967,6 +1160,7 @@ impl Reader {
                         state,
                     );
                     s.file = file;
+                    s.remote_detail=change["unified_diff"].as_str().or_else(||change["diff"].as_str()).map(|d|short(d,60*1024));
                     if state == "done" && s.file.is_some() {
                         match change["type"].as_str() {
                             Some("add") => {
@@ -1181,7 +1375,7 @@ impl Reader {
 }
 fn content_text(value: &Value) -> String {
     if let Some(text) = value.as_str() {
-        return plain(text, 4096);
+        return plain(text,32*1024);
     }
     value
         .as_array()
@@ -1189,25 +1383,48 @@ fn content_text(value: &Value) -> String {
         .flatten()
         .filter(|p| p["type"] == "text")
         .filter_map(|p| p["text"].as_str())
-        .map(|s| plain(s, 4096))
+        .map(|s| plain(s,4096))
         .take(8)
         .collect::<Vec<_>>()
         .join("\n")
+}
+/// Bind Grok's exported transcript to its exact account, session and canonical workspace.
+fn grok_transcript(home:&Path, root:&Path, session:&str)->Option<PathBuf> {
+    if !bridge::conversation_ok(session) { return None; }
+    let home=fs::canonicalize(home).ok()?;let root=fs::canonicalize(root).ok()?;
+    let meta=home.join("agent-host/sessions").join(session).join("meta.json");
+    let meta=fs::canonicalize(meta).ok()?;if !meta.starts_with(&home) {return None;}
+    let mut bytes=vec![];File::open(meta).ok()?.take(16*1024+1).read_to_end(&mut bytes).ok()?;if bytes.len()>16*1024{return None;}
+    let value:Value=serde_json::from_slice(&bytes).ok()?;
+    if value["sessionId"].as_str()!=Some(session)||!value["workspacePaths"].as_array()?.iter().any(|p|p.as_str().and_then(|p|fs::canonicalize(p).ok()).as_ref()==Some(&root)) { return None; }
+    let projects=fs::canonicalize(home.join("agent-host/projects")).ok()?;if !projects.starts_with(&home){return None;}
+    let mut found=None;
+    for (n,entry) in fs::read_dir(&projects).ok()?.enumerate() {
+        if n>=512 {return None;}
+        let entry=entry.ok()?;let candidate=entry.path().join("agent-transcripts").join(session).join(format!("{session}.jsonl"));
+        if !candidate.is_file(){continue;}
+        let candidate=fs::canonicalize(candidate).ok()?;
+        if !candidate.starts_with(&projects)||found.is_some(){return None;}found=Some(candidate);
+    }
+    found
 }
 fn location(
     base: &Path,
     workspace: &Path,
     id: u64,
-) -> Option<(String, Option<PathBuf>, PathBuf, bool)> {
+) -> Option<(String, Option<PathBuf>, PathBuf, bool, bool)> {
     if !bridge::owns(id) {
         return None;
     }
     let config = bridge::config(base, id).filter(|c| {
-        c.workspace == workspace && matches!(c.provider.as_str(), "claude" | "codex")
+        c.workspace == workspace && matches!(c.provider.as_str(), "claude" | "codex" | "grok")
     })?;
     let conversation = bridge::conversation(base, id)?;
     let codex = config.provider == "codex";
-    let candidate = if codex {
+    let grok = config.provider == "grok";
+    let candidate = if grok {
+        Some(grok_transcript(config.home.as_deref()?,config.at(),&conversation)?)
+    } else if codex {
         crate::terminal_usage::log(config.home.as_deref()?, &conversation)
     } else {
         bridge::transcript(base, id)
@@ -1236,11 +1453,11 @@ fn location(
         )
         .as_bytes(),
     );
-    Some((identity, path, root, codex))
+    Some((identity, path, root, codex, grok))
 }
-/// Local-only. Authorization is checked before cache lookup and once more before returning.
+/// Local API. Remote requests use remote_read, which adds rights, masking and encoded-size limits.
 pub fn read(base: &Path, workspace: &Path, id: u64, seen: &str) -> Option<Conversation> {
-    let (identity, path, root, codex) = location(base, workspace, id)?;
+    let (identity, path, root, codex, grok) = location(base, workspace, id)?;
     let Some(path) = path else {
         let answer = Conversation {
             about: None,
@@ -1250,7 +1467,9 @@ pub fn read(base: &Path, workspace: &Path, id: u64, seen: &str) -> Option<Conver
         };
         return (location(base, workspace, id)?.0 == identity).then_some(answer);
     };
+    start_reaper();
     let mut cache = CACHE.lock().ok()?;
+    prune_readers(&mut cache,std::time::Instant::now());
     let n = if let Some(n) = cache.iter().position(|r| r.identity == identity) {
         n
     } else {
@@ -1262,15 +1481,17 @@ pub fn read(base: &Path, workspace: &Path, id: u64, seen: &str) -> Option<Conver
     };
     let r = &mut cache[n];
     // The current card contract has no worktree root: never point a copied file at the original.
+    r.owner=Some(id);r.touched=std::time::Instant::now();
+    r.grok = grok;
     r.cards = fs::canonicalize(workspace).ok().as_ref() == Some(&r.root);
     r.update()?;
-    let rev = hash(format!("{}:{}", r.identity, r.stamp).as_bytes());
+    let rev = hash(format!("{}:{}:{}", r.identity, r.epoch, r.stamp).as_bytes());
     let answer = Conversation {
         about: if seen == rev { None } else { r.about.known() },
         messages: if seen == rev {
             vec![]
         } else {
-            r.messages.clone()
+            r.desktop_messages()
         },
         rev,
         more: r.more,
@@ -1278,9 +1499,10 @@ pub fn read(base: &Path, workspace: &Path, id: u64, seen: &str) -> Option<Conver
     (location(base, workspace, id)?.0 == identity).then_some(answer)
 }
 pub fn picture(base: &Path, workspace: &Path, id: u64, key: &str) -> Option<Vec<u8>> {
-    let (identity, _, _, _) = location(base, workspace, id)?;
-    let cache = CACHE.lock().ok()?;
-    let r = cache.iter().find(|r| r.identity == identity)?;
+    let (identity, _, _, _, _) = location(base, workspace, id)?;
+    let mut cache = CACHE.lock().ok()?;
+    let r = cache.iter_mut().find(|r| r.identity == identity)?;
+    r.touched=std::time::Instant::now();
     let data = r.picture(key)?;
     (location(base, workspace, id)?.0 == identity).then_some(data)
 }
@@ -1289,6 +1511,68 @@ pub fn picture(base: &Path, workspace: &Path, id: u64, key: &str) -> Option<Vec<
 mod tests {
     use super::*;
     /// By hand, with a conversation of one's own: TX_REAL=<file> TX_REAL_ROOT=<project> cargo test real_conversation -- --ignored --nocapture
+    #[test]
+    fn streaming_and_legacy_match_neutral_provider_fixtures() {
+        let claude_rows=[claude("user",json!("Fixture request")),claude("assistant",json!([{"type":"text","text":"Fixture answer"},{"type":"tool_use","id":"c","name":"Bash","input":{"command":"printf ok"}}])),claude("user",json!([{"type":"tool_result","tool_use_id":"c","content":"ok"}]))].iter().map(|v|format!("{v}\n")).collect::<String>();
+        let codex_rows=[json!({"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Fixture request"}]}}),json!({"type":"response_item","payload":{"type":"message","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"Fixture answer"}]}})].iter().map(|v|format!("{v}\n")).collect::<String>();
+        for (codex,grok,text) in [(false,false,claude_rows.as_str()),(true,false,codex_rows.as_str()),(false,true,include_str!("../../tests/fixtures/grok-rich.jsonl"))] {
+            let temp=Temp::new();let mut current=temp.reader(codex);current.grok=grok;let mut legacy=Reader::new(current.identity.clone(),current.path.clone(),current.root.clone(),codex);legacy.grok=grok;legacy.epoch=current.epoch;fs::write(&current.path,text).unwrap();current.update().unwrap();legacy.update_legacy().unwrap();assert!(!current.messages.is_empty());assert_eq!(serde_json::to_value(&current.messages).unwrap(),serde_json::to_value(&legacy.messages).unwrap());assert_eq!(current.more,legacy.more);
+        }
+    }
+    #[test]
+    fn unfinished_long_record_keeps_offsets_and_reloads_when_complete() {
+        use std::io::Write;
+        let temp=Temp::new();let mut r=temp.reader(false);let prefix="{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"";
+        fs::write(&r.path,format!("{prefix}{}","z".repeat(2*1024*1024))).unwrap();r.update().unwrap();assert!(r.messages.is_empty());assert_eq!(r.pending.capacity(),0,"incomplete bytes must stay on disk");
+        fs::OpenOptions::new().append(true).open(&r.path).unwrap().write_all(b"\"}]}}\n").unwrap();r.update().unwrap();let mut legacy=Reader::new(r.identity.clone(),r.path.clone(),r.root.clone(),false);legacy.epoch=r.epoch;legacy.update_legacy().unwrap();assert_eq!(serde_json::to_value(&r.messages).unwrap(),serde_json::to_value(&legacy.messages).unwrap());
+    }
+    #[test]
+    fn streaming_matches_legacy_at_chunk_and_fifteen_mib_record_borders() {
+        let temp=Temp::new();let prefix="{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"";let suffix="\"}]}}\n";
+        for size in [65535,65553,LINE,LINE+1] {
+            let text=format!("{prefix}{}{suffix}{}", "x".repeat(size-prefix.len()-suffix.len()),claude("user",json!("After boundary")).to_string()+"\n");
+            let mut current=temp.reader(false);let mut legacy=Reader::new(current.identity.clone(),current.path.clone(),current.root.clone(),false);fs::write(&current.path,text).unwrap();legacy.epoch=current.epoch;current.update().unwrap();legacy.update_legacy().unwrap();
+            assert_eq!(serde_json::to_value(&current.messages).unwrap(),serde_json::to_value(&legacy.messages).unwrap(),"record size {size}");assert_eq!(current.more,legacy.more);assert!(current.read_batch<=64*1024,"read batch {} exceeds chunk size",current.read_batch);
+        }
+    }
+    #[test]
+    fn desktop_projection_keeps_local_detail_without_remote_allocations() {
+        let temp=Temp::new();let mut r=temp.reader(false);
+        r.record(&Record{value:claude("assistant",json!([{"type":"tool_use","id":"c","name":"Bash","input":{"command":"printf hello"}}])),start:0,size:100});
+        r.messages[0].steps[0].remote_detail=Some("output".repeat(10000));
+        let messages=r.desktop_messages();assert!(messages[0].steps[0].remote_detail.is_none());assert!(messages[0].steps[0].remote_key.is_empty());assert!(messages[0].steps[0].detail.as_ref().unwrap().contains("printf hello"));assert!(r.messages[0].steps[0].remote_detail.is_some());
+    }
+    #[test]
+    fn readers_expire_after_five_quiet_minutes_but_recent_reader_stays() {
+        let temp=Temp::new();let now=std::time::Instant::now();let mut old=temp.reader(false);old.touched=now-std::time::Duration::from_secs(300);let mut recent=temp.reader(false);recent.touched=now-std::time::Duration::from_secs(299);let mut cache=vec![old,recent];prune_readers(&mut cache,now);assert_eq!(cache.len(),1);assert_eq!(cache[0].touched,now-std::time::Duration::from_secs(299));
+    }
+    #[test]
+    fn grok_bound_partial_transcript_has_recorded_steps_not_success() {
+        let temp = Temp::new(); let base=temp.0.join("tx"); let home=temp.0.join("grok");
+        let root=temp.0.join("project"); fs::create_dir_all(&root).unwrap();fs::write(root.join("greeting.txt"),"Hello").unwrap();
+        let id=84599;let conversation="7c51e1bb-fcdc-4f7a-baa8-a572e2053ca5";
+        bridge::own_for_test(id);let dir=bridge::session_dir(&base,id);fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("session.json"),json!({"workspace":root,"session":id,"peers":[],"provider":"grok","home":home}).to_string()).unwrap();bridge::remember(&dir,conversation);
+        let meta=home.join("agent-host/sessions").join(conversation).join("meta.json");fs::create_dir_all(meta.parent().unwrap()).unwrap();
+        let metadata=json!({"sessionId":conversation,"workspacePaths":[root]});fs::write(&meta,metadata.to_string()).unwrap();
+        let path=home.join("agent-host/projects/encoded-project/agent-transcripts").join(conversation).join(format!("{conversation}.jsonl"));fs::create_dir_all(path.parent().unwrap()).unwrap();fs::write(&path,include_str!("../../tests/fixtures/grok-rich.jsonl")).unwrap();
+        let value=read(&base,&root,id,"").expect("bound Grok transcript");
+        assert!(value.messages.iter().any(|m|m.text.contains("**the greeting**")));
+        let steps=value.messages.iter().flat_map(|m|&m.steps).collect::<Vec<_>>();assert_eq!(steps.len(),2);
+        assert!(steps.iter().all(|s|s.state=="recorded"));assert_eq!(steps[0].kind,"command");assert!(steps[0].detail.as_ref().unwrap().contains("printf hello"));assert!(steps[0].detail.as_ref().unwrap().contains("Grok does not keep the output."));
+        assert_eq!(steps[1].file.as_deref(),Some("greeting.txt"));assert!(steps[1].detail.as_ref().unwrap().contains("-Hello"));assert!(steps[1].detail.as_ref().unwrap().contains("+Welcome"));
+        assert!(!serde_json::to_string(&value).unwrap().contains("PRIVATE_FIXTURE"));
+        let remote=remote_read(&base,&root,id,&json!({"action":"conversation","seen":""}),true).unwrap();assert_eq!(remote["messages"][2]["steps"][0]["state"],"recorded");
+        {let mut cache=CACHE.lock().unwrap();cache.iter_mut().find(|r|r.owner==Some(id)).unwrap().touched-=std::time::Duration::from_secs(301);}
+        let reloaded=read(&base,&root,id,&value.rev).unwrap();assert_ne!(value.rev,reloaded.rev);assert!(!reloaded.messages.is_empty());
+        let refreshed=remote_read(&base,&root,id,&json!({"action":"conversation","seen":remote["rev"]}),true).unwrap();assert_eq!(refreshed["unchanged"],false);assert_ne!(refreshed["rev"],remote["rev"]);
+        fs::write(&meta,json!({"sessionId":"different","workspacePaths":[root]}).to_string()).unwrap();assert!(read(&base,&root,id,"").is_none());
+        fs::write(&meta,json!({"sessionId":conversation,"workspacePaths":[temp.0]}).to_string()).unwrap();assert!(read(&base,&root,id,"").is_none());
+        fs::write(&meta,metadata.to_string()).unwrap();
+        let duplicate=home.join("agent-host/projects/another/agent-transcripts").join(conversation).join(format!("{conversation}.jsonl"));fs::create_dir_all(duplicate.parent().unwrap()).unwrap();fs::write(&duplicate,"{}").unwrap();assert!(read(&base,&root,id,"").is_none());fs::remove_file(duplicate).unwrap();
+        bridge::remember(&dir,"7c51e1bb-fcdc-4f7a-baa8-a572e2053ca6");assert!(read(&base,&root,id,"").is_none());bridge::remember(&dir,conversation);
+        bridge::release(id);assert!(read(&base,&root,id,"").is_none());assert!(!CACHE.lock().unwrap().iter().any(|r|r.owner==Some(id)));
+    }
     #[test]
     #[ignore]
     fn real_conversation() {
@@ -2107,6 +2391,16 @@ mod tests {
             .key
             .clone();
         assert!(picture(&sessions, &root, id, &picture_key).is_some());
+        let rich=remote_read(&sessions,&root,id,&json!({"action":"conversation","seen":""}),true).unwrap();
+        assert!(!rich["messages"].as_array().unwrap().is_empty());
+        let step_key=rich["messages"].as_array().unwrap().iter().flat_map(|m|m["steps"].as_array().unwrap()).next().unwrap()["key"].as_str().unwrap();
+        let step=remote_read(&sessions,&root,id,&json!({"action":"step","key":step_key}),true).unwrap();
+        assert!(step["detail"].as_str().unwrap().contains("LOCAL_COMMAND"));
+        assert!(step["detail"].as_str().unwrap().contains("LOCAL_OUTPUT"));
+        assert!(remote_read(&sessions,&root,id,&json!({"action":"step","key":step_key}),false).is_none());
+        let image=remote_read(&sessions,&root,id,&json!({"action":"picture","key":picture_key,"part":0}),true).unwrap();
+        assert_eq!(STANDARD.decode(image["data"].as_str().unwrap()).unwrap(),png());
+        assert!(remote_read(&sessions,&temp.0,id,&json!({"action":"conversation","seen":""}),true).is_none());
         let remote =
             serde_json::to_value(terminal_chat::read(&sessions, &root, id, "").unwrap()).unwrap();
         let encoded = remote.to_string();
@@ -2134,5 +2428,6 @@ mod tests {
         assert!(picture(&sessions, &temp.0, id, &picture_key).is_none());
         bridge::release(id);
         assert!(read(&sessions, &root, id, "").is_none());
+        assert!(remote_read(&sessions,&root,id,&json!({"action":"conversation","seen":""}),true).is_none());
     }
 }

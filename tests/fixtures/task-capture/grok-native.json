@@ -1,0 +1,87 @@
+{
+  "measuredRuntime": "native Windows",
+  "measuredAt": "2026-12-31 19:29 Asia/Manila",
+  "notMeasured": [
+    "WSL",
+    "interruption",
+    "waiting at a question"
+  ],
+  "events": [
+    {
+      "hookEventName": "user_prompt_submit",
+      "sessionId": "11111111-1111-4111-8111-111111111111",
+      "cwd": "C:\\TX\\fixture",
+      "workspaceRoot": "C:\\TX\\fixture",
+      "timestamp": "2026-12-31T11:29:53.132694200+00:00",
+      "promptId": "22222222-2222-4222-8222-222222222222",
+      "permissionMode": "default",
+      "prompt": "Reply with exactly the word pong. Do not use any tool.",
+      "hook_event_name": "UserPromptSubmit",
+      "session_id": "11111111-1111-4111-8111-111111111111",
+      "permission_mode": "default"
+    },
+    {
+      "hookEventName": "session_start",
+      "sessionId": "11111111-1111-4111-8111-111111111111",
+      "cwd": "C:\\TX\\fixture",
+      "workspaceRoot": "C:\\TX\\fixture",
+      "timestamp": "2026-12-31T11:29:53.142555+00:00",
+      "permissionMode": "default",
+      "source": "new",
+      "hook_event_name": "SessionStart",
+      "session_id": "11111111-1111-4111-8111-111111111111",
+      "permission_mode": "default"
+    },
+    {
+      "hookEventName": "stop",
+      "sessionId": "11111111-1111-4111-8111-111111111111",
+      "cwd": "C:\\TX\\fixture",
+      "workspaceRoot": "C:\\TX\\fixture",
+      "timestamp": "2026-12-31T11:29:58.378250200+00:00",
+      "transcriptPath": "C:\\TX\\fixture\\transcript.jsonl",
+      "promptId": "22222222-2222-4222-8222-222222222222",
+      "permissionMode": "default",
+      "reason": "end_turn",
+      "stopHookActive": false,
+      "lastAssistantMessage": "pong",
+      "backgroundTasks": [],
+      "sessionCrons": [],
+      "hook_event_name": "Stop",
+      "session_id": "11111111-1111-4111-8111-111111111111",
+      "transcript_path": "C:\\TX\\fixture\\transcript.jsonl",
+      "permission_mode": "default",
+      "stop_hook_active": false,
+      "last_assistant_message": "pong"
+    },
+    {
+      "hookEventName": "session_end",
+      "sessionId": "11111111-1111-4111-8111-111111111111",
+      "cwd": "C:\\TX\\fixture",
+      "workspaceRoot": "C:\\TX\\fixture",
+      "timestamp": "2026-12-31T11:29:58.819382800+00:00",
+      "transcriptPath": "C:\\TX\\fixture\\transcript.jsonl",
+      "permissionMode": "default",
+      "reason": "shutdown",
+      "hook_event_name": "SessionEnd",
+      "session_id": "11111111-1111-4111-8111-111111111111",
+      "transcript_path": "C:\\TX\\fixture\\transcript.jsonl",
+      "permission_mode": "default"
+    },
+    {
+      "hookEventName": "stop",
+      "sessionId": "11111111-1111-4111-8111-111111111111",
+      "cwd": "C:\\TX\\fixture",
+      "workspaceRoot": "C:\\TX\\fixture",
+      "timestamp": "2026-12-31T11:29:58.819382800+00:00",
+      "transcriptPath": "C:\\TX\\fixture\\transcript.jsonl",
+      "permissionMode": "default",
+      "reason": "shutdown",
+      "stopHookActive": false,
+      "hook_event_name": "Stop",
+      "session_id": "11111111-1111-4111-8111-111111111111",
+      "transcript_path": "C:\\TX\\fixture\\transcript.jsonl",
+      "permission_mode": "default",
+      "stop_hook_active": false
+    }
+  ]
+}

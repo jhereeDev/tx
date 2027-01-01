@@ -74,7 +74,7 @@ pub fn run(ws: &Workspace, given: &Value) -> Result<Value, String> {
         return Ok(json!({"text": tidy(&log.unwrap_or_default())}));
     }
     let branch = ask(ws.root(), "git", &["branch", "--show-current"]).map(|b| b.trim().to_owned()).filter(|b| !b.is_empty()).ok_or("Builds are watched for a branch, and none is checked out here.")?;
-    let found = ask(ws.root(), "gh", &["run", "list", &format!("--branch={branch}"), "--limit", "20", "--json", "databaseId,attempt,workflowDatabaseId,workflowName,status,conclusion,url"]).ok_or(HELP)?;
+    let found = ask(ws.root(), "gh", &["run", "list", &format!("--branch={branch}"), "--limit", "100", "--json", "databaseId,attempt,workflowDatabaseId,workflowName,status,conclusion,url"]).ok_or(HELP)?;
     Ok(json!({"branch": branch, "runs": newest(&serde_json::from_str(&found).map_err(|_| HELP)?)}))
 }
 

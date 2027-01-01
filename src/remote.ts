@@ -6,9 +6,52 @@ import type {Item} from './terminals';
  *  user sees and switches, and what is typed. Off whenever TX starts. */
 type Device={id:string;name:string;may:'look'|'type';last:number;here:boolean};
 type View={on:boolean;address?:string;network?:string;asking?:{id:string;name:string}|null;code?:string|null;devices?:Device[];log?:{at:number;what:string;device:string}[]};
-type Wish={kind:'send'|'key';id:string;text?:string;key?:string;screen?:number;device:string};
-type Hooks={project:()=>string;ais:()=>Item[];screen:(id:number)=>string;deliver:(id:number,text:string,wanted:()=>Promise<boolean>,/** The same, known here and now. */still:()=>boolean)=>Promise<'refused'|'pasted'|'sent'>;/** What TX does before a prompt of the user goes out, such as a checkpoint. */before:(item:Item)=>Promise<void>|undefined;/** The user's prompt arrived. */submitted:(id:number)=>void;press:(id:number,key:string,same:()=>boolean,wanted:()=>Promise<boolean>,still:()=>boolean)=>Promise<string|undefined>;notice:(message:unknown,error?:boolean)=>void;attention:(text:string,run:()=>void)=>void};
+type Wish={kind:'send'|'key'|'stop';id:string;text?:string;key?:string;screen?:number;session?:string;device:string};
+type TaskRow={title:string;state:'Waiting'|'Doing'|'Needs you'|'Done'};
+type UsageRow={name:string;used:number|null;reset:number|null};
+type Hooks={project:()=>string;ais:()=>Item[];screen:(id:number)=>string;deliver:(id:number,text:string,wanted:()=>Promise<boolean>,/** The same, known here and now. */still:()=>boolean)=>Promise<'refused'|'pasted'|'sent'>;/** What TX does before a prompt of the user goes out, such as a checkpoint. */before:(item:Item)=>Promise<void>|undefined;/** The user's prompt arrived. */submitted:(id:number)=>void;press:(id:number,key:string,same:()=>boolean,wanted:()=>Promise<boolean>,still:()=>boolean)=>Promise<string|undefined>;interrupt:(id:number,still:()=>boolean)=>Promise<'typed'|'idle'|'gone'>;notice:(message:unknown,error?:boolean)=>void;attention:(text:string,run:()=>void)=>void};
 const LINES=200,call=<T>(given:object)=>invoke<T>('remote_access',{given}),plain=(e:unknown)=>String(e).replace(/^Error: /,'');
+const sessionOf=(t:Item)=>`${t.id}:${t.conversation??''}`;
+const phoneTitle=(text:string)=>{
+ const line=text.trim().split('\n')[0].replace(/`[^`]*`/g,' ');
+ const kept=line.split(/\s+/).filter(word=>word&&!/[\\/]/.test(word)&&!/^[A-Za-z]:/.test(word));
+ const title=kept.join(' ').slice(0,70).trim();
+ return title;
+};
+const phoneState=(task:{state?:string;headline?:string;capture?:{finished?:boolean}}):TaskRow['state']=>{
+ const head=task.headline??'';
+ if(head==='needsConsent'||head==='needsParent'||task.state==='broken'||task.state==='limit')return 'Needs you';
+ if(task.state==='queued')return 'Waiting';
+ if(task.state==='prepared')return task.capture?.finished?'Waiting':'Doing';
+ if(task.state==='attacking'||task.state==='proving'||task.state==='repairing')return 'Doing';
+ return 'Done';
+};
+async function phoneTasks(project:string):Promise<TaskRow[]>{
+ try{
+  const view=await invoke<{tasks?:{assignment?:{text?:string}|null;request?:{text?:string};state?:string;headline?:string;capture?:{finished?:boolean}}[]}>('task_records',{given:{action:'view',workspaceRoot:project}});
+  return (view.tasks??[]).slice(0,40).flatMap(task=>{
+   const title=phoneTitle(task.assignment?.text||task.request?.text||'');
+   return title?[{title,state:phoneState(task)}]:[];
+  });
+ }catch{return [];}
+}
+async function phoneUsage(ais:Item[]):Promise<UsageRow[]>{
+ try{
+  const ids=ais.map(t=>t.id);
+  if(!ids.length)return [];
+  const list=await invoke<{id:number;login:string;windows:{used:number;resets:number}[]}[]>('terminal_usage',{ids});
+  if(!Array.isArray(list))return [];
+  const now=Date.now()/1000,rows=new Map<string,UsageRow>();
+  for(const reading of list){
+   const name=ais.find(t=>t.id===reading.id)?.displayName??ais.find(t=>t.id===reading.id)?.profile.label;
+   if(!name||rows.has(reading.login))continue;
+   const live=(reading.windows??[]).filter(w=>w.resets>now);
+   const fullest=live.reduce<(typeof live)[0]|undefined>((best,w)=>!best||w.used>best.used?w:best,undefined);
+   rows.set(reading.login,{name,used:fullest?Math.round(fullest.used):null,reset:fullest?Math.ceil((fullest.resets-now)/60):null});
+  }
+  return [...rows.values()];
+ }catch{return [];}
+}
 export function createRemote(badge:HTMLButtonElement,hooks:Hooks){
  let on=false,opening=false,busy=false,/** Grows whenever everything on its way has to stop. */turn=0;const gone=new Set<string>();let view:View={on:false},asked='',dialog:ReturnType<typeof createDialog>|undefined,redraw=()=>{};
  const seen=new Map<number,{n:number;text:string}>();
@@ -19,7 +62,10 @@ export function createRemote(badge:HTMLButtonElement,hooks:Hooks){
   if(!on||busy)return;busy=true;
   try{
    const ais=hooks.ais(),screens:Record<string,object>={};for(const t of ais){const s=screenOf(t);screens[t.id]={screen:s.n,text:s.text};}
-   const next=await call<View>({action:'publish',workspace:hooks.project(),ais:ais.map(t=>({id:String(t.id),name:t.displayName??t.profile.label,provider:t.profile.command,project:t.profile.work??'',status:t.status,title:t.title.slice(0,120)})),screens});
+   const project=hooks.project();
+   const [tasks,usage]=await Promise.all([phoneTasks(project),phoneUsage(ais)]);
+   if(!on)return;
+   const next=await call<View>({action:'publish',workspace:project,ais:ais.map(t=>({id:String(t.id),name:t.displayName??t.profile.label,provider:t.profile.command,project:t.profile.work??'',status:t.status,title:t.title.slice(0,120),session:sessionOf(t)})),screens,tasks,usage});
    if(!on)return;if(!next?.on){closed();return;}const before=JSON.stringify([view.asking,view.code,view.devices]);view=next;paint();
    if(view.asking&&view.asking.id!==asked){asked=view.asking.id;if(!dialog)hooks.attention(`${view.asking.name} wants to reach your AIs.`,()=>void show());}
    if(JSON.stringify([view.asking,view.code,view.devices])!==before)redraw();
@@ -30,6 +76,19 @@ export function createRemote(badge:HTMLButtonElement,hooks:Hooks){
  async function wish(w:Wish){
   const item=hooks.ais().find(t=>String(t.id)===w.id);if(!on||!item)return{state:'refused',why:'This AI is not open any more.'};
   const {still,wanted}=allowed(w.device);
+  if(w.kind==='stop'){
+   if(w.session!==sessionOf(item))return{state:'refused',why:'The session changed. Look again.'};
+   if(!still()||!(await wanted()))return{state:'refused',why:'This device may only look.'};
+   const typed=await hooks.interrupt(item.id,still);
+   if(typed!=='typed')return{state:'refused',why:typed==='gone'?'This AI is not open any more.':'This AI is not working now.'};
+   const until=Date.now()+4000;
+   while(Date.now()<until){
+    const now=hooks.ais().find(t=>t.id===item.id);
+    if(!now||now.status!=='working')return{state:'stopped'};
+    await new Promise(done=>setTimeout(done,200));
+   }
+   return{state:'asked',why:'Asked to stop. Look at the screen.'};
+  }
   if(w.kind==='key'){const why=await hooks.press(item.id,w.key!,()=>screenOf(item).n===w.screen,wanted,still);return why?{state:'refused',why}:{state:'sent'};}
   if(item.status==='ready'&&still())await hooks.before(item);
   const state=await hooks.deliver(item.id,w.text!,wanted,still);
@@ -70,5 +129,5 @@ export function createRemote(badge:HTMLButtonElement,hooks:Hooks){
   redraw();dialog.open();if(!on)await look();
  }
  badge.onclick=()=>void show();paint();setInterval(()=>void tick(),1000);
- return {show,on:()=>on,/** Before the project or TX closes. */leave:async()=>{turn++;if(on||opening)await stop();}};
+ return {show,on:()=>on,/** Before the project or TX closes. */leave:async()=>{dialog?.close();turn++;if(on||opening)await stop();}};
 }

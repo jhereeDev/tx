@@ -1,26 +1,29 @@
 import {invoke} from '@tauri-apps/api/core';
 import {listen} from '@tauri-apps/api/event';
 import {aiIcon} from './ai-icons';
+import {task} from './ai-list';
 import {article} from './reader';
+import {qrPicture} from './qr';
 import type {Item} from './terminals';
 import {createDialog} from './ui';
 /** The user's other PCs: the AIs that run there, and who may use the ones here. Each PC decides for itself what is allowed
  *  and checks it in Rust, again right before anything is typed. What comes from the other PC is only ever shown. */
 type Machine={id:string;name:string};
 type Project={id:string;name:string;shared:boolean;/** Shared again after TX starts. */remember:boolean;/** What this PC may do there. */permission?:Grant['permission']};
-type Peer=Machine&{address:string;state:'paired'|'unreachable'|'revoked';/** False: TX forgets the connection when it closes. */persistent:boolean};
+type Peer=Machine&{address:string;state:'paired'|'unreachable'|'revoked';/** False: TX forgets the connection when it closes. */persistent:boolean;/** How it is reached: the user's own network, or the link of TX over the internet. */road?:'link'|'ownNetwork';connection?:'direct'|'relay'|'unknown'};
+type Link={enabled:boolean;state:string;disclosure:string;relays:string[]};
 type Grant={project_id:string;permission:'view'|'control';start:boolean};
 type Request={ticket:string;machine:Machine;expires_in:number;/** Six, the same on both screens. */digits?:string};
-type Overview={machine:Machine;on:boolean;address:string|null;network_id:string|null;projects:Project[];/** Which of them this window has open. */current_project_id?:string|null;peers:Peer[];requests:Request[];grants:{peer_id:string;name:string;grants:Grant[]}[]};
-type Ai={id:string;project_id:string;name:string;provider:string;status:string;screen:number;/** Begins the number of everything that is sent there now, so that the other PC knows how old it is. */request_epoch?:string|number};
+type Overview={machine:Machine;on:boolean;/** Only in a TX that can link PCs over the internet. */link?:Link;address:string|null;network_id:string|null;projects:Project[];/** Which of them this window has open. */current_project_id?:string|null;peers:Peer[];requests:Request[];grants:{peer_id:string;name:string;grants:Grant[]}[]};
+type Ai={title?:string;id:string;project_id:string;name:string;provider:string;status:string;screen:number;/** Begins the number of everything that is sent there now, so that the other PC knows how old it is. */request_epoch?:string|number};
 type Snapshot=Ai&{text:string;/** The question is longer than what is here. */incomplete?:boolean};
 type Said={who:string;text:string;count?:number};
 type Chat={rev:string;messages:Said[]};
 type Delivery={state:'refused'|'pasted'|'sent'|'uncertain';why?:string};
 type Far={projects:Project[];ais:Ai[]};
-type Input={token:string;kind:'prompt'|'answer';project_id:string;terminal_id:number;text?:string;key?:string;screen?:number;expires_in:number};
+type Input={token:string;kind:'prompt'|'answer'|'stop';project_id:string;terminal_id:number;text?:string;key?:string;screen?:number;expires_in:number};
 /** What this window can do with its own AIs, the same as for the phone. */
-export type Bridge={project:()=>string;ais:()=>Item[];screen:(id:number)=>string;deliver:(id:number,text:string,wanted:()=>Promise<boolean>,still:()=>boolean)=>Promise<'refused'|'pasted'|'sent'>;before:(item:Item)=>Promise<void>|undefined;submitted:(id:number)=>void;press:(id:number,key:string,same:()=>boolean,wanted:()=>Promise<boolean>,still:()=>boolean)=>Promise<string|undefined>;notice:(message:unknown,error?:boolean)=>void;attention:(text:string,run:()=>void)=>void};
+export type Bridge={project:()=>string;ais:()=>Item[];screen:(id:number)=>string;deliver:(id:number,text:string,wanted:()=>Promise<boolean>,still:()=>boolean)=>Promise<'refused'|'pasted'|'sent'>;before:(item:Item)=>Promise<void>|undefined;submitted:(id:number)=>void;press:(id:number,key:string,same:()=>boolean,wanted:()=>Promise<boolean>,still:()=>boolean)=>Promise<string|undefined>;interrupt:(id:number,still:()=>boolean)=>Promise<'typed'|'idle'|'gone'>;notice:(message:unknown,error?:boolean)=>void;attention:(text:string,run:()=>void)=>void};
 type Hooks=Bridge&{name:(path:string)=>string;/** The list of AIs has to be drawn again. */changed:()=>void};
 type Page={at:'list'}|{at:'open'}|{at:'join'}|{at:'session';peer:string;ai:string};
 class Refused extends Error{constructor(readonly code:string,message:string){super(message);}}
@@ -57,9 +60,11 @@ function choices():Record<string,string[]>{try{const v=JSON.parse(localStorage.g
 function choose(folder:string,peer:string,on:boolean){if(!folder)return;const all=choices(),rest=(all[folder]??[]).filter(p=>p!==peer);all[folder]=on?[...rest,peer]:rest;if(!all[folder].length)delete all[folder];localStorage.setItem(SHOWN,JSON.stringify(all));}
 function unchoose(peer:string){for(const folder of Object.keys(choices()))choose(folder,peer,false);}
 
+/** Kept while the list is drawn again, so that the picture does not close under the camera. */
+let phoneOpen=false;
 export function createMachines(badge:HTMLButtonElement,hooks:Hooks){
  let view:Overview|undefined,page:Page={at:'list'},dialog:ReturnType<typeof createDialog>|undefined,body=node('div','','machines'),live:{paint:()=>void;tick:()=>void}|undefined;
- let trouble='',drawn='',/** What the user is asked to confirm. */sure='',/** The new name of this PC while it is typed. */naming:string|undefined,code:{code:string;address:string;until:number}|undefined,joining:{ticket:string;host:string;digits:string;/** Where the user asked. Its AIs are shown there at once. */folder:string}|undefined,joined='',/** Grows with every page, so that a late answer never lands on another one. */turn=0;
+ let trouble='',drawn='',/** What the user is asked to confirm. */sure='',/** Chosen by the user instead of the link. */tailscale=false,/** The new name of this PC while it is typed. */naming:string|undefined,code:{code:string;address:string;until:number;/** One long text to copy, with everything in it. */whole:boolean}|undefined,joining:{ticket:string;host:string;digits:string;/** Where the user asked. Its AIs are shown there at once. */folder:string}|undefined,joined='',/** Grows with every page, so that a late answer never lands on another one. */turn=0;
  const far=new Map<string,Far>(),/** When a machine last answered. */seen=new Map<string,number>(),lost=new Map<string,string>(),asking=new Set<string>(),told=new Set<string>(),choice=new Map<string,string>(),drafts=new Map<string,string>(),notes=new Map<string,string>();
  /** Sent, and nobody knows yet whether it arrived. Asking again uses the same number, so nothing is typed twice. */
  const open=new Map<string,{run:()=>Promise<Delivery>;prompt?:string;why:string;/** Asked before. An error now says nothing about that time. */tried?:boolean;/** The other PC does not remember it any more, so asking again is over. */old?:boolean}>(),busy=new Set<string>();
@@ -76,7 +81,7 @@ export function createMachines(badge:HTMLButtonElement,hooks:Hooks){
  async function publish(){
   const project=own();if(!view?.on||!project?.shared||publishing)return;publishing=true;const mine=epoch;
   try{
-   const got=await call<{on:boolean}>('publish',{project_id:project.id,ais:hooks.ais().map(t=>{const s=screenOf(t);return{terminal_id:t.id,name:short(t.displayName??t.profile.label,120)||'AI',provider:t.profile.command,status:t.status,screen:s.n,text:s.text,incomplete:s.cut};})});
+   const got=await call<{on:boolean}>('publish',{project_id:project.id,ais:hooks.ais().map(t=>{const s=screenOf(t);return{terminal_id:t.id,name:short(t.displayName??t.profile.label,120)||'AI',title:[...task(t.title,t.profile.label).replace(/\p{Cc}/gu,' ').trim()].slice(0,80).join(''),provider:t.profile.command,status:t.status,screen:s.n,text:s.text,incomplete:s.cut};})});
    if(mine===epoch&&!got.on)void read();
   }catch(e){if(mine===epoch){trouble=plain(e);void read();}}finally{publishing=false;}
  }
@@ -84,6 +89,12 @@ export function createMachines(badge:HTMLButtonElement,hooks:Hooks){
   const mine=epoch,until=Date.now()+Math.min(w.expires_in,40)*1000,item=hooks.ais().find(t=>t.id===w.terminal_id);
   if(!item||own()?.id!==w.project_id)return{state:'refused',why:'This AI is not open any more.'};
   const still=()=>mine===epoch&&!!view?.on&&!gone.has(w.token)&&Date.now()<until,wanted=async()=>still()&&(await call<{may:boolean}>('still',{token:w.token})).may===true&&still();
+  if(w.kind==='stop'){
+   if(item.status!=='working')return{state:'refused',why:'This AI is not working now.'};
+   if(!await wanted())return{state:'refused',why:'This Stop request is no longer allowed.'};
+   const result=await hooks.interrupt(item.id,still);
+   return result==='typed'?{state:'sent'}:{state:'refused',why:result==='gone'?'This AI is not open any more.':'This AI is no longer working, or this Stop request expired.'};
+  }
   if(w.kind==='answer'){const why=await hooks.press(item.id,w.key??'',()=>{const s=screenOf(item);return s.n===w.screen&&!s.cut;},wanted,still);return why?{state:'refused',why}:{state:'sent'};}
   if(item.status==='ready'&&still())await hooks.before(item);
   const state=await hooks.deliver(item.id,w.text??'',wanted,still);if(state==='sent')hooks.submitted(item.id);
@@ -131,7 +142,7 @@ export function createMachines(badge:HTMLButtonElement,hooks:Hooks){
   b.onclick=async()=>{if(b.disabled)return;b.disabled=true;dialog?.setError('');try{await run();}catch(e){dialog?.setError(plain(e));}finally{b.disabled=false;}};return b;
  };
  const row=(...parts:Node[])=>{const r=node('div','','machines-row');r.append(...parts);return r;};
- const go=(next:Page)=>{turn++;page=next;drawn='';sure='';naming=undefined;dialog?.setError('');draw();};
+ const go=(next:Page)=>{turn++;page=next;if(next.at!=='open')tailscale=false;drawn='';sure='';naming=undefined;dialog?.setError('');draw();};
  const back=()=>{const b=button('‹ All machines',()=>go({at:'list'}));b.classList.add('machines-back');return b;};
  const ask=(id:string,text:string,yes:string,run:()=>Promise<void>)=>{const box=node('div','','machines-sure');box.append(node('p',text),row(button(yes,async()=>{await run();sure='';drawn='';draw();},`${id}-yes`,'danger'),button('Keep it',()=>{sure='';draw();},`${id}-no`)));return box;};
 
@@ -145,9 +156,10 @@ export function createMachines(badge:HTMLButtonElement,hooks:Hooks){
    if(hooks.project()&&p.state!=='revoked')box.append(check('Show this PC’s AIs in this window',on,`machines-show-${p.id}`,async on=>{choose(hooks.project(),p.id,on);if(on)void look(p);else{far.delete(p.id);lost.delete(p.id);}hooks.changed();drawn='';draw();}));
    for(const project of got?.projects??[]){const ais=got!.ais.filter(a=>a.project_id===project.id);box.append(node('h4',project.name));if(!ais.length)box.append(node('p','No AI is open there.','machines-note'));for(const a of ais)box.append(farRow(p,a));}
    if(got&&!got.projects.length)box.append(node('p',`Nothing is shared with this PC now. Share a project in TX on ${p.name}.`,'machines-note'));
+   if(p.road==='link'&&p.state!=='revoked'&&v.link&&!v.link.enabled)box.append(node('p',v.link.disclosure,'machines-note'),row(button('Connect again',async()=>{await act('link_on');if(shown(p.id))void look(p);},`link-again-${p.id}`,'primary')));
    if(!p.persistent)box.append(node('p','TX forgets this connection when it closes.','machines-note'));body.append(box);
   }
-  if(!v.peers.length)body.append(node('p','You can use the AIs of another PC from here. TX has to run on both, in your own Tailscale network.','machines-note'));
+  if(!v.peers.length)body.append(node('p',v.link?'You can use the AIs of another PC from here. TX has to run on both, and both need internet.':'You can use the AIs of another PC from here. TX has to run on both, in your own Tailscale network.','machines-note'));
   body.append(row(button('Use the AIs of another PC…',()=>go({at:'join'}),'machines-join',v.peers.length||v.requests.length?'secondary':'primary')),ownBox(v));
  }
  function farRow(p:Peer,a:Ai){
@@ -157,7 +169,7 @@ export function createMachines(badge:HTMLButtonElement,hooks:Hooks){
  /** This PC: closed, or what is shared and with whom. */
  function ownBox(v:Overview){
   const box=node('section','','machine'),head=node('div','','machine-head'),text=node('div','','machine-words'),path=hooks.project(),mine=own();box.id='machines-own';
-  text.append(node('strong',`This PC${v.machine.name?` · ${v.machine.name}`:''}`),node('small',v.on?'Your other machines can use what you share below.':'No other machine can use its AIs.'));
+  text.append(node('strong',`This PC${v.machine.name?` · ${v.machine.name}`:''}`),node('small',v.on?v.projects.some(p=>p.shared)?'Your other machines can use what you share below.':'Connected. Nothing of this PC is shared.':'No other machine can use its AIs.'));
   head.append(text,v.on?button('Stop sharing',()=>act('host_off'),'machines-off'):button('Let another PC use its AIs…',()=>go({at:'open'}),'machines-on'));box.append(head);
   if(naming!==undefined){
    const form=node('form','','machines-form'),l=node('label','Name of this PC, as your other machines see it'),i=node('input');i.id='machines-name';i.maxLength=60;i.autocomplete='off';i.spellcheck=false;i.value=naming;i.oninput=()=>{naming=i.value;};l.append(i);
@@ -177,8 +189,9 @@ export function createMachines(badge:HTMLButtonElement,hooks:Hooks){
    line.append(words,button('Remove…',()=>{sure=id;draw();document.getElementById(`${id}-no`)?.focus();},id));box.append(line);
    if(sure===id)box.append(ask(id,`${g.name} can no longer see or use anything on this PC. AIs that are working here go on.`,'Remove',async()=>act('revoke',{peer_id:g.peer_id})));
   }
-  if(code)box.append(node('p','On the other PC, open Your machines, choose “Use the AIs of another PC” and enter both. The code works once, for two minutes.'),node('code',code.address,'machines-address'),node('output',code.code.replace(/(.{4})(?=.)/g,'$1 '),'machines-code'));
-  else{const add=button('Connect a machine…',async()=>{const mine=epoch,got=await call<{code:string;expires_in:number;address:string}>('pair_code');if(mine!==epoch)return;code={code:got.code,address:got.address,until:Date.now()+got.expires_in*1000};draw();},'machines-code-new');box.append(row(add));}
+  if(code?.whole){const text=code.code;const picture=node('div','','machines-qr');picture.append(qrPicture(text,'Code to scan with TX on your phone'));const phone=document.createElement('details');phone.className='machines-phone';phone.open=phoneOpen;phone.ontoggle=()=>{phoneOpen=phone.open;};phone.append(node('summary','TX on a phone (test version)'),node('p','Only for people who already have the TX phone app. It is not in the app stores yet. Open it and scan this picture. It works once, for two minutes.'),picture);box.append(node('p','On another PC: copy the code and send it to yourself, for example in a chat or an email. There, open Your machines, choose “Use the AIs of another PC” and paste it.'),node('output',text,'machines-address'),row(button('Copy the code',async()=>{await navigator.clipboard.writeText(text);hooks.notice('Copied. Paste it in TX on the other PC within two minutes.');},'machines-copy','primary')),phone);}
+  else if(code)box.append(node('p','On the other PC, open Your machines, choose “Use the AIs of another PC” and enter both. The code works once, for two minutes.'),node('code',code.address,'machines-address'),node('output',code.code.replace(/(.{4})(?=.)/g,'$1 '),'machines-code'));
+  else{const add=button('Connect a device…',async()=>{const mine=epoch,whole=!!v.link?.enabled,got=await call<{code:string;expires_in:number;address:string}>(whole?'link_code':'pair_code');if(mine!==epoch)return;code={code:got.code,address:got.address,until:Date.now()+got.expires_in*1000,whole};draw();},'machines-code-new');box.append(row(add));}
   return box;
  }
  function check(text:string,on:boolean,id:string,run:(on:boolean)=>Promise<void>){
@@ -199,25 +212,36 @@ export function createMachines(badge:HTMLButtonElement,hooks:Hooks){
   box.append(warn,row(yes,button('No',()=>act('pair_decide',{ticket:r.ticket,allow:false,grants:[]}),'machines-deny')));sum();return box;
  }
  function openPage(){
+  const link=view?.link;if(link&&!tailscale){const mine=turn;body.append(back(),node('p','Your PCs find each other over the internet. You need no other program and no account.'),node('p',link.disclosure,'machines-note'),node('p','Nothing is shared yet. You choose that next.','machines-note'),row(button('Turn on and go on',async()=>{await act('link_on');if(mine===turn)go({at:'list'});},'machines-link-yes','primary'),button('Use my own Tailscale network instead',()=>{tailscale=true;go({at:'open'});},'machines-own-network')));return;}
   const mine=turn;body.append(back(),node('p','Looking at Tailscale…','machines-note'));
   call<{id:string;name:string;owner:string;host:string}>('network').then(net=>{
    if(mine!==turn)return;const facts=node('dl');for(const [k,v] of [['Network',net.name],['Signed in as',net.owner],['This PC',net.host]])facts.append(node('dt',k),node('dd',v));
    body.replaceChildren(back(),facts,node('p','Only go on if this is your personal network and nobody else has devices in it. Nothing is shared yet. You choose that next.','machines-warn'),row(button('This is my own network, go on',async()=>{await act('host_on',{network_id:net.id});if(mine===turn)go({at:'list'});},'machines-on-yes','primary')));
   },e=>{if(mine===turn)body.replaceChildren(back(),node('p',plain(e),'machines-warn'),row(button('Look again',()=>go({at:'open'}),'machines-again')));});
  }
+ type Asked={ticket:string;host:Machine;digits?:string};
+ // Its own words are about requests and permissions. Here only the code can be meant.
+ const wrong=(e:unknown):never=>{throw e instanceof Refused&&['denied','expired'].includes(e.code)?Error('This code is wrong, used or too old. Get a new one on the other PC.'):e;};
+ function started(got:Asked,mine:number,folder:string){
+  if(mine!==turn)return;
+  // Without them nobody can tell whether this is really the other PC.
+  if(!digits(got.digits))throw Error('The other PC did not send the six digits to compare, so TX stopped here. Update TX on both PCs, then use a new code.');
+  drafts.delete('machines-code-in');drafts.delete('machines-address-in');joined='';joining={ticket:got.ticket,host:got.host.name,digits:digits(got.digits),folder};draw();
+ }
  function joinPage(){
   body.append(back());
   if(joining){body.append(node('p',`Now go to ${joining.host} and choose there what this PC may do.`));if(joining.digits)body.append(node('p','Both PCs have to show the same six digits:'),node('output',joining.digits,'machines-code'));body.append(node('p','Waiting…','machines-note'),row(button('Stop waiting',()=>{joining=undefined;draw();},'machines-stop')));return;}
   if(joined)body.append(node('p',joined,'machines-warn'));
-  body.append(node('p','On the other PC, open Your machines in TX. Choose “Let another PC use its AIs”, share a project, then “Connect a machine”. It shows an address and a code.'));
+  body.append(node('p','On the other PC, open Your machines in TX. Choose “Let another PC use its AIs”, share a project, then “Connect a device”. '+(view?.link?'It shows a code to copy.':'It shows an address and a code.')));
   const form=node('form','','machines-form'),field=(name:string,id:string,value='')=>{const l=node('label',name),i=node('input');i.id=id;i.autocomplete='off';i.spellcheck=false;i.value=drafts.get(id)??value;i.oninput=()=>drafts.set(id,i.value);l.append(i);form.append(l);return i;};
-  const address=field('Address','machines-address-in'),key=field('Code','machines-code-in'),connect=button('Connect',async()=>{
-   const mine=turn,folder=hooks.project(),secret=key.value.replace(/[\s-]/g,'').toUpperCase();if(!address.value.trim()||!/^[A-Z0-9]{8,32}$/.test(secret))throw Error('Enter the address and the whole code.');
-   const got=await call<{ticket:string;host:Machine;digits?:string}>('pair_request',{address:address.value.trim(),code:secret,name:view?.machine.name||'TX'}).catch(e=>{
-    // Its own words are about requests and permissions. Here only the code can be meant.
-    throw e instanceof Refused&&['denied','expired'].includes(e.code)?Error('This code is wrong, used or too old. Get a new one on the other PC.'):e;});if(mine!==turn)return;
-   drafts.delete('machines-code-in');drafts.delete('machines-address-in');joined='';joining={ticket:got.ticket,host:got.host.name,digits:digits(got.digits),folder};draw();},'machines-connect','primary');
-  form.onsubmit=e=>{e.preventDefault();connect.click();};if(view?.machine.name)form.append(node('p',`The other PC sees this one as ${view.machine.name}.`,'machines-note'));form.append(row(connect));body.append(form);
+  const link=view?.link,first=link?field('Code','machines-code-in'):undefined,address=field(link?'Address, only in your own Tailscale network':'Address','machines-address-in'),key=first??field('Code','machines-code-in'),connect=button('Connect',async()=>{
+   if(link&&key.value.trim().startsWith('txlink1:')){
+    const mine=turn,folder=hooks.project(),whole=key.value.replace(/\s/g,'');if(!view?.link?.enabled){await act('link_on');if(mine!==turn)return;}
+    return started(await call<Asked>('link_pair',{code:whole,name:view?.machine.name||'TX'}).catch(wrong),mine,folder);
+   }
+   const mine=turn,folder=hooks.project(),secret=key.value.replace(/[\s-]/g,'').toUpperCase();if(!address.value.trim()||!/^[A-Z0-9]{8,32}$/.test(secret))throw Error(link?'Paste the whole code from the other PC.':'Enter the address and the whole code.');
+   started(await call<Asked>('pair_request',{address:address.value.trim(),code:secret,name:view?.machine.name||'TX'}).catch(wrong),mine,folder);},'machines-connect','primary');
+  form.onsubmit=e=>{e.preventDefault();connect.click();};if(link&&!link.enabled)form.append(node('p',link.disclosure,'machines-note'));if(view?.machine.name)form.append(node('p',`The other PC sees this one as ${view.machine.name}.`,'machines-note'));form.append(row(connect));body.append(form);
  }
  let polling=false;
  async function poll(){
@@ -232,7 +256,8 @@ export function createMachines(badge:HTMLButtonElement,hooks:Hooks){
   const mine=turn,key=`${peer.id} ${first.id}`,ids={peer_id:peer.id,session_id:first.id};let snap:Snapshot|undefined,chat:Chat|null|undefined,raw=false,follow=true,stopped='',said:string[]=[],asks=false,nextChat=0,readingChat=false,readingSnap=false,round=0;
   const head=node('div','','far-head'),title=node('div','','machine-words'),place=node('small'),state=node('span','','far-state'),away=node('p','','machines-warn'),talk=node('div','','far-chat'),screen=node('pre','Loading…','far-screen'),question=node('pre','','far-question'),keys=node('div','','far-keys'),form=node('form','','far-form'),text=node('textarea'),send=node('button','Send','ax-button ax-button-primary'),look=node('p','You may only look here.','machines-note'),doubt=node('div','','machines-sure'),why=node('p'),note=node('p','','far-note');
   const swap=button('Screen',()=>{raw=!raw;follow=true;paint();},'far-swap'),repeat=button('Ask again',()=>write(),'far-again','primary'),looked=button('I looked, go on',()=>{open.delete(key);paint();text.focus();},'far-looked');
-  title.append(node('strong',first.name,'pane-label'),place);head.append(back(),title,state,swap);talk.tabIndex=screen.tabIndex=question.tabIndex=0;question.setAttribute('aria-label','What the AI asks');for(const e of [note,away])e.setAttribute('role','status');
+  const stop=button('Stop',()=>{const request_id=number();begin(()=>call('stop',{...ids,request_id}));},'far-stop');
+  title.append(node('strong',first.name,'pane-label'),place);head.append(back(),title,state,swap,stop);talk.tabIndex=screen.tabIndex=question.tabIndex=0;question.setAttribute('aria-label','What the AI asks');for(const e of [note,away])e.setAttribute('role','status');
   text.id='far-prompt';text.rows=2;text.setAttribute('aria-label',`Prompt for ${first.name} on ${peer.name}`);text.placeholder=`Ask ${first.name} on ${peer.name}…`;text.value=drafts.get(key)??'';send.type='submit';send.id='far-send';form.append(text,send);doubt.append(why,row(repeat,looked));
   /** One action of the user has one number, also when it is asked again. */
   async function write(){
@@ -253,6 +278,7 @@ export function createMachines(badge:HTMLButtonElement,hooks:Hooks){
    const p=view?.peers.find(p=>p.id===peer.id),got=far.get(peer.id),ai=got?.ais.find(a=>a.id===first.id),on=!!p&&here(p)&&!!ai&&!stopped,status=snap?.status??ai?.status??'unknown',chatting=!!chat&&!raw,doubtful=open.has(key)&&!busy.has(key),looks=got?.projects.find(x=>x.id===first.project_id)?.permission==='view',locked=busy.has(key)||open.has(key)||!snap||!on;if(snap)asks=status==='waiting';
    place.textContent=[`on ${peer.name}`,got?.projects.find(x=>x.id===first.project_id)?.name].filter(Boolean).join(' · ');state.textContent=on?WORDS[status]??'Open':here(p??peer)?'Closed':'Not reachable';state.dataset.status=on?status:'away';
    away.textContent=!p?`${peer.name} is not connected any more.`:!here(p)?reach(p):!ai?'This AI is not open any more.':stopped;away.hidden=!away.textContent;
+   stop.hidden=status!=='working'||looks;stop.disabled=locked;
    swap.hidden=!chat;swap.textContent=raw?'Chat':'Screen';talk.hidden=!chatting;screen.hidden=chatting||chat===undefined&&!snap;
    if(snap){if(screen.textContent!==snap.text)screen.textContent=snap.text;const q=asks?snap.text.trim():'';if(question.textContent!==q){question.textContent=q;question.scrollTop=question.scrollHeight;}}
    question.hidden=!asks||!chatting||!question.textContent;keys.hidden=!asks||looks;for(const b of keys.querySelectorAll('button'))b.disabled=locked||!!snap?.incomplete;
@@ -292,7 +318,7 @@ export function createMachines(badge:HTMLButtonElement,hooks:Hooks){
  }
  function show(to:Page={at:'list'}){
   if(dialog){go(to);return;}body=node('div','','machines');
-  dialog=createDialog({id:'machines-dialog',title:'Your machines',description:'The AIs of your other PC, through your own Tailscale network.',body,actions:[{id:'machines-done',label:'Close',cancel:true}],onClose:()=>{const d=dialog;dialog=undefined;live=undefined;turn++;d?.destroy();}});
+  dialog=createDialog({id:'machines-dialog',title:'Your machines',description:view?.link?'The AIs of your other PC.':'The AIs of your other PC, through your own Tailscale network.',body,actions:[{id:'machines-done',label:'Close',cancel:true}],onClose:()=>{const d=dialog;dialog=undefined;live=undefined;turn++;d?.destroy();}});
   dialog.open();go(to);void read();for(const p of view?.peers??[])void look(p);
  }
  badge.hidden=true;badge.onclick=()=>show();void read();
@@ -309,5 +335,5 @@ export function createMachines(badge:HTMLButtonElement,hooks:Hooks){
  }
  return {show,restore,on:()=>!!view?.on,open:(peer:string,ai:string)=>show({at:'session',peer,ai}),
   /** For the list of AIs. */others:()=>(view?.peers??[]).filter(p=>shown(p.id)&&far.get(p.id)?.ais.length).map(p=>({id:p.id,name:p.name,here:here(p),note:reach(p),ais:far.get(p.id)!.ais.map(a=>({...a,project:far.get(p.id)!.projects.find(x=>x.id===a.project_id)?.name??''}))})),
-  /** Before the project or TX closes: nothing more is typed for another machine. */leave:async()=>{epoch++;screens.clear();code=undefined;if(!view?.on)return;try{await act('host_off');}catch(e){view={...view!,on:false};badge.hidden=true;hooks.notice(plain(e),true);}}};
+  /** Before the project or TX closes: nothing more is typed for another machine. */leave:async()=>{dialog?.close();epoch++;screens.clear();code=undefined;if(!view?.on)return;try{await act('host_off');}catch(e){view={...view!,on:false};badge.hidden=true;hooks.notice(plain(e),true);}}};
 }

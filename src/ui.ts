@@ -4,6 +4,8 @@ type Action = {id: string; label: string; variant?: 'primary'|'secondary'|'dange
 export type DialogOptions = {id?:string;title:string;description?:string;body:Node;actions:Action[];dismissible?:boolean;onClose?:(value:string)=>void};
 const focusable = (root:HTMLElement) => [...root.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),a[href],[tabindex]:not([tabindex="-1"])')].filter(e=>!e.hidden&&e.getClientRects().length>0&&!e.closest('[inert]'));
 export function createDialog(options:DialogOptions){
+ // A closed dialog goes with its close event, a moment later. Opened again at once, it must not stand there twice.
+ if(options.id){const old=document.getElementById(options.id);if(old instanceof HTMLDialogElement&&!old.open)old.remove();}
  const element=document.createElement('dialog');element.id=options.id??`ax-dialog-${++serial}`;element.className='ax-dialog';element.tabIndex=-1;
  const title=document.createElement('h2');title.id=element.id+'-title';title.textContent=options.title;element.setAttribute('aria-labelledby',title.id);element.append(title);
  if(options.description){const desc=document.createElement('p');desc.id=element.id+'-description';desc.className='ax-dialog-description';desc.textContent=options.description;element.setAttribute('aria-describedby',desc.id);element.append(desc);}

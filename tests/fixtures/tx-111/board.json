@@ -1,0 +1,12 @@
+{
+  "workspace": "WORKSPACE",
+  "goal": "Keep the cart",
+  "revision": 3,
+  "next": 3,
+  "tasks": [
+    {"id": 1, "title": "Add a total", "state": "doing", "owner": {"session": 7, "name": "Claude One", "provider": "claude"}, "files": ["cart.ts"], "note": "from 1.11", "by_user": true, "changed": 1798434000, "rev": 2, "taken": []},
+    {"id": 2, "title": "Write the note", "state": "todo", "files": [], "note": "", "by_user": true, "changed": 1798434001, "rev": 1, "taken": []}
+  ],
+  "questions": [],
+  "warned": []
+}

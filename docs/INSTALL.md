@@ -1,19 +1,75 @@
-# Windows preview installation
+# Install TX on Windows
 
-Download the installer and SHA256SUMS.txt from the matching GitHub release. The installer is unsigned; Windows may display a publisher warning. Confirm the release URL and checksum before deciding whether to run it. Native fixtures ran on Windows 11 with fake CLI accounts. The 1.7.0 checks used an isolated debug build; the release installer was packaged separately. Close every AX or TX window before updating, and do not run two versions at the same time. Other Windows versions and installed upgrade/migration paths are unverified.
+TX 2.0 is a Windows preview. It is free and open source under the MIT license. TX itself has no subscription.
 
-Save drafts, checkpoint important work and close AX or TX before updating. Back up projects and app data first if you need to preserve recovery/history. Keep the previous installer available. From 1.11.0 on, TX looks for a newer version and offers it; it never installs one by itself. You can switch that off in Settings.
+Claude, Codex and Grok keep their own accounts and plans. Those plans are separate from TX.
 
-New to this? **Set up Claude or Codex** on the welcome page installs it, opens the sign-in and picks a folder. Or install Claude Code, Codex or Grok yourself, in the runtime where you will work. A Windows installation of a CLI is separate from its WSL installation. Provider authentication and subscriptions remain with their CLIs.
+The page for your phone's browser is part of this release. A separate phone app comes later.
 
-Open a small test project first. In **Agents → Add account**, use different IDs and `cli-isolated` profiles for separate accounts. Native Windows profiles can leave the configuration folder blank for TX to create an account-specific location. WSL profiles need separate absolute Linux paths outside the project. Click **Sign in** and authenticate with the intended account; TX does not copy existing logins.
+## What you need
 
-See [Terminal workflow](TERMINALS.md) to test handoff and account switching. Do not rely on an untested account/permission flow for your only copy of important work.
+- A Windows PC.
+- Claude, Codex or Grok, if you want an AI. TX can set up Claude or Codex for you. You can also install them yourself.
+- Your own login for that AI.
 
-## TX name change
+## Get the installer
 
-TX is the new display name for AX. The application identifier, account storage, recovery paths and terminal tool identifiers remain unchanged. Older published installers retain the AX name.
+The installer is on the GitHub release of 2.0.0. Use only that release.
 
-The NSIS installer uses the product name for its install directory, uninstall entry and shortcuts. TX may install alongside AX instead of replacing it. They share app data: never run both together, and never select **Delete application data** when removing AX if you want to keep those settings for TX. Save work and back up app data before uninstalling AX. Updating from 0.7.1 remains unverified. `TERM_PROGRAM` becomes `TX`; update personal shell rules that explicitly match `AX`.
+The Windows installer is unsigned. Windows may say that it does not recognise the publisher, or that it protected your PC. That warning is about the missing Windows certificate. It does not mean TX has a Windows publisher signature.
 
-For TX 1.11.0, use `TX_1.11.0_x64-setup.exe` and its matching checksum supplied together. TX 0.7.1 cannot read an account list with an account that skips permission questions, so remove that account before going back. Versions before 1.6.0 cannot read a list with a Grok account. Keep the default TX folder; do not install into the existing AX folder. The installer may not detect AX running elsewhere, so close all AX windows first. Deleting application data while uninstalling either app deletes shared data for both.
+So check the file before you run it:
+
+1. Download the installer and the checksum file from the same release.
+2. Open PowerShell and run this line. Change the file name if yours is different.
+
+   ```powershell
+   Get-FileHash "$HOME\Downloads\TX_2.0.0_x64-setup.exe" -Algorithm SHA256
+   ```
+
+3. Compare the long code with the one in the checksum file. Capital and small letters do not matter.
+
+**If the codes differ, do not run the file.** Delete it and download it again.
+
+If they are the same and Windows shows **Windows protected your PC**, click **More info**, then **Run anyway**.
+
+## Install
+
+1. Close TX if it is already open.
+2. Run the installer.
+3. Open TX.
+
+## Update from TX 1.11
+
+If you already use TX 1.11, install TX 2.0 over it, or use the update TX offers. See [Updates](UPDATES.md).
+
+An update from 1.11 keeps your accounts and projects. New features stay off until you turn them on.
+
+Save your files and close TX before you update.
+
+## First start
+
+On the welcome page, click **Set up Claude or Codex**. TX can install the AI, open the sign-in, and let you pick a folder.
+
+Or click **Open a project** and add an AI later.
+
+A Windows install of an AI is separate from a WSL install of the same AI.
+
+## Add another account
+
+1. Open a project.
+2. Click **Agents**.
+3. Click **Add account**.
+4. Pick Claude, Codex or Grok. Give the account a name.
+5. Choose **New sign-in** for another account, or **Use my existing login** for the login already on this PC.
+6. Click **Sign in** if TX offers it, and finish the sign-in in the window that opens.
+
+TX does not copy a login from somewhere else.
+
+Each account can **ask first**, or **work without asking**. A new account asks first, unless you already let another account work without asking. You can change that.
+
+An AI that works without asking can edit files and run commands on its own. Use that only on a project you trust.
+
+## Next
+
+Read [Terminals, accounts and talking](TERMINALS.md) to open your AIs and work with them.

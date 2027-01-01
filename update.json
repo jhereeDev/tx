@@ -1,0 +1,10 @@
+{
+  "version": "2.0.0",
+  "notes": "TX 2.0.0. Release details: https://github.com/jhereeDev/tx/releases/tag/v2.0.0",
+  "platforms": {
+    "windows-x86_64": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTTzRmeFdLaDRBMjN5N2Y0M09nSDJUME9MWEMvUk9tRlBWNE8zZlg1ODBjY3N5eFNuYVlpQnV2WGJkSXNiSFhhUHpaOTBVS0wxOUoxb3FzOWRXRG5XSUIrcFNtTHExZEE0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4Nzg5NTE1CWZpbGU6VFhfMi4wLjBfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjIuMC4wCjFBbnNiTE9ISFZZZ3VYdGU1eUFITlI3VU1sek91UnN2aDNUK2V1S3JTWkdpTGd6VVNGT1RYUmMxRXVjQ2lZMWtZTFI0TDZ1anNUUVM1ajdXc29Ja0RBPT0K",
+      "url": "https://github.com/jhereeDev/tx/releases/download/v2.0.0/TX_2.0.0_x64-setup.exe"
+    }
+  }
+}
