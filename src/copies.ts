@@ -5,7 +5,9 @@ import type {Profile} from './settings';
 export type Copy={name:string;branch:string;folder:string;open:string[];commits:number;files:string[];missing:boolean};
 /** What the user looks at. The stamp names exactly these contents, and only they are committed or brought in. */
 type Seen={text:string;open:string[];cut:boolean;stamp:string};
-type Hooks={project:()=>string;ready:()=>boolean;sessions:()=>Item[];ais:()=>Promise<Profile[]>;open:(profile:Profile,copy:string)=>Promise<void>;refresh:()=>void;notice:(message:unknown,error?:boolean)=>void};
+/** A short name from what the user asked for. */
+export const nameFrom=(text:string)=>{const words=text.split('\n')[0].replace(/[^\p{L}\p{N} -]+/gu,' ').trim().split(/\s+/);let name='';for(const w of words){if((name+' '+w).trim().length>40)break;name=(name+' '+w).trim();}return name;};
+type Hooks={/** What the user asked an AI for last. */asked?:()=>string;project:()=>string;ready:()=>boolean;sessions:()=>Item[];ais:()=>Promise<Profile[]>;open:(profile:Profile,copy:string)=>Promise<void>;refresh:()=>void;notice:(message:unknown,error?:boolean)=>void};
 const node=<K extends keyof HTMLElementTagNameMap>(tag:K,text='',name='')=>{const e=document.createElement(tag);if(text)e.textContent=text;if(name)e.className=name;return e;};
 const count=(n:number,one:string)=>`${n} ${one}${n===1?'':'s'}`;
 /** Each copy is a branch and a folder for one task. Its work reaches the project only through "Bring in". */
@@ -22,8 +24,9 @@ export function createCopies(hooks:Hooks){
   const ask=(what:string,name:string)=>async()=>{losing=undefined;await look(name);asking=`${what}:${name}`;paint();body.querySelector<HTMLElement>('.copy-confirm input,.copy-confirm button')?.focus();};
   const picker=(id:string)=>{const pick=node('select');pick.id=id;pick.setAttribute('aria-label','AI for this copy');pick.append(...ais.map(p=>new Option(p.label,p.id)));return pick;};
   const start=async(id:string,copy:string)=>{const profile=ais.find(p=>p.id===id);if(!profile)throw Error('Add an AI account first.');dialog.setPending(false);dialog.close();await hooks.open(profile,copy);};
+  let typed:string|undefined;const free=(name:string)=>{if(!name)return'';let next=name;for(let i=2;list.some(c=>c.name.toLowerCase()===next.toLowerCase().replace(/ /g,'-')||c.name.toLowerCase()===next.toLowerCase());i++)next=`${name} ${i}`;return next;};
   function paint(){
-   const form=node('div','','copy-new'),name=node('input'),pick=picker('copy-ai');name.id='copy-name';name.placeholder='Task, for example: fix checkout';name.setAttribute('aria-label','Task name');
+   const form=node('div','','copy-new'),name=node('input'),pick=picker('copy-ai');name.id='copy-name';name.placeholder='Task, for example: fix checkout';name.value=typed??free(nameFrom(hooks.asked?.()??''));name.oninput=()=>{typed=name.value;};name.setAttribute('aria-label','Task name');
    form.append(name,pick,button('copy-create','Create and open',async()=>{const copy=await call<string>({action:'create',name:name.value});await start(pick.value,copy);},true));body.replaceChildren(form);
    if(!list.length)body.append(node('p','No copies yet.','proof-note'));
    for(const c of list){
@@ -51,7 +54,7 @@ export function createCopies(hooks:Hooks){
      card.append(text);if(now.cut||now.text.split('\n').length>3000)card.append(node('p',`Only the first part is shown. Everything is in ${c.folder}.`,'proof-note'));
      const box=node('div','','copy-commit copy-confirm');
      if(asking===`commit:${c.name}`){
-      const message=node('input');message.id='copy-message';message.placeholder='What was done';message.setAttribute('aria-label','Commit message');
+      const message=node('input');message.id='copy-message';message.placeholder='What was done';message.value=`${c.name.charAt(0).toUpperCase()}${c.name.slice(1).replaceAll('-',' ')}`;message.setAttribute('aria-label','Commit message');
       box.append(node('pre',now.open.join('\n')),message,button('copy-commit-now',`Commit ${count(now.open.length,'file')}`,async()=>{await call({action:'commit',name:c.name,message:message.value,seen:now.stamp});asking='';shown=undefined;await load();},true));card.append(box);
      }
      if(asking===`bring:${c.name}`){

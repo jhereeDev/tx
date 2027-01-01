@@ -87,6 +87,11 @@ pub fn folder(base: &Path, ws: &Workspace, name: &str) -> Result<PathBuf, String
     let top = read(&folder, &["rev-parse", "--show-toplevel"]).and_then(|t| fs::canonicalize(t.trim()).ok());
     if top.as_ref() == Some(&folder) && common(&folder).is_some_and(|c| Some(c) == common(ws.root())) && worktrees(ws).iter().any(|w| fs::canonicalize(w).is_ok_and(|w| w == folder)) { Ok(folder) } else { Err("Git no longer knows this copy.".into()) }
 }
+/// Recognize only a TX-created worktree belonging to this project, never an arbitrary folder.
+pub(crate) fn name_for_folder(base:&Path,ws:&Workspace,at:&Path)->Option<String>{
+    let name=at.file_name()?.to_str()?;
+    folder(base,ws,name).ok().filter(|p|dunce::simplified(p)==dunce::simplified(at)).map(|_|name.to_owned())
+}
 fn worktrees(ws: &Workspace) -> Vec<String> { read(ws.root(), &["worktree", "list", "--porcelain"]).unwrap_or_default().lines().filter_map(|l| l.strip_prefix("worktree ")).map(str::to_owned).collect() }
 
 pub fn list(base: &Path, ws: &Workspace) -> Result<Vec<Copy>, String> {
@@ -253,6 +258,7 @@ pub fn bring(base: &Path, ws: &Workspace, name: &str, seen: &str) -> Result<usiz
     // Exits with an error for a conflict, and writes nothing into the project.
     let Some(result) = read(root, &["merge-tree", "--write-tree", "--no-messages", &here, &there]) else { return Err(format!("This would conflict with your project (or your Git is older than 2.38), so nothing was changed. Ask the AI in this copy to merge {target} into its branch and resolve it there.")) };
     if head(root) != here || branch_of(root).as_ref() != Some(&target) || !open_files(root)?.is_empty() { return Err("Your project changed in the meantime, so nothing was brought in. Try again.".into()); }
+    let _task_guard=crate::task_records::before_import(base,ws,name,&here,&there,result.trim())?;
     write(root, &["merge", "--no-ff", "-q", "-m", &format!("Bring in {name}"), &there]).map_err(|e| format!("Git stopped the merge: {e} Check your project before you go on."))?;
     if read(root, &["rev-parse", "HEAD^{tree}"]).unwrap_or_default().trim() != result.trim() || !open_files(root)?.is_empty() { return Err("The work is in your project, but the result is not what TX checked before. Look at the last commit and your changes.".into()); }
     Ok(commits)

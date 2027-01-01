@@ -96,3 +96,36 @@ test('a write that fails is never reported as sent',async({page})=>{
  await ready(page);await show(page);await page.locator('#remote-start').click();await page.locator('#remote-close').click();const [id]=(await calls(page,'start_terminal')).map((a:any)=>a.id);await page.waitForTimeout(2200);
  await page.evaluate(()=>{const t=(window as any).__TAURI_INTERNALS__,old=t.invoke;t.invoke=async(c:string,a:any)=>{if(c==='terminal_write'&&a.data==='\r')throw Error('gone');return old(c,a);};});expect(await ask(page,{kind:'send',id:String(id),text:'hello',device:'d1'})).toMatchObject({state:'pasted'});
 });
+
+test('Stop on the phone only interrupts the present work',async({page})=>{
+ await ready(page);await show(page);await page.locator('#remote-start').click();await page.locator('#remote-close').click();
+ const ids=(await calls(page,'start_terminal')).map((a:any)=>a.id);await page.waitForTimeout(2200);
+ const session=async(id:number)=>(await did(page,'publish')).at(-1).ais.find((a:any)=>a.id===String(id)).session;
+ expect(await ask(page,{kind:'stop',id:String(ids[0]),session:await session(ids[0]),device:'d1'})).toMatchObject({state:'refused',why:'This AI is not working now.'});
+ expect(await typed(page,ids[0])).not.toContain('\x1b');
+ await say(page,0,'esc to interrupt');await expect(page.locator('.pane-status').first()).toHaveText('Working',{timeout:6000});
+ const before=(await typed(page,ids[0])).length;
+ expect(await ask(page,{kind:'stop',id:String(ids[0]),session:await session(ids[0]),device:'d1'})).toMatchObject({state:'asked',why:'Asked to stop. Look at the screen.'});
+ expect((await typed(page,ids[0])).slice(before)).toContain('\x1b');
+ await expect(page.locator('.pane-status').first()).toHaveText('Working');
+ expect(await calls(page,'stop_terminal')).toEqual([]);
+ await say(page,0,'\x1b[2J\x1b[H❯ ');await expect(page.locator('.pane-status').first()).toHaveText('Ready',{timeout:6000});
+ expect(await ask(page,{kind:'stop',id:String(ids[0]),session:await session(ids[0]),device:'d1'})).toMatchObject({state:'refused',why:'This AI is not working now.'});
+});
+test('a late Escape is not typed once the AI is asking a question',async({page})=>{
+ await ready(page);await show(page);await page.locator('#remote-start').click();await page.locator('#remote-close').click();
+ const [id]=(await calls(page,'start_terminal')).map((a:any)=>a.id);await page.waitForTimeout(2200);
+ await say(page,0,'esc to interrupt');await expect(page.locator('.pane-status').first()).toHaveText('Working',{timeout:6000});
+ await page.evaluate(()=>{const w=window as any,t=w.__TAURI_INTERNALS__,old=t.invoke;w.hold=new Promise<void>(r=>w.letGo=r);t.invoke=async(c:string,a:any)=>{if(c==='terminal_write'&&!w.held){w.held=true;await w.hold;return old(c,a);}return old(c,a);};});
+ await page.locator('.xterm-helper-textarea').first().focus();
+ await page.keyboard.type('x');
+ await expect.poll(()=>page.evaluate(()=>(window as any).held)).toBe(true);
+ await say(page,0,'\x1b[2J\x1b[HDo you want to proceed?\r\n❯ 1. Yes\r\n  2. No\r\n');
+ await expect(page.locator('.pane-status').first()).toHaveText('Needs you',{timeout:6000});
+ const session=(await did(page,'publish')).at(-1).ais.find((a:any)=>a.id===String(id)).session;
+ const before=(await typed(page,id)).length;
+ const answer=ask(page,{kind:'stop',id:String(id),session,device:'d1'});
+ await page.evaluate(()=>(window as any).letGo());
+ expect(await answer).toMatchObject({state:'refused',why:'This AI is not working now.'});
+ expect((await typed(page,id)).slice(before)).not.toContain('\x1b');
+});

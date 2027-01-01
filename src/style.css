@@ -44,9 +44,9 @@ dialog,.ax-dialog{background:#1c1c20;color:var(--text);border:1px solid #3a3a42;
 @media(max-width:800px){.ax-chat:not([hidden]){padding:12px;min-height:610px}.chat-head{padding-right:36px}}
 .ax-chat summary{cursor:pointer;color:var(--muted)}.ax-chat details[open] summary{margin-bottom:5px}.ax-chat .chat-privacy{color:var(--muted);line-height:1.45;font-size:12px}
 
-#terminal[data-split=grid]{display:grid;grid-template-columns:repeat(var(--grid-cols),minmax(max(165px,min(220px,calc(100%/var(--grid-cols) - 8px))),1fr));grid-template-rows:repeat(var(--grid-rows),minmax(max(96px,min(125px,calc(100%/var(--grid-rows) - 8px))),1fr));overflow:auto;gap:1px;background:var(--border)}
+#terminal[data-split=grid]{display:grid;grid-template-columns:repeat(var(--grid-cols),minmax(0,1fr));grid-template-rows:repeat(var(--grid-rows),minmax(max(96px,min(125px,calc(100%/var(--grid-rows) - 8px))),1fr));overflow:auto;gap:1px;background:var(--border)}
 #terminal[data-split=grid]>.terminal-pane{background:var(--editor)}
-#terminal[data-split=grid]>.terminal-pane.wide{grid-column:1/-1}
+#terminal[data-split=grid]>.terminal-pane{grid-column:span var(--span,1)}
 .terminal-pane-title{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11px;white-space:nowrap;overflow:hidden}
 .pane-focus{font-size:11px;color:var(--muted);padding:1px 6px;flex-shrink:0}
 .terminal-pane.active .terminal-pane-title{color:var(--text);box-shadow:inset 2px 0 var(--accent)}

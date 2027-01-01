@@ -5,8 +5,10 @@ const status=(page:any,index:number)=>page.locator('.terminal-pane').nth(index).
 const end=(page:any,index:number,code=0)=>page.evaluate(({index,code}:any)=>{const w=window as any;(Object.values(w.terms)[index] as any).lifecycle.onmessage({kind:'closed',exit_code:code});},{index,code});
 const add=async(page:any)=>{await page.keyboard.press('Control+Shift+P');await page.keyboard.type('Add an AI account');await page.keyboard.press('Enter');return page.getByRole('dialog',{name:'Add AI account'});};
 
-test('adding an account needs only the AI and a name, starts in bypass mode and signs in',async({page})=>{
+test('adding an account needs only the AI and a name, asks first and signs in',async({page})=>{
  await opened(page,{accounts:0});const dialog=await add(page);
+ // A new person never starts with an AI that does not ask.
+ await expect(dialog.getByLabel('Work without asking for permission')).not.toBeChecked();
  // The first Claude is the login already here.
  await expect(dialog.getByRole('radio',{name:/Claude/})).toBeChecked();await expect(dialog.getByRole('radio',{name:/Use my existing login/})).toBeChecked();
  await expect(dialog.getByLabel('Account name',{exact:true})).toHaveValue('Claude');await expect(dialog.getByLabel('Account ID',{exact:true})).toBeHidden();
@@ -17,16 +19,22 @@ test('adding an account needs only the AI and a name, starts in bypass mode and 
  await second.getByLabel('Account name',{exact:true}).fill('Work Claude!');await second.getByRole('button',{name:'Save and sign in'}).click();
  await expect.poll(async()=>(await calls(page,'start_terminal')).length).toBe(1);
  const saved=(await calls(page,'agent_accounts_save')).map((a:any)=>a.account);
- expect(saved.map((a:any)=>[a.id,a.name,a.provider,a.authMode,a.runtime,a.permissions])).toEqual([['claude','Claude','claude','cli-current','native','bypass'],['work-claude','Work Claude!','claude','cli-isolated','native','bypass']]);
+ expect(saved.map((a:any)=>[a.id,a.name,a.provider,a.authMode,a.runtime,a.permissions])).toEqual([['claude','Claude','claude','cli-current','native','normal'],['work-claude','Work Claude!','claude','cli-isolated','native','normal']]);
  expect((await calls(page,'start_terminal'))[0]).toMatchObject({accountId:'work-claude',login:true});
  // A finished sign-in opens the account itself.
  await end(page,0);await expect.poll(async()=>(await calls(page,'start_terminal')).map((s:any)=>[s.accountId,!!s.login])).toEqual([['work-claude',true],['work-claude',false]]);
- await expect(page.locator('.terminal-pane')).toHaveCount(1);await expect(page.locator('.pane-bypass')).toHaveText('Bypass');await expect(page.getByText('Work Claude! is signed in.')).toBeVisible();
+ await expect(page.locator('.terminal-pane')).toHaveCount(1);await expect(page.locator('.pane-bypass')).toHaveCount(0);await expect(page.getByText('Work Claude! is signed in.')).toBeVisible();
+});
+test('a new account works without asking only when it is chosen, or when another account already does',async({page})=>{
+ await opened(page,{accounts:0});const box=(d:any)=>d.getByLabel('Work without asking for permission');
+ const first=await add(page);await expect(box(first)).not.toBeChecked();await box(first).check();await first.getByRole('button',{name:'Add account'}).click();await expect(first).toHaveCount(0);
+ const second=await add(page);await expect(box(second)).toBeChecked();await box(second).uncheck();await second.getByRole('button',{name:'Add without signing in'}).click();await expect(second).toHaveCount(0);
+ expect((await calls(page,'agent_accounts_save')).map((a:any)=>a.account.permissions)).toEqual(['bypass','normal']);
 });
 test('a failed sign-in stays open, and a new account joins the chosen launch list',async({page})=>{
  await opened(page);await page.evaluate(()=>localStorage.setItem('ax.launch.v1','["account:c1"]'));
  const dialog=await add(page);await dialog.getByRole('radio',{name:/Codex/}).check();await expect(dialog.getByLabel('Account name',{exact:true})).toHaveValue('Codex');
- await dialog.getByLabel('Work without asking for permission').uncheck();await dialog.getByRole('button',{name:'Save and sign in'}).click();
+ await dialog.getByRole('button',{name:'Save and sign in'}).click();
  await expect.poll(async()=>(await calls(page,'start_terminal')).length).toBe(1);await end(page,0,1);
  await expect(status(page,0)).toHaveText('Stopped');expect((await calls(page,'start_terminal')).length).toBe(1);
  expect((await calls(page,'agent_accounts_save'))[0].account.permissions).toBe('normal');
@@ -60,7 +68,7 @@ test('an AI that exited reopens in its conversation, and reopening can be turned
 test('closing a project keeps its terminals for next time; closing a terminal forgets it',async({page})=>{
  await opened(page,{accounts:2});await page.keyboard.press('F10');await expect(page.locator('.terminal-pane')).toHaveCount(2);await expect(status(page,1)).toHaveText('Ready');
  await page.getByRole('button',{name:'Close Claude Two'}).click();await page.getByRole('dialog').getByRole('button',{name:'Continue'}).click();await expect(page.locator('.terminal-pane')).toHaveCount(1);
- await page.keyboard.press('Control+Shift+P');await page.keyboard.type('Close project');await page.keyboard.press('Enter');await page.locator('#leave-here').click();await expect(page.locator('#workspace-name')).toContainText('No folder open');
+ await page.keyboard.press('Control+Shift+P');await page.keyboard.type('Close project');await page.keyboard.press('Enter');await page.locator('#leave-here').click();await expect(page.locator('#workspace-name')).toContainText('No project open');
  await page.locator('#welcome-open').click();await expect.poll(async()=>(await calls(page,'start_terminal')).map((s:any)=>s.accountId)).toEqual(['c1','c2','c1']);
 });
 test('F4 opens Lazygit once, over the other terminals, and closes with it',async({page})=>{

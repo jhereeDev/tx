@@ -2,7 +2,26 @@
 
 TX (formerly AX) is an experimental preview, not a production assurance claim.
 
+## TX 2.0.0
+
+2027-01-01. These numbers are from the author's own PC. After these runs one line of the app changed: the first look at the PC before the local AI set-up may take 60 seconds in place of 15, because GitHub's slow Windows machine needed longer. Notes, one made-up name in a test and the GitHub test file changed too. GitHub runs all tests again on the released commit.
+
+- Window tests with mocked native calls: 1,036 passed. They prove how the window behaves. They are not a test of the native app.
+- Rust library tests: 843 passed on Linux, 794 on Windows.
+- The project's own PC installed a 2.0.0 test build over TX 1.11.0, and later a newer 2.0.0 test build. Eight AI terminals reopened each time. A message from one real AI reached a real Grok and was answered.
+- In a separate native test copy the browser part of TX was ended on purpose. TX came back in about a second with its project and its unsaved text. After a second crash within three minutes TX stops with a message.
+
+Not checked for TX 2.0.0:
+
+- Installation on a clean Windows system.
+- Two real PCs linked together.
+- A real signed update from one installed version to the next.
+- The page for a phone's browser on a real phone.
+- A display crash while an AI works, and a PC that really runs out of memory.
+- A real local AI download, a real GitHub pull request and a real Deepgram key.
+
 ## TX 1.11.0
+
 
 Claude and Codex as a chat, set-up without a terminal, Asks first that really asks, notifications with a click, a closed message box at a usage limit, small windows, and the AIs of a second PC.
 

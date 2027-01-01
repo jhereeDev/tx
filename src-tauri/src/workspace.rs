@@ -48,6 +48,14 @@ pub struct Comparison {
     pub review: String,
 }
 
+/// Compare existing locations after resolving platform-specific path spellings.
+pub(crate) fn same_place(a: &Path, b: &Path) -> bool {
+    match (fs::canonicalize(a), fs::canonicalize(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
+}
+
 impl Workspace {
     pub fn open(path: &str) -> Result<Self, String> {
         let root = fs::canonicalize(path).map_err(|e| e.to_string())?;

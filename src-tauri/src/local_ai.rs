@@ -5,6 +5,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{fs, path::{Path, PathBuf}, sync::Mutex, time::Duration};
 
+#[path = "local_jobs.rs"]
+mod jobs;
+#[path = "local_drafts.rs"] mod drafts;
+#[path = "local_gpu.rs"] mod gpu;
+#[path = "local_setup.rs"] mod wizard;
 const HOST: &str = "http://127.0.0.1:11434";
 /// Tokens the model sees at once. More does not fit beside other programs on an 8 GB card.
 const CONTEXT: u64 = 8192;
@@ -51,25 +56,28 @@ fn stays_here(model: &Value) -> bool {
     let name = model["name"].as_str().unwrap_or("");
     empty("remote_host") && empty("remote_model") && !name.is_empty() && !name.rsplit(':').next().unwrap_or("").ends_with("cloud") && model["size"].as_u64().unwrap_or(0) > 20_000_000
 }
-fn ask(host: &str, model: &str, skill: &Skill, input: &str) -> Result<String, String> {
+fn ask(base: &Path, host: &str, model: &str, skill: &Skill, input: &str) -> Result<String, String> {
     if model.is_empty() { return Err("Choose a model first.".into()); }
     let (input, long) = (input.trim(), input.trim().chars().count());
     if input.is_empty() { return Err("There is no text to work on.".into()); }
     if long > skill.most { return Err(format!("This text has {long} characters. “{}” takes at most {}, and TX does not shorten it silently.", skill.name, skill.most)); }
     // Looked at every time: a name can lead to another model than when it was chosen.
     if !models(host).ok_or("Ollama does not answer. Start it, then try again.")?.iter().any(|m| m == model) { return Err(format!("{model} is not on this PC, or runs on a server of Ollama. Choose another model.")); }
-    let answer = client(180)?.post(format!("{host}/api/chat")).json(&json!({"model": model, "stream": false, "think": false, "keep_alive": "10m",
-        "options": {"temperature": 0, "num_ctx": CONTEXT, "num_predict": 1500},
-        "messages": [{"role": "system", "content": skill.text}, {"role": "user", "content": input}]})).send()
-        .map_err(|e| if e.is_timeout() { "The local AI took longer than 3 minutes.".to_owned() } else { "Ollama does not answer. Start it, then try again.".to_owned() })?;
-    let good = answer.status().is_success();
-    let answer: Value = answer.json().map_err(error)?;
-    if !good { return Err(format!("Ollama: {}", answer["error"].as_str().unwrap_or("unknown error"))); }
-    // Ollama cuts off what does not fit and does not say so.
-    if answer["prompt_eval_count"].as_u64().is_some_and(|n| n + 1500 >= CONTEXT) || answer["done_reason"] == "length" { return Err("This text is too long for the local AI. Give it a smaller part.".into()); }
-    let text = answer["message"]["content"].as_str().unwrap_or("").trim();
-    if text.is_empty() { return Err("The local AI gave no answer.".into()); }
-    Ok(text.into())
+    let client = reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).connect_timeout(Duration::from_secs(2)).timeout(Duration::from_secs(180)).build().map_err(error)?;
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(error)?;
+    runtime.block_on(jobs::manual_wait(base, async {
+        let answer = client.post(format!("{host}/api/chat")).json(&json!({"model": model, "stream": false, "think": false, "keep_alive": 0,
+            "options": {"temperature": 0, "num_ctx": CONTEXT, "num_predict": 1500},
+            "messages": [{"role": "system", "content": skill.text}, {"role": "user", "content": input}]})).send().await
+            .map_err(|e| if e.is_timeout() { "The local AI took longer than 3 minutes.".to_owned() } else { "Ollama does not answer. Start it, then try again.".to_owned() })?;
+        let good = answer.status().is_success();
+        let answer: Value = answer.json().await.map_err(error)?;
+        if !good { return Err(format!("Ollama: {}", answer["error"].as_str().unwrap_or("unknown error"))); }
+        if answer["prompt_eval_count"].as_u64().is_some_and(|n| n + 1500 >= CONTEXT) || answer["done_reason"] == "length" { return Err("This text is too long for the local AI. Give it a smaller part.".into()); }
+        let text = answer["message"]["content"].as_str().unwrap_or("").trim();
+        if text.is_empty() { return Err("The local AI gave no answer.".into()); }
+        Ok(text.into())
+    }))
 }
 /// 16-bit mono sound at 16 kHz, which is what the window records.
 fn sound(data: &[u8]) -> Result<(), String> {
@@ -121,7 +129,11 @@ fn sweep(folder: &Path) {
         if old && e.file_name().to_str().is_some_and(|n| n.starts_with("voice-") && n.ends_with(".wav")) { let _ = fs::remove_file(e.path()); }
     }
 }
-pub fn change(base: &Path, given: &Value) -> Result<Value, String> { at(base, HOST, given) }
+pub fn change(base: &Path, given: &Value) -> Result<Value, String> {
+    if given["action"].as_str().is_some_and(|a| a.starts_with("wizard_")) { return wizard::change(base,given); }
+    if matches!(given["action"].as_str(), Some("finished" | "enqueue" | "jobs" | "cancel" | "forget" | "delete_draft" | "speech_busy")) { return jobs::action(base, given); }
+    at(base, HOST, given)
+}
 fn at(base: &Path, host: &str, given: &Value) -> Result<Value, String> {
     let folder = &base.join("local-ai");
     fs::create_dir_all(folder).map_err(error)?;
@@ -139,8 +151,8 @@ fn at(base: &Path, host: &str, given: &Value) -> Result<Value, String> {
             fs::write(folder.join("setup.json"), serde_json::to_vec_pretty(&new).map_err(error)?).map_err(error)?;
             Ok(json!({}))
         }
-        "run" => { let skill = skill(folder, said("skill"))?; let _one = BUSY.lock().map_err(error)?; Ok(json!({"text": ask(host, &setup(folder)?.model, &skill, said("input"))?})) }
-        "hear" => { let data = crate::wsl::decode(said("sound")).ok_or("This is not a recording TX can use.")?; let _one = BUSY.lock().map_err(error)?; Ok(json!({"text": hear(folder, &setup(folder)?, &data, said("hints"))?})) }
+        "run" => { let skill = skill(folder, said("skill"))?; let _one = BUSY.lock().map_err(error)?; let gpu_idle = std::sync::atomic::AtomicBool::new(false); let _gpu = gpu::wait_gpu(base, &gpu_idle)?; Ok(json!({"text": ask(base, host, &setup(folder)?.model, &skill, said("input"))?})) }
+        "hear" => { let _speech = gpu::speech(base)?; jobs::speech(true); struct Release; impl Drop for Release { fn drop(&mut self) { jobs::speech(false); } } let _release = Release; let data = crate::wsl::decode(said("sound")).ok_or("This is not a recording TX can use.")?; let _one = BUSY.lock().map_err(error)?; let gpu_idle = std::sync::atomic::AtomicBool::new(false); let _gpu = gpu::wait_gpu(base, &gpu_idle)?; Ok(json!({"text": hear(folder, &setup(folder)?, &data, said("hints"))?})) }
         _ => Err("Unknown action.".into()),
     }
 }
@@ -174,6 +186,7 @@ mod tests {
     }
     #[test]
     fn a_model_on_a_server_is_neither_offered_nor_asked() {
+        let _serial = jobs::TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let here = json!({"name": "qwen3.5:4b", "size": 3_300_000_000_u64}); assert!(stays_here(&here));
         for (key, value) in [("remote_host", json!("https://ollama.com:443")), ("remote_model", json!("big")), ("name", json!("big:120b-cloud")), ("name", json!("big:cloud")), ("size", json!(384)), ("size", json!(null))] { let mut m = here.clone(); m[key] = value; assert!(!stays_here(&m), "{key}"); }
         let base = place("cloud"); chosen(&base);
@@ -193,6 +206,7 @@ mod tests {
     }
     #[test]
     fn a_skill_runs_with_its_instructions_and_a_cut_text_is_refused() {
+        let _serial = jobs::TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let base = place("run"); chosen(&base);
         let (host, asked) = with_model("200 OK", json!({"message": {"content": " Fixed text. "}, "prompt_eval_count": 90, "done_reason": "stop"}));
         assert_eq!(at(&base, &host, &json!({"action": "run", "skill": "tidy", "input": "um text"})).unwrap()["text"], "Fixed text.");

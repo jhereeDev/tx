@@ -1,6 +1,10 @@
+pub mod account_homes;
 pub mod easy_setup;
+#[cfg(test)]
+mod upgrade;
 pub mod build;
 pub mod builds;
+pub mod pull_requests;
 pub mod language;
 pub mod editing;
 pub mod platform;
@@ -31,10 +35,20 @@ pub mod terminal_talk;
 pub mod asks;
 pub mod awake;
 pub mod terminal_board;
+pub mod file_guard;
+pub mod terminal_control;
 pub mod terminal_plan;
 pub mod terminal_fresh;
 pub mod terminal_usage;
+pub mod search_all;
+pub mod live_speech;
 pub mod challenge;
+pub mod task_capture;
+pub mod task_records;
+pub mod task_runner;
+pub mod task_text;
+pub mod task_log;
+pub mod task_project;
 pub mod images;
 pub mod project;
 pub mod secrets;
@@ -52,3 +66,14 @@ pub mod machines_store;
 pub mod machines_net;
 pub mod machines_transport;
 pub mod updates;
+pub mod git_control;
+pub mod shared_setup;
+pub mod usage_history;
+
+pub mod prompt_undo;
+pub mod usage_cost;
+
+#[cfg(feature="link")]
+pub mod machines_link;
+
+pub mod display_recovery;

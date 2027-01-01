@@ -188,7 +188,7 @@ test('native invalid JSON errors offer archive and permit new checkpoints afterw
 
 for(const [width,height] of [[1920,1080],[1366,768],[900,640],[595,930]])test(`checkpoint dialog fits ${width}x${height} with long recovery and account labels`,async({page})=>{
  await page.setViewportSize({width,height});await workspace(page);
- await page.evaluate(()=>{const label='Codex Pro '+('long-account-'.repeat(20));localStorage.setItem('mock-checkpoints',JSON.stringify([{id:1,workspace:'C:\\fixture',label,provider:'codex',updated:Date.now(),screen:'resume picker\n'+('\n'.repeat(50))+'enter resume esc exit',cleanupConfirmed:true}]));});
+ await page.evaluate(()=>{const label='Codex Two '+('long-account-'.repeat(20));localStorage.setItem('mock-checkpoints',JSON.stringify([{id:1,workspace:'C:\\fixture',label,provider:'codex',updated:Date.now(),screen:'resume picker\n'+('\n'.repeat(50))+'enter resume esc exit',cleanupConfirmed:true}]));});
  await page.locator('#terminal-handoff').click();const dialog=page.getByRole('dialog',{name:'Checkpoint / Switch AI'});
  await expect(dialog.locator('.checkpoint-kind')).toContainText('no agent-authored handoff');
  const fit=await dialog.evaluate(e=>{const r=e.getBoundingClientRect(),body=e.querySelector('.ax-dialog-body')!;return {fits:r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight,noDialogOverflow:e.scrollWidth<=e.clientWidth+1,noBodyOverflow:body.scrollWidth<=body.clientWidth+1,previewTop:e.querySelector('textarea')!.scrollTop};});

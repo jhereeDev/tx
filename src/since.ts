@@ -4,7 +4,7 @@ import {fillLong,resetLong} from './long-list';
 type Checkpoint={id:string;tree:string;at:number;label:string};
 type Sides={original:string;current:string;existed:boolean;exists:boolean;review:string};
 const AUTO='ax.checkpoints.v1',GAP=60_000,resume='Press Checkpoint under Changes to save one yourself; automatic ones then continue.';
-export function createSince(bar:HTMLElement,hooks:{project:()=>string;visible:()=>boolean;refresh:()=>void;open:(tree:string,path:string)=>void;row:(path:string,status:string,run:()=>void)=>HTMLElement;notice:(message:unknown,error?:boolean)=>void}){
+export function createSince(bar:HTMLElement,hooks:{project:()=>string;visible:()=>boolean;refresh:()=>void;open:(tree:string,path:string)=>void;row:(path:string,status:string,run:()=>void)=>HTMLElement;notice:(message:unknown,error?:boolean)=>void;git:()=>void}){
  let project='',tree='',all:Checkpoint[]=[],loaded=false,taking=false,last=0,blocked=false,pending:Promise<unknown>=Promise.resolve();
  const shown=new Map<string,Sides>(),id=(key:string,original:string,text:string)=>`${key}\0${original}\0${text}`;
  const call=<T>(given:object)=>invoke<T>('checkpoints',{given});
@@ -19,7 +19,8 @@ export function createSince(bar:HTMLElement,hooks:{project:()=>string;visible:()
   const save=document.createElement('button');save.id='since-save';save.textContent='Checkpoint';save.title='Remember the files as they are now, to see later what changed';save.disabled=taking;save.onclick=()=>void take();
   // Repainting under an open list would close it.
   if(document.activeElement?.id==='since-pick'&&bar.contains(document.activeElement)&&(document.activeElement as HTMLSelectElement).options.length===pick.options.length)return;
-  bar.replaceChildren(pick,save);
+  const git=document.createElement('button');git.id='git-open';git.textContent='Commit and send…';git.title='Everything Git: commit, pull, push, branches and history';git.onclick=()=>hooks.git();
+  bar.replaceChildren(pick,git,save);
   if(!loaded){loaded=true;void call<Checkpoint[]>({action:'list'}).then(list=>{if(current()===own&&Array.isArray(list)){all=list;paint();}}).catch(()=>{});}
  }
  /** The id of a new checkpoint, or empty when nothing changed. */
@@ -62,6 +63,11 @@ export function createSince(bar:HTMLElement,hooks:{project:()=>string;visible:()
   async read(key:string,from:string,path:string){
    const data=await call<Sides>({action:'compare',tree:from,path});const at=id(key,data.original,data.current);shown.delete(at);shown.set(at,data);while(shown.size>24)shown.delete(shown.keys().next().value!);
    return {text:data.current,original:data.original};
+  },
+  /** What changed since this moment, from the last checkpoint before it. Nothing when TX saved none. */
+  async from(at:number):Promise<{tree:string;files:{path:string;status:string}[]}|undefined>{
+   const own=current();if(!own)return;await pending;const list=await call<Checkpoint[]>({action:'list'});if(current()!==own||!Array.isArray(list))return;all=list;loaded=true;
+   const before=list.filter(c=>c.at<=at+5).sort((a,b)=>b.at-a.at)[0];if(!before)return;const files=await call<{path:string;status:string}[]>({action:'changes',tree:before.tree});return current()===own?{tree:before.tree,files}:undefined;
   },
   /** What was read for exactly this text, so a restore acts on what the user saw. */
   shown:(key:string,original:string,text:string)=>shown.get(id(key,original,text))};

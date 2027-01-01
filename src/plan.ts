@@ -2,13 +2,14 @@ import {invoke} from '@tauri-apps/api/core';
 import {createDialog} from './ui';
 import {aiIcon} from './ai-icons';
 import {clock} from './usage';
+import {ask as askCost,blocked as costBlocked,fill,paint as paintCost} from './cost';
 import type {Item} from './terminals';
 type Sent='no'|'sending'|'yes'|'unsure';
 type Mate={key:string;session:number;name:string;provider:string;open:boolean};
-type Step={n:number;title:string;detail:string;files:string[];check:string;who:string;reviewer:string|null;state:'todo'|'working'|'review'|'yours'|'done'|'skipped';since:number;sent:Sent;tries:number;back:string;result:null|{summary:string;checks:string;at:number;/** Its files are as they were before. */nothing:boolean};verdict:null|{ok:boolean;findings:string;name:string;current:boolean}};
+type Step={n:number;title:string;detail:string;files:string[];check:string;who:string;reviewer:string|null;state:'todo'|'working'|'review'|'yours'|'done'|'skipped';since:number;sent:Sent;tries:number;back:string;result:null|{summary:string;checks:string;at:number;/** Its files are as they were before. */nothing:boolean};txCheck?:null|{ok:boolean;ran:boolean;running?:boolean;text:string};verdict:null|{ok:boolean;findings:string;name:string;current:boolean}};
 type Plan={goal:string;stage:'none'|'asked'|'proposed'|'running'|'paused'|'finished'|'stopped';rev:number;lead:number;asked:Sent;sends:number;most:number;active:number|null;crew:Mate[];steps:Step[];send:null|{token:number;session:number;text:string}};
 type Column='todo'|'working'|'you'|'review'|'done';
-type Hooks={project:()=>string;sessions:()=>Item[];idle:(id:number)=>boolean;limited:(id:number)=>number|undefined;/** Types it and presses Enter, as long as `wanted`. */send:(id:number,text:string,wanted:()=>Promise<boolean>,still:()=>boolean)=>Promise<string>;focus:(id:number)=>void;changed:()=>void;tell:(text:string)=>void;notice:(message:unknown,error?:boolean)=>void};
+type Hooks={/** What the user asked an AI for last. */asked?:()=>string;project:()=>string;sessions:()=>Item[];idle:(id:number)=>boolean;limited:(id:number)=>number|undefined;/** Types it and presses Enter, as long as `wanted`. */send:(id:number,text:string,wanted:()=>Promise<boolean>,still:()=>boolean)=>Promise<string>;focus:(id:number)=>void;changed:()=>void;tell:(text:string)=>void;notice:(message:unknown,error?:boolean)=>void};
 const NAMES:[Column,string][]=[['todo','To do'],['working','Working'],['you','Needs you'],['review','Review'],['done','Done']];
 /** An AI that is ready this long after it got a step has stopped without handing it in. */
 const QUIET=45_000;
@@ -16,6 +17,8 @@ const node=<K extends keyof HTMLElementTagNameMap>(tag:K,text='',cls='')=>{const
 const push=(text:string,run:()=>void,variant='secondary')=>{const b=node('button',text,`ax-button ax-button-${variant}`);b.type='button';b.onclick=run;return b;};
 const plain=(e:unknown)=>String(e).replace(/^Error: /,'');
 /** One AI proposes steps, the user approves them, and TX hands out one at a time. The rules live in terminal_plan.rs. */
+/** The commands that TX runs itself. The same rule is in terminal_plan.rs. */
+export const runs=(check:string)=>{const c=check.trim();if(/[;|&$`<>"%^\x00-\x1f]/.test(c))return false;if(/^(true|false|pytest|go test)$|^(pytest |go test |python -m pytest|python -m unittest)|^cargo\s+(test|check|clippy|build|nextest|fmt|doc|bench)(\s|$)/.test(c))return true;return /^(npm test|npm run |npx --no-install |cargo\s+run(\s|$)|python |node |pnpm test|pnpm run |yarn test|yarn run )/.test(c)&&!/publish|deploy|upload|push|release|twine|vercel|netlify|wrangler/.test(c.toLowerCase().replaceAll('--release',''));};
 export function createPlan(hooks:Hooks){
  const none:Plan={goal:'',stage:'none',rev:0,lead:0,asked:'no',sends:0,most:0,active:null,crew:[],steps:[],send:null};
  let plan=none,shown='',busy=false,sending=false,failed='',stuck:{rev:number;text:string}|undefined,repaint:(()=>void)|undefined,told='';
@@ -58,7 +61,9 @@ export function createPlan(hooks:Hooks){
  }
  async function hand(){
   const s=active();if(!s||plan.stage!=='running'||sending||s.sent!=='no'||s.state!=='todo'&&s.state!=='review'||stuck?.rev===plan.rev)return;
-  const t=here(holder(s));/* At its limit it would refuse the step, and TX would take it as sent. It goes out after the reset. */if(!t||resets(t.id)||!hooks.idle(t.id))return;sending=true;const rev=plan.rev;
+  const t=here(holder(s));/* At its limit it would refuse the step, and TX would take it as sent. It goes out after the reset. */if(!t||resets(t.id)||!hooks.idle(t.id))return;
+  const m=holder(s);const list=await fill([{key:m?.key??'',name:m?.name??'The AI',session:m?.session}],hooks.sessions());const view=await askCost('plan','estimate',list).catch(()=>undefined);if(costBlocked(view)){stuck={rev:plan.rev,text:view?.hold||'The stop mark is reached. TX starts no new step. It can go on later, after the reset.'};return;}if(stuck?.rev===plan.rev&&/stop mark/.test(stuck.text))stuck=undefined;
+  sending=true;const rev=plan.rev;
   try{const got=await ask('take',{rev});if(got?.send)await deliver(got.send);}
   // Another window was faster, or the plan changed: the next look shows it.
   catch(e){await ask('view').catch(()=>{});if(plan.rev===rev)stuck={rev,text:plain(e)};}finally{sending=false;}
@@ -66,7 +71,7 @@ export function createPlan(hooks:Hooks){
  async function refresh(){
   if(hooks.project()!==shown){plan=none;shown='';stuck=undefined;quiet=undefined;told='';}
   if(busy||sending)return;busy=true;
-  try{await ask('view');await hand();}catch(e){failed=plain(e);}finally{busy=false;after();}
+  try{await ask('view');if(plan.stage==='finished'||plan.stage==='stopped'){const list=await fill(plan.crew.map(m=>({key:m.key,name:m.name,session:m.session})),hooks.sessions());await askCost('plan','finish',list).catch(()=>undefined);}await hand();}catch(e){failed=plain(e);}finally{busy=false;after();}
  }
  function after(){
   const s=active(),t=s&&here(holder(s));
@@ -86,11 +91,14 @@ export function createPlan(hooks:Hooks){
   }
   function start(){
    const ais=hooks.sessions().filter(t=>t.running&&t.launched&&!t.profile.login),goal=node('textarea'),goalField=node('label','','ax-field'),lead=node('select'),leadField=node('label','','ax-field');
-   goal.id='plan-goal';goal.rows=4;goal.maxLength=4000;goal.placeholder='For example: customers can pay with a coupon, with tests.';goalField.append(node('span','What should be reached?'),goal);
+   goal.id='plan-goal';goal.rows=4;goal.maxLength=4000;goal.placeholder='For example: customers can pay with a coupon, with tests.';goal.value=(hooks.asked?.()??'').slice(0,4000);goalField.append(node('span',goal.value?'What should be reached? This is what you asked for last.':'What should be reached?'),goal);
    lead.id='plan-lead';for(const t of ais)lead.append(new Option(t.displayName??t.profile.label,String(t.id)));leadField.append(node('span','Which AI makes the plan?'),lead);
-   const go=push('Ask for a plan',()=>void(async()=>{go.disabled=true;if(!goal.value.trim()){goal.focus();go.disabled=false;return;}const until=resets(Number(lead.value));if(until){dialog.setError(`That AI reached its usage limit. It resets at ${clock(until)}. Choose another one.`);go.disabled=false;return;}if(!hooks.idle(Number(lead.value))){dialog.setError('That AI is not free. Wait for its answer, and empty its message box.');go.disabled=false;return;}fresh=false;if(!await run('ask',{goal:goal.value,lead:Number(lead.value),ais:ais.map(t=>t.id)}))fresh=true;go.disabled=false;})(),'primary');go.id='plan-ask';
+   const go=push('Ask for a plan',()=>void(async()=>{go.disabled=true;if(!goal.value.trim()){goal.focus();go.disabled=false;return;}const until=resets(Number(lead.value));if(until){dialog.setError(`That AI reached its usage limit. It resets at ${clock(until)}. Choose another one.`);go.disabled=false;return;}if(!hooks.idle(Number(lead.value))){dialog.setError('That AI is not free. Wait for its answer, and empty its message box.');go.disabled=false;return;}const list=await rows();const costView=await askCost('plan','estimate',list).catch(()=>undefined);if(costBlocked(costView)){dialog.setError(costView?.hold||'A chosen AI is already at the stop mark. TX starts no new step. It can go on later, after the reset.');go.disabled=false;return;}await askCost('plan','begin',list).catch(()=>undefined);fresh=false;if(!await run('ask',{goal:goal.value,lead:Number(lead.value),ais:ais.map(t=>t.id)}))fresh=true;go.disabled=false;})(),'primary');go.id='plan-ask';
    if(!ais.length){body.replaceChildren(node('p','Open at least one AI first. It makes the plan, and with a second one the work can be reviewed.','team-empty'));return;}
-   body.replaceChildren(node('p','One AI splits the goal into steps. You change and approve them. Then TX hands out one step at a time, another AI reviews it, and you accept it.'),goalField,leadField,go);setTimeout(()=>goal.focus());
+   const cost=node('div','','cost-card');cost.id='plan-cost';
+   body.replaceChildren(node('p',ais.length>1?'One AI splits the goal into steps. You change and approve them. Then TX hands out one step at a time, another AI reviews it, and you accept it.':'One AI splits the goal into steps. You change and approve them. Then TX hands out one step at a time, TX runs the check, and you accept it.'),goalField,leadField,cost,go);setTimeout(()=>goal.focus());
+   const rows=()=>fill(ais.map(t=>({key:t.profile.accountId??t.profile.id,name:t.displayName??t.profile.label,session:t.id})),hooks.sessions());
+   void rows().then(list=>askCost('plan','estimate',list)).then(view=>paintCost(cost,view,()=>void rows().then(list=>askCost('plan','mark',list,{mark:Number((cost.querySelector('input') as HTMLInputElement)?.value||75)}).then(next=>paintCost(cost,next,()=>{}))))).catch(()=>paintCost(cost,undefined,()=>{}));
   }
   function proposal(){
    if(edits?.rev!==plan.rev){edits={rev:plan.rev,steps:structuredClone(plan.steps)};dirty=false;}const steps=edits.steps,touch=()=>{dirty=true;};
@@ -101,18 +109,21 @@ export function createPlan(hooks:Hooks){
     title.value=s.title;title.maxLength=200;title.setAttribute('aria-label',`Title of step ${i+1}`);title.oninput=()=>{s.title=title.value;touch();};
     const up=push('Up',()=>{steps.splice(i-1,0,...steps.splice(i,1));again();}),down=push('Down',()=>{steps.splice(i+1,0,...steps.splice(i,1));again();}),off=push('Remove',()=>{steps.splice(i,1);again();});up.disabled=!i;down.disabled=i===steps.length-1;for(const [b,t] of [[up,'Move up'],[down,'Move down'],[off,'Remove']] as const)b.setAttribute('aria-label',`${t}: step ${i+1}`);
     head.append(node('b',String(i+1)),title,pick(`Who does step ${i+1}`,s.who,'',k=>{s.who=k!;if(s.reviewer===k)s.reviewer=null;again();}),pick(`Who reviews step ${i+1}`,s.reviewer,'Only you',k=>{s.reviewer=k;touch();},s.who));tools.append(up,down,off);more.open=unfolded.has(s);more.ontoggle=()=>{if(more.open)unfolded.add(s);else unfolded.delete(s);};detail.value=s.detail;detail.rows=3;detail.maxLength=3000;detail.setAttribute('aria-label',`What to do in step ${i+1}`);detail.oninput=()=>{s.detail=detail.value;touch();};
-    check.value=s.check;check.maxLength=600;check.oninput=()=>{s.check=check.value;touch();};checkField.append(node('span','How to check it'),check);more.append(node('summary',s.detail||'Details'),detail,checkField);if(s.files.length)more.append(node('small',`Files: ${s.files.join(', ')}`));more.append(tools);row.append(head,more);list.append(row);
+    check.value=s.check;check.maxLength=600;const says=node('small','','plan-runs'),tell=()=>{says.textContent=runs(check.value)?'TX runs this command on your PC when the step is handed in, for at most 5 minutes.':'';};check.oninput=()=>{s.check=check.value;touch();tell();};tell();checkField.append(node('span','How to check it'),check,says);more.append(node('summary',s.detail||'Details'),detail,checkField);if(s.files.length)more.append(node('small',`Files: ${s.files.join(', ')}`));more.append(tools);row.append(head,more);list.append(row);
    });
-   const go=push(`Approve and start`,()=>void(async()=>{go.disabled=true;const clean=steps.map(({title,detail,files,check,who,reviewer})=>({title,detail,files,check,who,reviewer}));if(dirty&&!await run('edit',{rev:edits!.rev,steps:clean})){go.disabled=false;return;}dirty=false;await run('approve');go.disabled=false;})(),'primary');go.id='plan-approve';go.disabled=!steps.length;
+   const cost=node('div','','cost-card');cost.id='plan-cost';
+   const rows=()=>fill(plan.crew.map(m=>({key:m.key,name:m.name,session:m.session})),hooks.sessions());
+   void rows().then(list=>askCost('plan','estimate',list)).then(view=>paintCost(cost,view,()=>void rows().then(list=>askCost('plan','estimate',list)).then(next=>paintCost(cost,next,()=>{})))).catch(()=>paintCost(cost,undefined,()=>{}));
+   const go=push(`Approve and start`,()=>void(async()=>{go.disabled=true;const list=await rows();const view=await askCost('plan','estimate',list).catch(()=>undefined);if(costBlocked(view)){dialog.setError(view?.hold||'A chosen AI is already at the stop mark. TX starts no new step. It can go on later, after the reset.');go.disabled=false;return;}const clean=steps.map(({title,detail,files,check,who,reviewer})=>({title,detail,files,check,who,reviewer}));if(dirty&&!await run('edit',{rev:edits!.rev,steps:clean})){go.disabled=false;return;}dirty=false;await askCost('plan','begin',list).catch(()=>undefined);await run('approve');go.disabled=false;})(),'primary');go.id='plan-approve';go.disabled=!steps.length;
    const lead=plan.crew[plan.lead],actions=node('div','','team-actions');actions.append(go,push(`Discuss with ${lead?.name??'the lead'}`,()=>open(lead)),push('Discard',()=>void run('stop')));
-   const bar=node('div','','plan-bar');bar.append(actions,node('small','Approving lets TX send up to '+(6*steps.length+4)+' prompts to these AIs, which use your plans. It covers work on files in this project, not publishing or paying.'));body.replaceChildren(goalLine(),names,list,bar);
+   const bar=node('div','','plan-bar');bar.append(actions,node('small','Approving lets TX send up to '+(6*steps.length+4)+' prompts to these AIs, which use your plans. It covers work on files in this project, not publishing or paying.'));body.replaceChildren(goalLine(),cost,names,list,bar);
   }
   const goalLine=()=>{const p=node('p','','plan-goal');p.append(node('span','Goal'),plan.goal);return p;};
   function card(s:Step){
    const at=column(s),e=node('article'),reason=why(s),people=node('div','','plan-people');e.dataset.step=String(s.n);e.append(node('strong',`${s.n}. ${s.title}`));people.append(who(s.who));if(s.reviewer&&at!=='done'){people.append('review:',who(s.reviewer));}e.append(people);
    if(reason)e.append(node('p',reason,'plan-why'));else if(s.n===plan.active&&at!=='done')e.append(node('small',s.sent==='sending'?'Being sent…':s.sent==='no'?`Waits until ${holder(s)?.name??'the AI'} is free, since ${clock(s.since)}`:`Since ${clock(s.since)}`));
    if(s.state==='skipped')e.append(node('small','Skipped'));
-   const more=node('details'),fold=node('summary','Details');more.append(fold);const said=(name:string,text:string)=>{const p=node('p');p.append(node('b',name),` ${text}`);more.append(p);};if(s.verdict)said(`${s.verdict.name}, review:`,s.verdict.findings);if(s.result){said(`${mate(s.who)?.name??'The AI'}:`,s.result.summary);said('Checked:',s.result.checks);}said('Task:',s.detail);if(s.check)said('How to check it:',s.check);more.dataset.n=String(s.n);more.open=opened.has(s.n)||s.state==='yours';more.ontoggle=()=>{if(more.open)opened.add(s.n);else opened.delete(s.n);};e.append(more);
+   const more=node('details'),fold=node('summary','Details');more.append(fold);const said=(name:string,text:string)=>{const p=node('p');p.append(node('b',name),` ${text}`);more.append(p);};if(s.verdict)said(`${s.verdict.name}, review:`,s.verdict.findings);if(s.result){said(`${mate(s.who)?.name??'The AI'}:`,s.result.summary);said('Checked:',s.result.checks);}if(s.txCheck?.text)said('TX checked:',s.txCheck.text);said('Task:',s.detail);if(s.check)said('How to check it:',s.check);more.dataset.n=String(s.n);more.open=opened.has(s.n)||s.state==='yours';more.ontoggle=()=>{if(more.open)opened.add(s.n);else opened.delete(s.n);};e.append(more);
    if(s.n!==plan.active||!active()||at==='done')return e;
    const actions=node('div','','team-actions'),m=holder(s),give=()=>{const g=node('select');g.setAttribute('aria-label',`Give step ${s.n} to another AI`);g.append(new Option('Give to…',''));for(const x of plan.crew)if(x.key!==s.who&&x.open)g.append(new Option(x.name,x.key));g.onchange=()=>{if(g.value)void run('give',{step:s.n,who:g.value});};if(g.options.length>1)actions.append(g);};
    if(s.state==='yours'){
@@ -130,7 +141,9 @@ export function createPlan(hooks:Hooks){
    try{
     const project=hooks.project(),got=await invoke<{text:string}|null>('terminal_board',{project,given:{action:'plan-diff',step:s.n}}),pre=node('pre','','plan-diff');
     for(const line of (got?.text||'No file was changed.').split('\n')){const row=node('span',line+'\n');if(/^\+(?!\+\+ )/.test(line))row.className='added';else if(/^-(?!-- )/.test(line))row.className='removed';else if(/^(diff |@@)/.test(line))row.className='place';pre.append(row);}
-    const view=createDialog({id:'plan-diff-dialog',title:`Step ${s.n}: what was handed in`,body:pre,actions:[{id:'plan-diff-close',label:'Close',cancel:true}],onClose:()=>view.destroy()});view.open();
+    const view=createDialog({id:'plan-diff-dialog',title:`Step ${s.n}: what was handed in`,body:pre,actions:[{id:'plan-diff-close',label:'Close',cancel:true}],onClose:()=>{clearInterval(diffWatch);view.destroy();}});
+    const diffWatch=window.setInterval(()=>{if(project!==hooks.project()||!dialog.element.open)view.close();},300);
+    view.open();
    }catch(e){dialog.setError(plain(e));}
   }
   const unfolded=new WeakSet<Step>(),opened=new Set<number>(),words=new Map<number,string>();let sure:number|undefined;
@@ -151,7 +164,8 @@ export function createPlan(hooks:Hooks){
    else if(plan.stage==='asked'){const lead=plan.crew[plan.lead],actions=node('div','','team-actions');actions.append(push(`Show ${lead?.name??'it'}`,()=>open(lead),'primary'),push('Cancel',()=>void run('stop')));body.replaceChildren(goalLine(),node('p',plan.asked==='unsure'?`TX cannot tell whether ${lead?.name} got the goal. Look at its terminal.`:`${lead?.name} looks at the project and works out the steps. You can close this window; TX tells you when the plan is ready.`),actions);}
    else board();
   };
-  const dialog=createDialog({id:'plan-dialog',title:'Plan',description:'',body,actions:[{id:'plan-close',label:'Close',cancel:true}],onClose:()=>{repaint=undefined;dialog.destroy();}});
+  const dialog=createDialog({id:'plan-dialog',title:'Plan',description:'',body,actions:[{id:'plan-close',label:'Close',cancel:true}],onClose:()=>{repaint=undefined;clearInterval(watch);dialog.destroy();}});
+  const own=hooks.project(),watch=window.setInterval(()=>{if(hooks.project()!==own)dialog.close();},300);
   body.addEventListener('focusout',()=>setTimeout(()=>repaint?.()));repaint();dialog.open();void refresh();
  }
  setInterval(()=>{if(hooks.project()!==shown||repaint||hooks.sessions().some(t=>t.running))void refresh();},3000);

@@ -1,0 +1,50 @@
+{
+  "source": "Native Codex 0.180 local records inspected 2027-01-01: event keys and order retained, all identities and text synthetic; no model run.",
+  "records": [
+    {
+      "timestamp": "2027-01-01T00:00:00Z",
+      "ordinal": 1,
+      "type": "event_msg",
+      "payload": {
+        "type": "task_started",
+        "turn_id": "fixture-turn",
+        "root_turn_id": "fixture-turn",
+        "started_at": "2027-01-01T00:00:00Z",
+        "model_context_window": 258400,
+        "collaboration_mode_kind": "default"
+      }
+    },
+    {
+      "timestamp": "2027-01-01T00:00:01Z",
+      "ordinal": 2,
+      "type": "response_item",
+      "payload": {
+        "type": "message",
+        "id": "fixture-message",
+        "role": "user",
+        "content": [
+          {
+            "type": "input_text",
+            "text": "Update the greeting."
+          }
+        ],
+        "internal_chat_message_metadata_passthrough": {}
+      }
+    },
+    {
+      "timestamp": "2027-01-01T00:00:02Z",
+      "ordinal": 3,
+      "type": "event_msg",
+      "payload": {
+        "type": "task_complete",
+        "turn_id": "fixture-turn",
+        "root_turn_id": "fixture-turn",
+        "last_agent_message": "Updated the greeting.",
+        "started_at": "2027-01-01T00:00:00Z",
+        "completed_at": "2027-01-01T00:00:02Z",
+        "duration_ms": 2000,
+        "time_to_first_token_ms": 10
+      }
+    }
+  ]
+}

@@ -1,7 +1,7 @@
 import {readFileSync} from 'node:fs';
 import {expect,test,type Page} from '@playwright/test';
 import {calls,opened,say} from './shell-fixture';
-/** The Rust side of machines-contract.md, whose rules are tested there. Here: what the user sees, and what is typed. */
+/** The Rust side of link-contract.md, whose rules are tested there. Here: what the user sees, and what is typed. */
 async function ready(page:Page,o:object={}){
  await page.addInitScript(o=>{const w=window as any,home={id:'P9',name:'shop',shared:true,remember:false};
   w.m={on:false,transport:'',projects:[],peers:[],requests:[],grants:[],far:{projects:[home],ais:[{id:'s1',project_id:'P9',name:'Claude PC',provider:'claude',status:'ready',screen:1},{id:'s2',project_id:'P9',name:'Codex PC',provider:'codex',status:'waiting',screen:4}]},
@@ -9,14 +9,15 @@ async function ready(page:Page,o:object={}){
   const no=(code:string,message:string)=>({ok:false,error:{code,message}}),peer={id:'pc',name:'Big PC',address:'http://pc.tail1.ts.net:47900',state:'paired',persistent:true};if((o as any).paired){w.m.peers=[peer];if(!(o as any).elsewhere)localStorage.setItem('ax.machines.shown.v1',JSON.stringify({'C:\\fixture':['pc']}));}
   let real:any;Object.defineProperty(w,'__TAURI_INTERNALS__',{configurable:true,get:()=>real,set:v=>{const old=v.invoke.bind(v);w.listeners={};v.invoke=async(c:string,a:any)=>{
    if(c==='plugin:event|listen'){w.listeners[a.event]=v.callbacks.get(a.handler);return old(c,a);}if(c!=='machines')return old(c,a);w.calls.push({c,a});const g=a.given,m=w.m;if(m.fail?.[g.action])return no(...(m.fail[g.action] as [string,string]));
-   const over=()=>({ok:true,value:structuredClone({machine:{id:'me',name:m.name??'Laptop'},...(m.current===undefined?{}:{current_project_id:m.current}),on:m.on,address:null,network_id:null,projects:m.projects,peers:m.peers,requests:m.requests,grants:m.grants,capabilities:{start:false},transport:m.transport})}),ok=(value:any)=>({ok:true,value:structuredClone(value)});
+   const over=()=>({ok:true,value:structuredClone({machine:{id:'me',name:m.name??'Laptop'},...(m.current===undefined?{}:{current_project_id:m.current}),on:m.on,address:null,network_id:null,projects:m.projects,peers:m.peers,requests:m.requests,grants:m.grants,capabilities:{start:false},transport:m.transport,...(m.link?{link:m.link}:{})})}),ok=(value:any)=>({ok:true,value:structuredClone(value)});
+   if(m.link&&g.action==='link_on'){m.link.enabled=true;m.on=true;return over();}if(m.link&&g.action==='link_code')return ok({code:'txlink1:'+'abcdEFGH'.repeat(40),expires_in:120,address:'iroh:x'});if(m.link&&g.action==='link_pair')return ok({ticket:'t1',host:{id:'pc',name:'Big PC'},digits:'402917'});
    switch(g.action){case'view':return over();case'network':return ok({id:'T1',host:'laptop.tail1.ts.net',owner:'me@example.com',name:'me@example.com'});case'host_on':m.on=true;return over();case'host_off':m.on=false;return over();case'restore':if(m.remembered){m.on=true;m.projects=[{id:'L1',name:'fixture',shared:true,remember:true}];}return over();
     case'rename':m.name=g.name;return over();case'project':m.projects=[{id:'L1',name:g.name,shared:g.shared,remember:g.remember}];return over();case'publish':return ok({on:m.on});case'pair_code':return ok({code:'0A1B2C3D4E5F',expires_in:120,address:'http://laptop.tail1.ts.net:47900'});
     case'pair_request':return ok({ticket:'t1',host:{id:'pc',name:'Big PC'},digits:'402917'});case'pair_poll':if(m.poll==='paired')m.peers=[peer];return ok({state:m.poll,...(m.poll==='paired'?{peer}:{})});
     case'pair_decide':{const r=m.requests.shift();if(g.allow)m.grants.push({peer_id:r.machine.id,name:r.machine.name,grants:g.grants});return over();}
     case'revoke':m.grants=[];return over();case'forget':m.peers=[];return over();case'list':return ok({machine:{id:'pc',name:'Big PC'},...m.far,capabilities:{start:false}});
     case'session':{const x=m.snap[g.session_id];return ok({...m.far.ais.find((y:any)=>y.id===g.session_id),request_epoch:m.epoch??3000001,...x});}case'chat':return ok(m.chat&&g.seen===m.chat.rev?{rev:m.chat.rev,messages:[]}:m.chat);
-    case'prompt':case'answer':return ok(m.reply??{state:'sent'});case'still':return ok({may:m.may});case'complete':m.done.push(g);return ok(null);}return no('unsupported','Not in this version.');};real=v;}});},o);
+    case'prompt':case'answer':case'stop':return ok(m.reply??{state:'sent'});case'still':return ok({may:m.may});case'complete':m.done.push(g);return ok(null);}return no('unsupported','Not in this version.');};real=v;}});},o);
  await opened(page,{accounts:1});}
 const show=async(page:Page)=>{await page.keyboard.press('Control+Shift+P');await page.locator('#palette-input').fill('your machines');await page.keyboard.press('Enter');await expect(page.locator('#machines-dialog')).toBeVisible();};
 const asked=async(page:Page,action:string)=>(await calls(page,'machines')).map((c:any)=>c.given).filter((g:any)=>g.action===action);
@@ -28,7 +29,7 @@ test('the window uses the names that Rust really sends and reads',()=>{
  const has=(text:string,names:string)=>{for(const n of names.split(' '))expect(text,n).toContain(`"${n}":`);};
  has(near('let requests:Vec<Value>','.collect()'),'ticket machine digits expires_in');has(near('json!({"machine":s.saved.machine,"current_project_id"','}))')+'}','machine current_project_id on address network_id projects peers requests grants');
  has(near('let result = json!({"ticket":ticket','});'),'ticket host digits');has(near('json!({"id":id,"project_id":project,"name":label','})'),'id project_id name provider status screen request_epoch text incomplete');has(near('json!({"code":code','})'),'code expires_in address');
- for(const action of ['rename','project','publish','pair_code','pair_decide','revoke','forget','still','complete'])expect(rust,action).toContain(`"${action}" =>`);for(const code of ['expired','restarted'])expect(rust).toContain(`fail("${code}")`);
+ for(const action of ['rename','project','publish','pair_code','pair_decide','revoke','forget','still','complete'])expect(rust,action).toMatch(new RegExp(`"${action}"( \\| "\\w+")* =>`));for(const code of ['expired','restarted'])expect(rust).toContain(`fail("${code}")`);
 });
 test('opens this PC, shares the project, and lets one machine in only as chosen',async({page})=>{
  await ready(page);await show(page);await page.locator('#machines-on').click();await expect(page.locator('.machines dl')).toContainText('me@example.com');expect(await asked(page,'host_on')).toHaveLength(0);
@@ -148,4 +149,59 @@ test('an update closes the sharing after the user agrees and before the installe
  await page.locator('#update-install').click();await page.locator('#close-cancel').click();await expect.poll(update).toContain('discard');expect(await offs()).toBe(0);expect(await update()).not.toContain('install');
  await page.locator('#update-install').click();await page.locator('#close-save').click();await expect.poll(update).toContain('install');
  const log=await page.evaluate(()=>(window as any).calls.map((x:any)=>x.c==='updates'?x.a.action:x.c==='machines'?x.a.given.action:x.c));expect(log.indexOf('host_off')).toBeGreaterThan(-1);expect(log.indexOf('host_off')).toBeLessThan(log.lastIndexOf('install'));
+});
+
+const LINK={enabled:false,state:'off',disclosure:'When you turn this on, public relay servers can see your internet address.',relays:[]};
+test('the link needs one click after saying who can see what, and its code is copied whole',async({page})=>{
+ await ready(page,{link:LINK});await page.context().grantPermissions(['clipboard-read','clipboard-write']);await show(page);await page.locator('#machines-on').click();const d=page.locator('#machines-dialog');await expect(d).toContainText('public relay servers can see your internet address');
+ expect(await asked(page,'link_on')).toEqual([]);expect(await asked(page,'network')).toEqual([]);await page.locator('#machines-link-yes').click();await expect.poll(()=>asked(page,'link_on')).toHaveLength(1);await expect(d).toContainText('Nothing of this PC is shared');
+ await page.locator('#machines-share').check();await page.locator('#machines-code-new').click();await expect(d.locator('output')).toContainText('txlink1:');expect(await asked(page,'pair_code')).toEqual([]);await page.locator('#machines-copy').click();
+ expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe('txlink1:'+'abcdEFGH'.repeat(40));
+ await expect(d.getByRole('img',{name:'Code to scan with TX on your phone'})).toBeHidden();await d.getByText('TX on a phone (test version)').click();
+ await expect(d.getByRole('img',{name:'Code to scan with TX on your phone'})).toBeVisible();const picture=await d.locator('.machines-qr').boundingBox();expect(picture!.width).toBeGreaterThan(250);expect(Math.abs(picture!.width-picture!.height)).toBeLessThan(2);if(process.env.QR_SHOT)await d.locator('.machines-qr').screenshot({path:process.env.QR_SHOT});
+ await page.evaluate(()=>document.body.setAttribute('data-recording',''));await expect(d.locator('.machines-qr svg')).toBeHidden();await page.evaluate(()=>document.body.removeAttribute('data-recording'));
+await page.setViewportSize({width:360,height:640});expect(await d.evaluate(e=>e.scrollWidth-e.clientWidth)).toBeLessThanOrEqual(1);
+});
+test('a pasted code connects without an address, and both PCs still compare six digits',async({page})=>{
+ await ready(page,{link:LINK});await show(page);await page.locator('#machines-join').click();const d=page.locator('#machines-dialog');await expect(d).toContainText('public relay servers');await page.locator('#machines-code-in').fill(' txlink1:abc\nDEF ');await page.locator('#machines-connect').click();
+ await expect(d).toContainText('402 917');expect((await asked(page,'link_pair'))[0].code).toBe('txlink1:abcDEF');expect(await asked(page,'link_on')).toHaveLength(1);expect(await asked(page,'pair_request')).toEqual([]);
+});
+test('the own network stays a choice, and a linked PC is connected again with a click',async({page})=>{
+ await ready(page,{link:LINK,paired:true});await page.evaluate(()=>{(window as any).m.peers[0].road='link';});await show(page);await expect(page.locator('#link-again-pc')).toBeVisible({timeout:8000});await page.locator('#machines-on').click();await page.locator('#machines-own-network').click();await expect(page.locator('.machines dl')).toContainText('me@example.com');
+ await page.locator('.machines-back').first().click();await page.locator('#link-again-pc').click();await expect.poll(()=>asked(page,'link_on')).toHaveLength(1);await expect(page.locator('#link-again-pc')).toHaveCount(0);
+});
+
+test('Stop sends once with a receipt, keeps the AI open, and is hidden for view-only access',async({page})=>{
+ await ready(page,{paired:true,snap:{s1:{status:'working',screen:1,text:'Working'},s2:{status:'waiting',screen:4,text:'Question'}}});
+ await expect(page.locator('#ai-list .ai-far')).toHaveCount(2,{timeout:9000});await page.locator('#ai-list .ai-far').last().click();
+ await expect(page.locator('#far-stop')).toBeVisible();await page.locator('#far-stop').click();
+ await expect(page.locator('.far-note')).toHaveText('Sent to Big PC.');
+ const sent=await asked(page,'stop');expect(sent).toHaveLength(1);expect(sent[0]).toMatchObject({peer_id:'pc',session_id:'s1'});expect(sent[0].request_id).toMatch(/^3000001:/);
+ expect(await calls(page,'terminal_close')).toHaveLength(0);
+ await page.evaluate(()=>{const m=(window as any).m;m.far.projects[0].permission='view';});
+ await expect(page.locator('#far-stop')).toBeHidden();
+});
+
+test('host Stop rechecks permission and working state and sends Escape without closing the terminal',async({page})=>{
+ await ready(page);await set(page,{on:true,projects:[{id:'L1',name:'fixture',shared:true,remember:false}]});await page.evaluate(()=>(window as any).listeners['machines-changed']({payload:{reason:'sharing'}}));await page.keyboard.press('F10');await expect(page.locator('.pane-status')).toHaveText(['Ready']);
+ await expect.poll(async()=>(await asked(page,'publish')).at(-1)?.ais?.length).toBe(1);
+ const id=(await asked(page,'publish')).at(-1).ais[0].terminal_id;
+ const input=(token:string)=>page.evaluate(([token,terminal_id])=>(window as any).listeners['machines-input']({payload:{token,kind:'stop',project_id:'L1',terminal_id,expires_in:40}}),[token,id] as any);
+ const done=()=>page.evaluate(()=>(window as any).m.done.map((d:any)=>[d.token,d.state]));
+ await input('idle');await expect.poll(done).toEqual([['idle','refused']]);
+ await say(page,0,'esc to interrupt');await expect(page.locator('.pane-status')).toHaveText('Working');
+ await set(page,{may:false});await input('denied');await expect.poll(done).toEqual([['idle','refused'],['denied','refused']]);
+ const before=(await calls(page,'terminal_write')).length;
+ await set(page,{may:true});await input('go');await expect.poll(done).toEqual([['idle','refused'],['denied','refused'],['go','sent']]);
+ expect((await calls(page,'terminal_write')).slice(before)).toEqual([expect.objectContaining({id,data:'\x1b'})]);
+ expect(await calls(page,'terminal_close')).toHaveLength(0);
+ await say(page,0,'\x1b]0;'+ '界'.repeat(90)+'\x07');
+ await expect.poll(async()=>(await asked(page,'publish')).at(-1)?.ais?.[0]?.title).toBe('界'.repeat(80));
+});
+test('uncertain Stop retry keeps its request ID and never retries by itself',async({page})=>{
+ await ready(page,{paired:true,reply:{state:'uncertain',why:'Connection ended.'},snap:{s1:{status:'working',screen:1,text:'Working'},s2:{status:'waiting',screen:4,text:'Question'}}});
+ await expect(page.locator('#ai-list .ai-far')).toHaveCount(2,{timeout:9000});await page.locator('#ai-list .ai-far').last().click();await page.locator('#far-stop').click();
+ await expect(page.locator('.machines-sure')).toContainText('Nobody knows');await page.waitForTimeout(1600);expect(await asked(page,'stop')).toHaveLength(1);
+ await set(page,{reply:{state:'sent'}});await page.locator('#far-again').click();await expect(page.locator('.far-note')).toHaveText('Sent to Big PC.');
+ const requests=await asked(page,'stop');expect(requests).toHaveLength(2);expect(requests[1]).toEqual(requests[0]);
 });

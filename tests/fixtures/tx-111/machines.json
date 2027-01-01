@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "machine": {"id": "pc-111", "name": "Office PC"},
+  "projects": [{"id": "p1", "name": "shop", "path": "C:\\shop", "remember": true}],
+  "inbound": [],
+  "peers": [{"id": "laptop", "name": "Laptop", "address": "100.64.0.2", "network": "net-111", "owner": "owner-111", "sealed": []}]
+}

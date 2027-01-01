@@ -1,0 +1,46 @@
+{
+  "source": "Native Claude real no-tool probe; identities and paths replaced, public synthetic text only",
+  "events": [
+    {
+      "hook_event_name": "UserPromptSubmit",
+      "session_id": "01a2bb0d-425b-7ef2-91ad-1889f85deec8",
+      "prompt_id": "fixture-native-prompt",
+      "prompt": "Reply exactly: TX_HOOK_OK. Do not use tools.",
+      "background_tasks": [],
+      "session_crons": [],
+      "stop_hook_active": null
+    },
+    {
+      "hook_event_name": "Stop",
+      "session_id": "01a2bb0d-425b-7ef2-91ad-1889f85deec8",
+      "prompt_id": "fixture-native-prompt",
+      "prompt": null,
+      "background_tasks": [],
+      "session_crons": [],
+      "stop_hook_active": false
+    }
+  ],
+  "records": [
+    {
+      "type": "user",
+      "uuid": "fixture-native-user",
+      "promptId": "fixture-native-prompt",
+      "timestamp": "2026-12-31T00:00:00Z",
+      "message": {
+        "content": "Reply exactly: TX_HOOK_OK. Do not use tools."
+      }
+    },
+    {
+      "type": "assistant",
+      "message": {
+        "stop_reason": "end_turn",
+        "content": [
+          {
+            "type": "text",
+            "text": "TX_HOOK_OK"
+          }
+        ]
+      }
+    }
+  ]
+}

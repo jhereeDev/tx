@@ -1,0 +1,137 @@
+{
+  "version": 1,
+  "sequence": 1,
+  "project": "fixture-project",
+  "policy": {
+    "mode": "automatic",
+    "proposalId": "policy-1",
+    "approvedAt": 1798675200,
+    "accounts": [
+      {
+        "id": "builder-1",
+        "name": "Builder",
+        "provider": "codex",
+        "role": "builder",
+        "configurationRevision": "config-1"
+      },
+      {
+        "id": "challenger-1",
+        "name": "Challenger",
+        "provider": "claude",
+        "role": "challenger",
+        "configurationRevision": "config-2"
+      }
+    ],
+    "command": "node --test {test}",
+    "check": "node --test",
+    "maxAttempts": 3,
+    "maxRepairRounds": 3,
+    "maxSeconds": 1800,
+    "maxTasksPerDay": 10,
+    "day": "2026-12-31",
+    "used": 1,
+    "reserved": 1
+  },
+  "proposal": null,
+  "capabilities": [
+    {
+      "sessionId": 101,
+      "accountId": "builder-1",
+      "provider": "codex",
+      "runtime": "native",
+      "mode": "automatic",
+      "reason": {
+        "code": "automatic",
+        "text": "TX can tell when this AI has finished."
+      },
+      "evidence": "fixture/task_complete"
+    }
+  ],
+  "tasks": [
+    {
+      "id": "task-1",
+      "sessionId": 101,
+      "accountId": "builder-1",
+      "builder": "Builder",
+      "provider": "codex",
+      "runtime": "native",
+      "conversationId": "conversation-1",
+      "turnId": "turn-1",
+      "revision": "revision-1",
+      "beforeRevision": null,
+      "stopGeneration": 0,
+      "state": "inconclusive",
+      "reason": {
+        "code": "inconclusive",
+        "text": "TX could not confirm a problem with a test."
+      },
+      "at": 1798675200,
+      "updated": 1798675210,
+      "request": {
+        "text": "Show the greeting after reload.",
+        "sourceId": "message-1",
+        "at": 1798675200,
+        "origin": "user",
+        "complete": true
+      },
+      "corrections": [],
+      "capture": {
+        "complete": true,
+        "missing": [],
+        "source": "transcript",
+        "finished": true,
+        "finishEvidence": "task_complete:turn-1",
+        "baseline": "missing",
+        "scope": "task"
+      },
+      "capability": {
+        "sessionId": 101,
+        "accountId": "builder-1",
+        "provider": "codex",
+        "runtime": "native",
+        "mode": "automatic",
+        "reason": {
+          "code": "automatic",
+          "text": "TX can tell when this AI has finished."
+        },
+        "evidence": "fixture/task_complete"
+      },
+      "claims": {
+        "text": "Greeting persists after reload.",
+        "sourceId": "answer-1",
+        "verified": false
+      },
+      "attemptedBehaviours": [
+        {
+          "phase": "blind",
+          "text": "Reload after saving.",
+          "evidenceRunIds": []
+        }
+      ],
+      "proofIds": [],
+      "budget": {
+        "attempts": 1,
+        "repairs": 0,
+        "startedAt": 1798675200,
+        "deadlineAt": 1798676100
+      },
+      "mixedChanges": false,
+      "taskRevision": 1,
+      "headline": "inconclusive",
+      "parentTaskId": null,
+      "assignment": null,
+      "claimedFiles": [],
+      "batchTaskIds": [],
+      "batchTurns": []
+    }
+  ],
+  "running": false,
+  "events": [
+    {
+      "sequence": 1,
+      "kind": "state",
+      "taskId": "task-1",
+      "at": 1798675210
+    }
+  ]
+}

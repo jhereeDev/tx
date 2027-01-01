@@ -1,0 +1,154 @@
+{
+  "version": 1,
+  "sequence": 1,
+  "project": "fixture-project",
+  "policy": {
+    "mode": "automatic",
+    "proposalId": "policy-1",
+    "approvedAt": 1798675200,
+    "accounts": [
+      {
+        "id": "builder-1",
+        "name": "Builder",
+        "provider": "codex",
+        "role": "builder",
+        "configurationRevision": "config-1"
+      },
+      {
+        "id": "challenger-1",
+        "name": "Challenger",
+        "provider": "claude",
+        "role": "challenger",
+        "configurationRevision": "config-2"
+      }
+    ],
+    "command": "node --test {test}",
+    "check": "node --test",
+    "maxAttempts": 3,
+    "maxRepairRounds": 3,
+    "maxSeconds": 1800,
+    "maxTasksPerDay": 10,
+    "day": "2026-12-31",
+    "used": 1,
+    "reserved": 1,
+    "appliesTo": "projectAndTxCopies",
+    "reasons": [
+      "Checks this project and its TX copies using the same accounts, commands and shared limits."
+    ]
+  },
+  "proposal": null,
+  "capabilities": [
+    {
+      "sessionId": 101,
+      "accountId": "builder-1",
+      "provider": "codex",
+      "runtime": "native",
+      "mode": "automatic",
+      "reason": {
+        "code": "automatic",
+        "text": "TX can tell when this AI has finished."
+      },
+      "evidence": "fixture/task_complete"
+    }
+  ],
+  "tasks": [
+    {
+      "id": "import-greeting",
+      "sessionId": 101,
+      "accountId": "builder-1",
+      "builder": "Builder",
+      "provider": "codex",
+      "runtime": "native",
+      "conversationId": "conversation-1",
+      "turnId": "turn-1",
+      "revision": "revision-1",
+      "beforeRevision": null,
+      "stopGeneration": 0,
+      "state": "prepared",
+      "reason": {
+        "code": "",
+        "text": ""
+      },
+      "at": 1798675200,
+      "updated": 1798675210,
+      "request": {
+        "text": "Show the greeting after reload.",
+        "sourceId": "message-1",
+        "at": 1798675200,
+        "origin": "user",
+        "complete": true
+      },
+      "corrections": [],
+      "capture": {
+        "complete": true,
+        "missing": [],
+        "source": "importAction",
+        "finished": true,
+        "finishEvidence": "task_complete:turn-1",
+        "baseline": "missing",
+        "scope": "task",
+        "importReceiptId": "receipt-1",
+        "importProofs": [
+          {
+            "id": "copy-proof-1",
+            "scopeRoot": "/fixture/copies/greeting"
+          }
+        ],
+        "repairAvailable": false
+      },
+      "capability": {
+        "sessionId": 101,
+        "accountId": "builder-1",
+        "provider": "codex",
+        "runtime": "native",
+        "mode": "automatic",
+        "reason": {
+          "code": "importReady",
+          "text": "TX can test the work you brought into this project."
+        },
+        "evidence": "fixture/task_complete"
+      },
+      "claims": {
+        "text": "Greeting persists after reload.",
+        "sourceId": "answer-1",
+        "verified": false
+      },
+      "attemptedBehaviours": [
+        {
+          "phase": "blind",
+          "text": "Reload after saving.",
+          "evidenceRunIds": []
+        }
+      ],
+      "proofIds": [],
+      "budget": {
+        "attempts": 0,
+        "repairs": 0,
+        "startedAt": null,
+        "deadlineAt": null
+      },
+      "mixedChanges": false,
+      "taskRevision": 1,
+      "headline": "ready",
+      "parentTaskId": null,
+      "assignment": null,
+      "claimedFiles": [],
+      "batchTaskIds": [],
+      "batchTurns": [],
+      "copyName": null,
+      "scopeRoot": "/fixture/project",
+      "importedFromTaskIds": [
+        "task-1"
+      ]
+    }
+  ],
+  "running": false,
+  "events": [
+    {
+      "sequence": 1,
+      "kind": "state",
+      "taskId": "task-1",
+      "at": 1798675210
+    }
+  ]
+}

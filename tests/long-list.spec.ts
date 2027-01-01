@@ -18,6 +18,6 @@ test('closing a project ends its long list',async({page})=>{
  await page.locator('#changes-tab').click();await expect(page.locator('#file-list .more-rows')).toBeVisible();
  await page.evaluate(()=>{(window as any).late=document.querySelector('#file-list .more-rows');});
  await page.keyboard.press('Control+Shift+P');await page.keyboard.type('Close project');await page.keyboard.press('Enter');
- await expect(page.locator('#file-list')).toHaveText('No folder open.');
+ await expect(page.locator('#file-list')).toHaveText('No project open.');
  await page.evaluate(()=>(window as any).late.click());await expect(page.locator('#file-list .change-row')).toHaveCount(0);
 });

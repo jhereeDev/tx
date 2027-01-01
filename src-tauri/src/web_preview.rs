@@ -106,6 +106,41 @@ fn words(node: &Value, out: &mut String) {
     if node["nodeType"] == 3 { out.push(' '); out.push_str(node["nodeValue"].as_str().unwrap_or("")); }
     for child in node["children"].as_array().into_iter().flatten() { words(child, out); }
 }
+fn attr(node: &Value, name: &str) -> Option<String> {
+    let list: Vec<&str> = node["attributes"].as_array().into_iter().flatten().map(|v| v.as_str().unwrap_or("")).collect();
+    list.chunks_exact(2).find(|pair| pair[0] == name).map(|pair| line(pair[1], 160)).filter(|text| !text.is_empty())
+}
+fn quoted_attr(text: &str) -> String { text.replace('\\', "\\\\").replace('"', "\\\"") }
+/// A selector built only from attributes the engine already read. Never a field value.
+fn selector(node: &Value) -> String {
+    let tag = line(&node["nodeName"].as_str().unwrap_or("element").to_lowercase(), 40);
+    if let Some(id) = attr(node, "id") {
+        let safe = !id.starts_with(|c: char| c.is_ascii_digit()) && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+        return if safe { format!("#{id}") } else { format!("[id=\"{}\"]", quoted_attr(&id)) };
+    }
+    if let Some(test) = attr(node, "data-testid") { return format!("[data-testid=\"{}\"]", quoted_attr(&test)); }
+    tag
+}
+fn role_of(node: &Value) -> String {
+    if let Some(role) = attr(node, "role") { return line(&role, 40); }
+    match node["nodeName"].as_str().unwrap_or("").to_ascii_lowercase().as_str() {
+        "button" => "button".into(),
+        "a" => "link".into(),
+        "img" => "img".into(),
+        "nav" => "navigation".into(),
+        "main" => "main".into(),
+        "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => "heading".into(),
+        "textarea" => "textbox".into(),
+        "select" => "combobox".into(),
+        "input" => match attr(node, "type").unwrap_or_default().as_str() {
+            "checkbox" => "checkbox".into(),
+            "radio" => "radio".into(),
+            "submit" | "button" | "reset" => "button".into(),
+            _ => "textbox".into(),
+        },
+        _ => String::new(),
+    }
+}
 /// What helps an AI find the element in the code. Never the value of a field.
 fn describe(node: &Value) -> Value {
     let list: Vec<&str> = node["attributes"].as_array().into_iter().flatten().map(|v| v.as_str().unwrap_or("")).collect();
@@ -113,7 +148,16 @@ fn describe(node: &Value) -> Value {
     for pair in list.chunks_exact(2).filter(|p| ["id", "class", "name", "type", "role", "aria-label", "alt", "placeholder", "data-testid"].contains(&p[0])) { tag += &format!(" {}=\"{}\"", pair[0], line(pair[1], 160).replace('"', "'")); }
     let mut text = String::new();
     words(node, &mut text);
-    json!({"tag": tag + ">", "text": line(&text, 200)})
+    json!({"tag": tag + ">", "text": line(&text, 200), "role": role_of(node), "selector": selector(node)})
+}
+/// Where the part sits on the visible page, in CSS pixels.
+fn place_of(quad: &Value) -> Option<Value> {
+    let points: Vec<f64> = quad.as_array()?.iter().filter_map(Value::as_f64).collect();
+    if points.len() != 8 { return None; }
+    let edge = |start: usize| { let all = [points[start], points[start + 2], points[start + 4], points[start + 6]]; (all.iter().copied().fold(f64::MAX, f64::min), all.iter().copied().fold(f64::MIN, f64::max)) };
+    let ((left, right), (top, bottom)) = (edge(0), edge(1));
+    if right - left < 1.0 || bottom - top < 1.0 { return None; }
+    Some(json!({"x": left.round(), "y": top.round(), "width": (right - left).round(), "height": (bottom - top).round()}))
 }
 /// The document that is shown now: its load and its address.
 fn document(view: &Webview) -> Result<(String, String), String> {
@@ -127,6 +171,7 @@ fn same(view: &Webview, look: impl FnOnce() -> Result<Value, String>) -> Result<
     let mut found = look()?;
     if document(view)? != before { return Err("The page changed at that moment. Try again.".into()); }
     found["url"] = json!(line(&before.1, 500));
+    found["load"] = json!(before.0);
     Ok(found)
 }
 fn picture(view: &Webview, clip: Option<Value>) -> Result<Value, String> {
@@ -177,7 +222,9 @@ fn pick(app: &tauri::AppHandle, number: u64, own: u64) -> Result<Value, String> 
         same(view, || {
         let id = json!({"backendNodeId": node});
         let mut found = describe(&ask(view, "DOM.describeNode", json!({"backendNodeId": node, "depth": 12}))?["node"]);
-        let area = ask(view, "DOM.getBoxModel", id).ok().and_then(|b| ask(view, "Page.getLayoutMetrics", json!({})).ok().and_then(|m| clip(&b["model"]["border"], &m["cssVisualViewport"])));
+        let model = ask(view, "DOM.getBoxModel", id).ok();
+        if let Some(place) = model.as_ref().and_then(|b| place_of(&b["model"]["border"])) { found["box"] = place; }
+        let area = model.and_then(|b| ask(view, "Page.getLayoutMetrics", json!({})).ok().and_then(|m| clip(&b["model"]["border"], &m["cssVisualViewport"])));
         if let Some(area) = area { found["image"] = picture(view, Some(area))?; }
         Ok(found)
         })
@@ -237,6 +284,7 @@ pub async fn site_preview(given: Value, app: tauri::AppHandle, window: Webview) 
                 Ok(Value::Null)
             }
             "reload" => { view()?.reload().map_err(failed)?; Ok(Value::Null) }
+            "document" => { let view = view()?; let (load, url) = document(&view)?; Ok(json!({"load": load, "url": line(&url, 500)})) }
             "picture" => { let view = view()?; same(&view, || Ok(json!({"image": picture(&view, None)?}))) }
             "pick" => pick(&app, number, given["pick"].as_u64().ok_or("Invalid pick.")?),
             "stop" => {
@@ -341,13 +389,32 @@ mod tests {
         let node = json!({"nodeName": "FORM", "nodeType": 1, "attributes": ["class", "pay\u{1b}[31m \"x\"", "value", "secret", "onclick", "x()", "id", "a\nb"], "children": [
             {"nodeType": 3, "nodeValue": " Pay\n now\u{202e} "}, {"nodeName": "INPUT", "nodeType": 1, "attributes": ["value", "4111"]},
             {"nodeName": "SCRIPT", "nodeType": 1, "children": [{"nodeType": 3, "nodeValue": "steal()"}]}, {"nodeName": "TEXTAREA", "nodeType": 1, "children": [{"nodeType": 3, "nodeValue": "private"}]}]});
-        assert_eq!(describe(&node), json!({"tag": "<form class=\"pay[31m 'x'\" id=\"a b\">", "text": "Pay now"}));
+        assert_eq!(describe(&node), json!({"tag": "<form class=\"pay[31m 'x'\" id=\"a b\">", "text": "Pay now", "role": "", "selector": "[id=\"a b\"]"}));
         assert_eq!(line(&"x".repeat(50), 10), "x".repeat(10) + "…");
+    }
+    #[test]
+    fn a_comment_names_the_part_without_a_field_value() {
+        let node = json!({"nodeName": "BUTTON", "nodeType": 1, "attributes": ["id", "buy", "role", "button", "value", "secret"], "children": [
+            {"nodeType": 3, "nodeValue": "Buy now"}]});
+        let seen = describe(&node);
+        assert_eq!(seen["role"], "button");
+        assert_eq!(seen["selector"], "#buy");
+        assert_eq!(seen["text"], "Buy now");
+        assert!(!seen.to_string().contains("secret"));
+        let spaced = json!({"nodeName": "DIV", "nodeType": 1, "attributes": ["id", "a b"], "children": []});
+        assert_eq!(describe(&spaced)["selector"], "[id=\"a b\"]");
+    }
+    #[test]
+    fn the_preview_page_gets_no_app_rights() {
+        let caps: Value = serde_json::from_str(include_str!("../capabilities/main.json")).unwrap();
+        assert_eq!(caps["webviews"], json!(["main"]));
+        assert!(!caps.to_string().contains("site-preview"));
     }
     #[test]
     fn an_element_is_cut_out_inside_the_visible_page() {
         let view = json!({"clientWidth": 300, "clientHeight": 200, "pageX": 0, "pageY": 1000});
         assert_eq!(clip(&json!([5, 50, 100, 50, 100, 190, 5, 190]), &view), Some(json!({"x": 0.0, "y": 1038.0, "width": 112.0, "height": 162.0, "scale": 1})));
         assert_eq!(clip(&json!([5, 500, 9, 500, 9, 600, 5, 600]), &view), None);
+        assert_eq!(place_of(&json!([5, 50, 100, 50, 100, 190, 5, 190])), Some(json!({"x": 5.0, "y": 50.0, "width": 95.0, "height": 140.0})));
     }
 }

@@ -22,6 +22,7 @@ pub fn fail(code: &str) -> Error {
         message: match code {
             "host_busy" => "Another TX window owns Machines. Use that window.",
             "network_changed" => "Check your personal Tailscale network again.",
+            "link_key_damaged" => "TX cannot read this PC's Link key. Close TX, restore its link-key file from a backup or move the damaged file aside, then pair again.",
             "storage" => "TX could not safely read or save machine permissions.",
             "unsupported" => "This action is not available in this slice.",
             "unreachable" => "The other machine could not be reached.",
@@ -44,6 +45,11 @@ pub fn envelope(result: Result<Value>) -> Value {
         Ok(value) => json!({"ok":true,"value":value}),
         Err(error) => json!({"ok":false,"error":error}),
     }
+}
+/// The actual pair-request IPC payload. Kept callable so UI contract fixtures exercise this serializer.
+pub fn pairing_response(ticket: &str, host: &Value, digits: &str) -> Value {
+    let result = json!({"ticket":ticket,"host":host,"digits":digits});
+    result
 }
 pub(crate) fn random() -> Result<String> {
     let mut b = [0u8; 32];
@@ -96,6 +102,8 @@ struct Project {
 }
 #[derive(Clone, Serialize, Deserialize)]
 struct Inbound {
+    #[serde(default)]
+    link_endpoint: Option<String>,
     network: String,
     owner: String,
     peer_id: String,
@@ -132,6 +140,9 @@ struct Saved {
     peers: Vec<Peer>,
 }
 struct Pair {
+    link_endpoint: Option<String>,
+    network: String,
+    owner: String,
     machine: Value,
     key_hash: String,
     born: Duration,
@@ -164,7 +175,8 @@ struct Inner {
     on: bool,
     network: Option<crate::remote_access::Network>,
     shared: Vec<String>,
-    code: Option<(String, Duration, u8)>,
+    code: Option<(String, Duration, u8, bool)>,
+    link_address: Option<String>,
     pairs: HashMap<String, Pair>,
     attempts: HashMap<String, Attempt>,
     keys: HashMap<String, String>,
@@ -202,6 +214,7 @@ impl Clock for SystemClock {
 }
 /// Injectable conversation reader; the coordinator checks grants before and after this call.
 pub type ChatReader = dyn Fn(&str, u64, &str) -> Option<Value> + Send + Sync;
+pub type RichReader = dyn Fn(&str, u64, &Value, bool) -> Option<Value> + Send + Sync;
 pub type Emit = dyn Fn(&str, Value) + Send + Sync;
 pub struct Coordinator {
     inner: Mutex<Inner>,
@@ -210,6 +223,7 @@ pub struct Coordinator {
     clock: Arc<dyn Clock>,
     boot: String,
     chat: Arc<ChatReader>,
+    rich: Arc<RichReader>,
     emit: Arc<Emit>,
 }
 struct Locked<'a> {
@@ -242,6 +256,9 @@ impl Coordinator {
         emit: Arc<Emit>,
         chat: Arc<ChatReader>,
     ) -> Result<Arc<Self>> {
+        Self::with_rich(store,clock,emit,chat,Arc::new(|_,_,_,_|None))
+    }
+    pub fn with_rich(store:Arc<dyn Storage>,clock:Arc<dyn Clock>,emit:Arc<Emit>,chat:Arc<ChatReader>,rich:Arc<RichReader>)->Result<Arc<Self>> {
         let disk = store.transaction()?;
         let saved: Saved = match disk.load()? {
             Some(v) => serde_json::from_value(v).map_err(|_| fail("storage"))?,
@@ -278,6 +295,7 @@ impl Coordinator {
             clock,
             boot: random()?,
             chat,
+            rich,
             host_lease: Mutex::new(None),
             emit,
             inner: Mutex::new(Inner {
@@ -286,6 +304,7 @@ impl Coordinator {
                 network: None,
                 shared: vec![],
                 code: None,
+                link_address: None,
                 pairs: HashMap::new(),
                 attempts: HashMap::new(),
                 keys,
@@ -432,6 +451,8 @@ impl Coordinator {
     pub fn stop(&self) {
         if let Ok(mut s) = self.lock() {
             s.on = false;
+            s.link_address = None;
+            s.network = None;
             s.attempts.clear();
             s.code = None;
             s.pairs.clear();
@@ -441,6 +462,48 @@ impl Coordinator {
             self.cancel(&mut s, "shutdown");
         }
         self.changed("shutdown");
+    }
+    pub fn enable_link(&self, address: &str) -> Result<Value> {
+        self.enable_link_guarded(address,||true)
+    }
+    pub fn enable_link_guarded(&self,address:&str,wanted:impl Fn()->bool)->Result<Value>{
+        if !wanted(){return Err(fail("expired"));}
+        self.claim_host("TX")?;
+        let mut s=self.lock()?;
+        // The window's cancellation generation is checked under the same lock as Off.
+        if !wanted(){return Err(fail("expired"));}
+        s.link_address=Some(address.into());s.on=true;
+        drop(s);self.changed("link");self.view()
+    }
+    pub fn disable_link(&self) -> Result<Value> {
+        let mut s=self.lock()?;
+        s.link_address=None;
+        s.on=s.network.is_some();
+        s.code=None; s.pairs.clear(); s.attempts.retain(|_,a|a.network!="tx-link-v1");
+        self.cancel(&mut s,"link_off");
+        drop(s); self.changed("link"); self.view()
+    }
+    pub fn link_enabled(&self) -> bool {self.lock().is_ok_and(|s|s.on && s.link_address.is_some())}
+    pub fn receive_link(&self, v: &Value, key: &str, endpoint: &str) -> Result<Value> {
+        self.receive_via(v,key,Some(endpoint))
+    }
+    pub fn uses_link(&self, v:&Value) -> Result<bool> {
+        let s=self.lock()?;
+        if let Some(ticket)=v["ticket"].as_str(){return Ok(s.attempts.get(ticket).is_some_and(|a|a.network=="tx-link-v1"));}
+        Ok(s.saved.peers.iter().any(|p|v["peer_id"]==p.id && p.network=="tx-link-v1"))
+    }
+    pub fn link_pairing_allowed(&self, endpoint:&str) -> bool {
+        self.lock().is_ok_and(|s| {
+            let now=self.clock.now();
+            s.on && s.link_address.is_some() && (
+                s.code.as_ref().is_some_and(|(_,born,tries,link)| *link && *tries<5 && now.saturating_sub(*born)<Duration::from_secs(120))
+                // A submitted code is consumed. Only its bound endpoint can continue polling.
+                || s.pairs.values().any(|p| p.link_endpoint.as_deref()==Some(endpoint)
+                    && now.saturating_sub(p.born)<Duration::from_secs(120)))
+        })
+    }
+    pub fn link_peer_allowed(&self, endpoint:&str) -> bool {
+        self.lock().is_ok_and(|s|s.on && s.link_address.is_some() && s.saved.inbound.iter().any(|p|p.link_endpoint.as_deref()==Some(endpoint)))
     }
     pub fn network(&self) -> Result<crate::remote_access::Network> {
         let s = self.lock()?;
@@ -466,7 +529,7 @@ impl Coordinator {
     }
     pub fn view(&self) -> Result<Value> {
         let s = self.lock()?;
-        let peers:Vec<Value>=s.saved.peers.iter().map(|p| json!({"id":p.id,"name":p.name,"address":p.address,"state":s.peer_states.get(&p.id).map(String::as_str).unwrap_or(if s.keys.contains_key(&p.id) {"paired"} else {"unreachable"}),"persistent":cfg!(windows)})).collect();
+        let peers:Vec<Value>=s.saved.peers.iter().map(|p| json!({"id":p.id,"name":p.name,"address":p.address,"state":s.peer_states.get(&p.id).map(String::as_str).unwrap_or(if s.keys.contains_key(&p.id) {"paired"} else {"unreachable"}),"persistent":cfg!(windows),"road":if p.network=="tx-link-v1"{"link"}else{"ownNetwork"}})).collect();
         let projects:Vec<Value>=s.saved.projects.iter().map(|p|json!({"id":p.id,"name":p.name,"shared":s.shared.contains(&p.id),"remember":p.remember})).collect();
         let grants: Vec<Value> = s
             .saved
@@ -476,7 +539,7 @@ impl Coordinator {
             .collect();
         let requests:Vec<Value>=s.pairs.iter().filter(|(_,p)|p.answer.is_none() && self.clock.now().saturating_sub(p.born).as_secs()<120).map(|(t,p)|json!({"ticket":t,"machine":p.machine,"digits":confirmation(t,s.saved.machine["id"].as_str().unwrap_or(""),p.machine["id"].as_str().unwrap_or(""),&p.key_hash),"expires_in":120-self.clock.now().saturating_sub(p.born).as_secs()})).collect();
         Ok(
-            json!({"machine":s.saved.machine,"current_project_id":s.current,"on":s.on,"address":s.network.as_ref().map(|n|format!("http://{}:47832",n.host)),"network_id":s.network.as_ref().map(|n|&n.id),"projects":projects,"peers":peers,"requests":requests,"grants":grants,"capabilities":{"start":false},"transport":if s.on {"Private Tailscale forwarding enabled."} else {"Sharing is off."}}),
+            json!({"machine":s.saved.machine,"current_project_id":s.current,"on":s.on,"address":s.network.as_ref().map(|n|format!("http://{}:47832",n.host)),"network_id":s.network.as_ref().map(|n|&n.id),"projects":projects,"peers":peers,"requests":requests,"grants":grants,"capabilities":{"start":false,"rich":true},"link":{"enabled":s.link_address.is_some(),"state":if s.link_address.is_some(){"ready"}else{"off"},"address":s.link_address},"transport":if s.link_address.is_some(){"TX Link enabled."}else if s.on {"Private Tailscale forwarding enabled."} else {"Sharing is off."}}),
         )
     }
     /// Local IPC only. main.rs validates the owning workspace before project/publish.
@@ -556,6 +619,7 @@ impl Coordinator {
                         .ok_or_else(|| fail("invalid_request"))?;
                     let label = name(ai, "name")?;
                     let provider = name(ai, "provider")?;
+                    let title:String=ai["title"].as_str().unwrap_or("").chars().filter(|c|!c.is_control()).take(80).collect();
                     if !["claude", "codex", "grok", "gemini", "local"].contains(&provider.as_str())
                     {
                         return Err(fail("invalid_request"));
@@ -584,21 +648,22 @@ impl Coordinator {
                     if next.values().any(|a: &Session| a.terminal == terminal) {
                         return Err(fail("invalid_request"));
                     }
-                    next.insert(id.clone(),Session{terminal,updated:self.clock.now(),value:json!({"id":id,"project_id":project,"name":label,"provider":provider,"status":status,"screen":screen,"request_epoch":self.request_epoch(),"text":raw,"incomplete":ai["incomplete"]==true})});
+                    next.insert(id.clone(),Session{terminal,updated:self.clock.now(),value:json!({"id":id,"project_id":project,"name":label,"title":title,"provider":provider,"status":status,"screen":screen,"request_epoch":self.request_epoch(),"text":raw,"incomplete":ai["incomplete"]==true})});
                 }
                 s.sessions.retain(|_, a| a.value["project_id"] != project);
                 s.sessions.extend(next);
                 return Ok(json!({"on":s.on}));
             }
-            "pair_code" => {
-                if !s.on {
+            "pair_code" | "link_code" => {
+                let link=action=="link_code";
+                if !s.on || (link && s.link_address.is_none()) || (!link && s.network.is_none()) {
                     return Err(fail("denied"));
                 }
                 let code = random()?[..12].to_ascii_uppercase();
-                s.code = Some((hash(&code), self.clock.now(), 0));
+                s.code = Some((hash(&code), self.clock.now(), 0,link));
                 s.pairs.clear();
                 return Ok(
-                    json!({"code":code,"expires_in":120,"address":format!("http://{}:47832",s.network.as_ref().unwrap().host)}),
+                    json!({"code":code,"expires_in":120,"address":if link{s.link_address.clone().unwrap()}else{format!("http://{}:47832",s.network.as_ref().unwrap().host)}}),
                 );
             }
             "pair_decide" => {
@@ -628,16 +693,17 @@ impl Coordinator {
                 let peer_id = text(&p.machine, "id", 128)?;
                 let label = name(&p.machine, "name")?;
                 let key_hash = p.key_hash.clone();
+                let network=p.network.clone();let owner=p.owner.clone();let link_endpoint=p.link_endpoint.clone();
                 if allow {
                     if s.saved.inbound.iter().any(|p| p.peer_id == peer_id) {
                         let mut e = fail("already_paired");
                         e.message = "Remove this machine first, then pair again.".into();
                         return Err(e);
                     }
-                    let net = s.network.clone().ok_or_else(|| fail("network_changed"))?;
                     s.saved.inbound.push(Inbound {
-                        network: net.id,
-                        owner: net.owner,
+                        link_endpoint,
+                        network,
+                        owner,
                         peer_id: peer_id.clone(),
                         name: label,
                         key_hash,
@@ -760,13 +826,14 @@ impl Coordinator {
         })
     }
     /// Called only after native HTTP transport has validated network and headers.
-    pub fn receive(&self, v: &Value, key: &str) -> Result<Value> {
+    pub fn receive(&self, v: &Value, key: &str) -> Result<Value> {self.receive_via(v,key,None)}
+    fn receive_via(&self, v: &Value, key: &str, endpoint:Option<&str>) -> Result<Value> {
         let mut s = self.lock()?;
-        if !s.on {
+        if !s.on || (endpoint.is_some() && s.link_address.is_none()) || (endpoint.is_none() && s.network.is_none()) {
             return Err(fail("denied"));
         }
         match v["action"].as_str().unwrap_or("") {
-            "hello" => return Ok(s.saved.machine.clone()),
+            "hello" if endpoint.is_none() => return Ok(s.saved.machine.clone()),
             "pair_request" => {
                 let machine = v["machine"].clone();
                 text(&machine, "id", 128)?;
@@ -777,7 +844,8 @@ impl Coordinator {
                 let code = text(v, "code", 32)?
                     .replace([' ', '-'], "")
                     .to_ascii_uppercase();
-                let (expected, born, tries) = s.code.as_mut().ok_or_else(|| fail("expired"))?;
+                let (expected, born, tries, link) = s.code.as_mut().ok_or_else(|| fail("expired"))?;
+                if *link != endpoint.is_some(){return Err(fail("denied"));}
                 if self.clock.now().saturating_sub(*born) > Duration::from_secs(120) || *tries >= 5
                 {
                     return Err(fail("expired"));
@@ -788,16 +856,18 @@ impl Coordinator {
                 }
                 s.code = None;
                 let ticket = random()?;
+                let (network,owner)=if endpoint.is_some(){("tx-link-v1".into(),"tx-link".into())}else{let net=s.network.as_ref().ok_or_else(||fail("denied"))?;(net.id.clone(),net.owner.clone())};
                 s.pairs.insert(
                     ticket.clone(),
                     Pair {
+                        network,owner,link_endpoint:endpoint.map(str::to_owned),
                         machine,
                         key_hash: hash(key),
                         born: self.clock.now(),
                         answer: None,
                     },
                 );
-                let result = json!({"ticket":ticket,"host":s.saved.machine,"digits":confirmation(&ticket,s.saved.machine["id"].as_str().unwrap_or(""),s.pairs[&ticket].machine["id"].as_str().unwrap_or(""),&s.pairs[&ticket].key_hash)});
+                let result = pairing_response(&ticket,&s.saved.machine,&confirmation(&ticket,s.saved.machine["id"].as_str().unwrap_or(""),s.pairs[&ticket].machine["id"].as_str().unwrap_or(""),&s.pairs[&ticket].key_hash));
                 drop(s);
                 self.changed("pairing");
                 return Ok(result);
@@ -809,6 +879,7 @@ impl Coordinator {
                     .get(&ticket)
                     .filter(|p| {
                         equal(&p.key_hash, &hash(key))
+                            && p.link_endpoint.as_deref()==endpoint
                             && self.clock.now().saturating_sub(p.born) < Duration::from_secs(120)
                     })
                     .ok_or_else(|| fail("expired"))?;
@@ -824,9 +895,10 @@ impl Coordinator {
             .iter()
             .find(|p| {
                 equal(&p.key_hash, &hash(key))
-                    && s.network
-                        .as_ref()
-                        .is_some_and(|net| p.network == net.id && p.owner == net.owner)
+                    && match endpoint {
+                        Some(id)=>p.network=="tx-link-v1" && p.link_endpoint.as_deref()==Some(id),
+                        None=>p.link_endpoint.is_none() && s.network.as_ref().is_some_and(|net|p.network==net.id && p.owner==net.owner)
+                    }
             })
             .cloned()
             .ok_or_else(|| fail("not_paired"))?;
@@ -856,13 +928,13 @@ impl Coordinator {
                 })
                 .collect();
             return Ok(
-                json!({"machine":s.saved.machine,"request_epoch":self.request_epoch(),"projects":projects,"ais":ais,"capabilities":{"start":false}}),
+                json!({"machine":s.saved.machine,"request_epoch":self.request_epoch(),"projects":projects,"ais":ais,"capabilities":{"start":false,"rich":true}}),
             );
         }
         if v["action"] == "start" {
             return Err(fail("unsupported"));
         }
-        if v["action"] == "prompt" || v["action"] == "answer" {
+        if ["prompt", "answer", "stop"].contains(&v["action"].as_str().unwrap_or("")) {
             self.check_request_epoch(v)?;
         }
         let session = text(v, "session_id", 128)?;
@@ -872,11 +944,34 @@ impl Coordinator {
             .filter(|a| self.clock.now().saturating_sub(a.updated) < Duration::from_secs(5))
             .ok_or_else(|| fail("expired"))?;
         let project = ai.value["project_id"].as_str().unwrap_or("").to_owned();
-        if !allowed(&project, v["action"] != "session" && v["action"] != "chat") {
+        if !allowed(&project, v["action"] != "session" && v["action"] != "chat" && v["action"] != "conversation") {
             return Err(fail("denied"));
         }
         if v["action"] == "session" {
             return Ok(ai.value.clone());
+        }
+        if ["conversation","step","picture"].contains(&v["action"].as_str().unwrap_or("")) {
+            let action=v["action"].as_str().unwrap();
+            if action=="conversation" {v["seen"].as_str().filter(|s|s.len()<=256&&plain(s)).ok_or_else(||fail("invalid_request"))?;}
+            else {text(v,"key",256)?;}
+            if action=="picture" && v["part"].as_u64().is_none_or(|n|n>30){return Err(fail("invalid_request"));}
+            let control=allowed(&project,true);
+            let terminal=ai.terminal;
+            let path=s.saved.projects.iter().find(|p|p.id==project).ok_or_else(||fail("not_shared"))?.path.clone();
+            drop(s);
+            let result=(self.rich)(&path,terminal,v,control);
+            let s=self.lock()?;
+            let authorized=s.on
+                && (if endpoint.is_some(){s.link_address.is_some()}else{s.network.is_some()})
+                && s.sessions.get(&session).is_some_and(|a|a.terminal==terminal&&a.value["project_id"]==project&&self.clock.now().saturating_sub(a.updated)<Duration::from_secs(5))
+                && s.shared.contains(&project)
+                && s.saved.projects.iter().any(|p|p.id==project&&p.path==path)
+                && s.saved.inbound.iter().any(|p|p.peer_id==peer.peer_id&&equal(&p.key_hash,&hash(key))&&match endpoint {Some(id)=>p.network=="tx-link-v1"&&p.link_endpoint.as_deref()==Some(id),None=>p.link_endpoint.is_none()&&s.network.as_ref().is_some_and(|net|p.network==net.id&&p.owner==net.owner)}&&p.grants.iter().any(|g|g.project_id==project&&(!control||g.permission=="control")));
+            if !authorized{return Err(fail("denied"));}
+            let result=result.ok_or_else(||Error{code:"unavailable".into(),message:"This conversation item is not available now.".into()})?;
+            let limit=if action=="step"{64*1024}else{700*1024};
+            if serde_json::to_vec(&result).map_err(|_|fail("internal"))?.len()>=limit{return Err(fail("invalid_request"));}
+            return Ok(result);
         }
         if v["action"] == "chat" {
             let seen = v["seen"]
@@ -917,7 +1012,7 @@ impl Coordinator {
         let status = ai.value["status"].clone();
         let incomplete = ai.value["incomplete"] == true;
         let action = v["action"].as_str().unwrap_or("");
-        if !["prompt", "answer"].contains(&action) {
+        if !["prompt", "answer", "stop"].contains(&action) {
             return Err(fail("invalid_request"));
         }
         let request = text(v, "request_id", 160)?;
@@ -956,6 +1051,12 @@ impl Coordinator {
             }
             event["key"] = k.into();
             event["screen"] = screen;
+        } else if action == "stop" {
+            if status != "working" {
+                let outcome=json!({"state":"refused","why":"This AI is not working now."});
+                s.requests.insert(unique,Pending{peer:peer.peer_id,session,fingerprint,token:event["token"].as_str().unwrap().to_owned(),born:self.clock.now(),screen:None,sender:None,outcome:Some(outcome.clone())});
+                return Ok(outcome);
+            }
         } else {
             let prompt = v["text"]
                 .as_str()
@@ -1006,9 +1107,16 @@ impl Coordinator {
         net: &crate::machines_net::Network,
         send: impl Fn(&str, &str, &Value) -> Result<Value>,
     ) -> Result<Value> {
+        self.client_via(v,&net.identity.id,&net.identity.owner,send)
+    }
+    pub fn client_link(&self,v:&Value,send:impl Fn(&str,&str,&Value)->Result<Value>)->Result<Value>{
+        if !self.link_enabled(){return Err(fail("denied"));}
+        self.client_via(v,"tx-link-v1","tx-link",send)
+    }
+    fn client_via(&self,v:&Value,network_id:&str,owner:&str,send:impl Fn(&str,&str,&Value)->Result<Value>)->Result<Value>{
         let action = v["action"].as_str().unwrap_or("");
         if action == "pair_request" {
-            let address = text(v, "address", 256)?;
+            let address = text(v, "address", if network_id=="tx-link-v1"{4096}else{256})?;
             let key = random()?;
             let label = name(v, "name")?;
             let machine = {
@@ -1034,6 +1142,7 @@ impl Coordinator {
             text(&result["host"], "id", 128)?;
             name(&result["host"], "name")?;
             let mut s = self.lock()?;
+            if network_id=="tx-link-v1" && (!s.on || s.link_address.is_none()){return Err(fail("expired"));}
             s.attempts
                 .retain(|_, a| self.clock.now().saturating_sub(a.born) < Duration::from_secs(120));
             if s.attempts.len() >= 8 {
@@ -1043,7 +1152,7 @@ impl Coordinator {
                 ticket.clone(),
                 Attempt {
                     address,
-                    network: net.identity.id.clone(),
+                    network: network_id.to_owned(),
                     host: result["host"].clone(),
                     key,
                     born: self.clock.now(),
@@ -1067,7 +1176,7 @@ impl Coordinator {
                     a.network.clone(),
                 )
             };
-            if network != net.identity.id {
+            if network != network_id {
                 return Err(fail("network_changed"));
             }
             let result = send(
@@ -1098,7 +1207,7 @@ impl Coordinator {
                 name: label.clone(),
                 address: address.clone(),
                 network,
-                owner: net.identity.owner.clone(),
+                owner: owner.to_owned(),
                 sealed,
             });
             self.save(&s)?;
@@ -1108,7 +1217,7 @@ impl Coordinator {
             drop(s);
             self.changed("pairing");
             return Ok(
-                json!({"state":"paired","peer":{"id":id,"name":label,"address":address,"state":"paired","persistent":cfg!(windows)}}),
+                json!({"state":"paired","peer":{"id":id,"name":label,"address":address,"state":"paired","persistent":cfg!(windows),"road":if network_id=="tx-link-v1"{"link"}else{"ownNetwork"},"connection":"unknown"}}),
             );
         }
         let id = text(v, "peer_id", 128)?;
@@ -1124,7 +1233,7 @@ impl Coordinator {
                 s.keys.get(&id).cloned().ok_or_else(|| fail("not_paired"))?,
             )
         };
-        if peer.network != net.identity.id || peer.owner != net.identity.owner {
+        if peer.network != network_id || peer.owner != owner {
             return Err(fail("network_changed"));
         }
         let mut body = v.clone();
@@ -1147,7 +1256,7 @@ impl Coordinator {
             }
         }
         match result {
-            Err(e) if ["prompt", "answer"].contains(&action) && e.code == "unreachable" => Ok(
+            Err(e) if ["prompt", "answer", "stop"].contains(&action) && e.code == "unreachable" => Ok(
                 json!({"state":"uncertain","why":"Connection ended without a confirmed outcome."}),
             ),
             other => other,
@@ -1189,15 +1298,17 @@ mod tests {
         fn new() -> Self {
             Self::with_chat(Arc::new(|_, _, _| None))
         }
-        fn with_chat(chat: Arc<ChatReader>) -> Self {
+        fn with_chat(chat: Arc<ChatReader>) -> Self { Self::with_readers(chat,Arc::new(|_,_,_,_|None)) }
+        fn with_readers(chat:Arc<ChatReader>,rich:Arc<RichReader>)->Self {
             let base = std::env::temp_dir().join(format!("tx-machines-test-{}", random().unwrap()));
             let events = Arc::new(Mutex::new(vec![]));
             let capture = events.clone();
-            let host = Coordinator::with(
+            let host = Coordinator::with_rich(
                 Arc::new(Store::open(&base).unwrap()),
                 Arc::new(SystemClock::default()),
                 Arc::new(move |name, value| capture.lock().unwrap().push((name.into(), value))),
                 chat,
+                rich,
             )
             .unwrap();
             host.enable(crate::remote_access::Network {
@@ -1290,6 +1401,74 @@ mod tests {
             f.host.view().unwrap()["grants"].as_array().unwrap().len(),
             1
         );
+    }
+    #[test]
+    fn stop_completion_is_reported_and_repeated_request_keeps_outcome() {
+        let f = Fixture::new();
+        let project = f.project();
+        let key = f.pair(&project, "control");
+        let session = f.publish(&project, "working");
+        let body = json!({"action":"stop","session_id":session,"request_id":format!("{}:one",f.host.request_epoch())});
+        let host = f.host.clone();
+        let request = body.clone();
+        let secret = key.clone();
+        let thread = std::thread::spawn(move || host.receive(&request, &secret));
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let token = loop {
+            if let Some((_, e)) = f
+                .events
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|(n, _)| n == "machines-input")
+            {
+                break e["token"].clone();
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        assert_eq!(
+            f.host
+                .local(&json!({"action":"still","token":token}))
+                .unwrap()["may"],
+            true
+        );
+        f.host
+            .local(&json!({"action":"complete","token":token,"state":"sent"}))
+            .unwrap();
+        assert_eq!(thread.join().unwrap().unwrap()["state"], "sent");
+        assert_eq!(f.host.receive(&body, &key).unwrap()["state"], "sent");
+        assert_eq!(
+            f.events
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|(n, _)| n == "machines-input")
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn stop_refuses_an_idle_ai_and_requires_control_and_current_epoch() {
+        let f=Fixture::new();let project=f.project();let key=f.pair(&project,"control");
+        let session=f.publish(&project,"ready");
+        let body=json!({"action":"stop","session_id":session,"request_id":format!("{}:idle",f.host.request_epoch())});
+        assert_eq!(f.host.receive(&body,&key).unwrap()["state"],"refused");
+        f.publish(&project,"working");
+        assert_eq!(f.host.receive(&body,&key).unwrap()["state"],"refused");
+        let mut stale=body.clone();stale["request_id"]="old:idle".into();
+        assert!(f.host.receive(&stale,&key).is_err());
+        let g=Fixture::new();let project=g.project();let key=g.pair(&project,"view");let session=g.publish(&project,"working");
+        assert_eq!(g.host.receive(&json!({"action":"stop","session_id":session,"request_id":format!("{}:view",g.host.request_epoch())}),&key).unwrap_err().code,"denied");
+    }
+    #[test]
+    fn list_includes_only_a_short_title_not_screen_contents() {
+        let f=Fixture::new();let project=f.project();let key=f.pair(&project,"view");
+        f.host.local(&json!({"action":"publish","project_id":project,"ais":[{"terminal_id":4,"name":"Claude","provider":"claude","status":"working","screen":1,"text":"private file contents","title":"界".repeat(90)}]})).unwrap();
+        let list=f.host.receive(&json!({"action":"list"}),&key).unwrap();
+        assert_eq!(list["ais"][0]["title"].as_str().unwrap(),"界".repeat(80));
+        assert!(list["ais"][0].get("text").is_none());
     }
     #[test]
     fn prompt_completion_is_reported_and_repeated_request_keeps_outcome() {
@@ -1616,6 +1795,54 @@ mod tests {
             .unwrap();
         assert_eq!(chat["messages"][0]["text"], "Hello");
     }
+
+    #[test]
+    fn rich_reads_respect_each_right_and_advertise_capability() {
+        let f=Fixture::with_readers(Arc::new(|_,_,_|None),Arc::new(|_,_,v,control|Some(json!({"action":v["action"],"detail_hidden":!control}))));
+        let project=f.project();let key=f.pair(&project,"view");let session=f.publish(&project,"ready");
+        assert_eq!(f.host.receive(&json!({"action":"list"}),&key).unwrap()["capabilities"]["rich"],true);
+        let got=f.host.receive(&json!({"action":"conversation","session_id":session,"seen":""}),&key).unwrap();assert_eq!(got["detail_hidden"],true);
+        for action in ["step","picture"] {assert_eq!(f.host.receive(&json!({"action":action,"session_id":session,"key":"k","part":0}),&key).unwrap_err().code,"denied");}
+        let f=Fixture::with_readers(Arc::new(|_,_,_|None),Arc::new(|_,_,v,control|Some(json!({"action":v["action"],"detail_hidden":!control}))));
+        let project=f.project();let key=f.pair(&project,"control");let session=f.publish(&project,"ready");
+        for action in ["conversation","step","picture"] {assert!(f.host.receive(&json!({"action":action,"session_id":session,"seen":"","key":"k","part":0}),&key).is_ok());}
+    }
+    #[test]
+    fn rich_read_discards_result_when_device_is_removed_during_read() {
+        for action in ["conversation","step","picture"] {
+        let slot:Arc<Mutex<Option<std::sync::Weak<Coordinator>>>>=Arc::new(Mutex::new(None));let inside=slot.clone();
+        let f=Fixture::with_readers(Arc::new(|_,_,_|None),Arc::new(move|_,_,_,_|{
+            let host=inside.lock().unwrap().as_ref().unwrap().upgrade().unwrap();
+            let mut state=host.lock().unwrap();state.saved.inbound.clear();host.save(&state).unwrap();
+            Some(json!({"private":"MUST_NOT_RETURN"}))
+        }));*slot.lock().unwrap()=Some(Arc::downgrade(&f.host));
+        let project=f.project();let key=f.pair(&project,"control");let session=f.publish(&project,"ready");
+        assert_eq!(f.host.receive(&json!({"action":action,"session_id":session,"seen":"","key":"k","part":0}),&key).unwrap_err().code,"denied");
+        }
+    }
+
+    #[test]
+    fn rich_control_read_is_discarded_after_downgrade_and_oversized_answers_are_refused(){
+        let slot:Arc<Mutex<Option<std::sync::Weak<Coordinator>>>>=Arc::new(Mutex::new(None));let inside=slot.clone();
+        let f=Fixture::with_readers(Arc::new(|_,_,_|None),Arc::new(move|_,_,_,_|{
+            let host=inside.lock().unwrap().as_ref().unwrap().upgrade().unwrap();let mut state=host.lock().unwrap();
+            for p in &mut state.saved.inbound{for g in &mut p.grants{g.permission="view".into();}}host.save(&state).unwrap();Some(json!({"detail":"PRIVATE"}))
+        }));*slot.lock().unwrap()=Some(Arc::downgrade(&f.host));let project=f.project();let key=f.pair(&project,"control");let session=f.publish(&project,"ready");
+        assert_eq!(f.host.receive(&json!({"action":"step","session_id":session,"key":"k"}),&key).unwrap_err().code,"denied");
+        let f=Fixture::with_readers(Arc::new(|_,_,_|None),Arc::new(|_,_,_,_|Some(json!({"detail":"x".repeat(700*1024)}))));let project=f.project();let key=f.pair(&project,"control");let session=f.publish(&project,"ready");
+        for action in ["conversation","step","picture"]{assert_eq!(f.host.receive(&json!({"action":action,"session_id":session,"seen":"","key":"k","part":0}),&key).unwrap_err().code,"invalid_request");}
+    }
+    #[test]
+    fn link_rich_conversation_uses_the_same_grants(){
+        let f=Fixture::with_readers(Arc::new(|_,_,_|None),Arc::new(|_,_,_,control|Some(json!({"detail_hidden":!control,"messages":[]}))));let project=f.project();f.host.enable_link("iroh:fixture").unwrap();
+        let code=f.host.local(&json!({"action":"link_code"})).unwrap()["code"].clone();let key=random().unwrap();
+        let request=f.host.receive_link(&json!({"action":"pair_request","machine":{"id":"link-peer","name":"Phone"},"code":code}),&key,"endpoint").unwrap();
+        f.host.local(&json!({"action":"pair_decide","ticket":request["ticket"],"allow":true,"grants":[{"project_id":project,"permission":"view","start":false}]})).unwrap();let session=f.publish(&project,"ready");
+        let body=json!({"action":"conversation","session_id":session,"seen":""});
+        assert_eq!(f.host.receive_link(&body,&key,"endpoint").unwrap()["detail_hidden"],true);
+        assert!(f.host.receive_link(&json!({"action":"picture","session_id":session,"key":"k","part":0}),&key,"endpoint").is_err());
+        f.host.local(&json!({"action":"revoke","peer_id":"link-peer"})).unwrap();assert!(f.host.receive_link(&body,&key,"endpoint").is_err());
+    }
     struct TestClock(std::sync::atomic::AtomicU64);
     impl Clock for TestClock {
         fn now(&self) -> Duration {
@@ -1866,4 +2093,30 @@ mod tests {
         assert!(a.bytes().all(|c| c.is_ascii_digit()));
         assert_ne!(a, b);
     }
+    #[test]
+    fn link_pair_uses_existing_grants_and_removal() {
+        let f=Fixture::new(); let project=f.project();
+        f.host.enable_link("iroh:fixture").unwrap();
+        assert!(f.host.receive_link(&json!({"action":"list"}),"","endpoint").is_err());
+        assert!(f.host.receive_link(&json!({"action":"hello"}),"","endpoint").is_err());
+        let code=f.host.local(&json!({"action":"link_code"})).unwrap()["code"].clone();
+        let key=random().unwrap();
+        let request=f.host.receive_link(&json!({"action":"pair_request","machine":{"id":"link-peer","name":"Laptop"},"code":code}),&key,"endpoint").unwrap();
+        assert_eq!(request["digits"].as_str().unwrap().len(),6);
+        f.host.local(&json!({"action":"pair_decide","ticket":request["ticket"],"allow":true,"grants":[{"project_id":project,"permission":"view","start":false}]})).unwrap();
+        assert_eq!(f.host.receive_link(&json!({"action":"list"}),&key,"endpoint").unwrap()["projects"].as_array().unwrap().len(),1);
+        assert!(f.host.receive_link(&json!({"action":"list"}),&key,"other-endpoint").is_err());
+        f.host.local(&json!({"action":"revoke","peer_id":"link-peer"})).unwrap();
+        assert!(f.host.receive_link(&json!({"action":"list"}),&key,"endpoint").is_err());
+        assert!(f.host.network().is_ok());
+    }
+
+    #[test]
+    fn link_cancelled_enable_never_reopens_sharing(){
+        let f=Fixture::new();
+        assert!(f.host.enable_link_guarded("iroh:fixture",||false).is_err());
+        assert!(!f.host.link_enabled());
+        assert!(f.host.network().is_ok());
+    }
+
 }

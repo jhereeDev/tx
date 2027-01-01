@@ -1,5 +1,5 @@
 import {test,expect} from '@playwright/test';
-import {classify,acceptsMessage} from '../src/agent-status';
+import {classify,acceptsMessage,saveGrokUnknownShape} from '../src/agent-status';
 import {score} from '../src/palette';
 const at=(screen:string,title='',progress=false)=>classify({screen,title,progress});
 test('AI status follows markers the CLIs really show',()=>{
@@ -30,4 +30,20 @@ test('palette ranking prefers whole words and rejects non-matches',()=>{
 test('code is only inserted into a visible message box',()=>{
  for(const screen of ['ready\n❯ ','────\n❯ Try "fix the bug"\n────\n  ? for shortcuts','› Ask Codex to do anything\n  gpt-6-astra · ~/dev','│ > │','❯ earlier message\n● Done.\n❯ '])expect(acceptsMessage(screen),screen).toBe(true);
  for(const screen of ['','Loading','Allow this command?\n❯ ','❯ earlier message\n❯ 1. Yes\n  2. No','› 1. Yes, proceed (y)\n  2. No','❯ No, exit\n  Yes, I trust this folder\nenter to confirm · esc to cancel','Some new kind of prompt'])expect(acceptsMessage(screen),screen).toBe(false);
+});
+
+test('Grok unknown screen diagnostic stores only bounded shapes and cannot make it ready',()=>{
+ const values=new Map<string,string>();const store={getItem:(k:string)=>values.get(k)??null,setItem:(k:string,v:string)=>{values.set(k,v);}};
+ const screen='private prefix\n'+Array.from({length:14},(_,i)=>`│ password${i}=秘密 éA9 │`).join('\n');
+ saveGrokUnknownShape(screen,store,100);
+ const raw=values.get('tx.grok-unknown-shapes.v1')!;expect(raw).toBeTruthy();
+ const rows=JSON.parse(raw);expect(rows).toHaveLength(1);expect(rows[0].shape.split('\n')).toHaveLength(12);
+ expect(rows[0].shape).not.toMatch(/[^x\s│=]/u);
+ expect(raw).not.toContain('password');expect(raw).not.toContain('秘密');
+ saveGrokUnknownShape(screen,store,101);expect(JSON.parse(values.get('tx.grok-unknown-shapes.v1')!)).toHaveLength(1);
+ for(let i=0;i<10;i++)saveGrokUnknownShape('│ '+'>'.repeat(i)+'a'.repeat(500),store,200+i);
+ const latest=JSON.parse(values.get('tx.grok-unknown-shapes.v1')!);expect(latest).toHaveLength(3);expect(latest[2].shape.length).toBeLessThanOrEqual(240);
+ saveGrokUnknownShape('',store,500);expect(JSON.parse(values.get('tx.grok-unknown-shapes.v1')!).at(-1).shape).toBe('');
+ expect(classify({screen:'unrecognised restored screen',title:'grok'})).toBe('unknown');
+ expect(()=>saveGrokUnknownShape(screen,{getItem:()=>{throw Error('blocked');},setItem:()=>{throw Error('blocked');}})).not.toThrow();
 });

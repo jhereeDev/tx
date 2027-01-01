@@ -32,3 +32,20 @@ test('Grok shows the plan percent and pay-as-you-go',async({page})=>{
  await page.locator('#status-usage').click();const card=page.locator('#usage-dialog section');
  await expect(card).toContainText('Plan: Premium');await expect(card).toContainText('13% used');await expect(card).toContainText('Pay-as-you-go is on');await expect(card).toContainText('at a price');
 });
+
+test('pace is shown only after enough readings, and only before the reset',async({page})=>{
+ await opened(page,{accounts:1});
+ const at=(minutes:number)=>Math.floor(Date.now()/1000)+minutes*60;
+ const resets=at(600);
+ const reading=(ago:number,used:number)=>({login:'claude|',windows:[{minutes:300,used,resets}],at:at(-ago),until:null});
+ await report(page,[reading(20,10)]);await page.keyboard.press('F10');
+ await expect(page.locator('#status-usage')).toContainText('Claude One',{timeout:8000});
+ await page.locator('#status-usage').click();
+ await expect(page.locator('#usage-dialog')).not.toContainText('at this pace');
+ await report(page,[reading(10,12)]);await page.waitForTimeout(5500);
+ await expect(page.locator('#usage-dialog')).not.toContainText('at this pace');
+ await report(page,[reading(0,14)]);
+ await expect(page.locator('#usage-dialog')).toContainText('at this pace it is used up in about 7 hours',{timeout:8000});
+ await expect(page.locator('#usage-dialog')).toContainText('3 readings over 20 min');
+ await expect(page.locator('#ai-list')).toContainText('at this pace it is used up in about 7 hours',{timeout:8000});
+});

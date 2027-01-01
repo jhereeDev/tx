@@ -3,10 +3,10 @@
 //! The rules are kept here and not left to the AI that leads. Only the user approves, accepts and sends back. A step belongs
 //! to one terminal, its result is a fixed Git tree, and another AI reviews exactly that tree. What may have been sent is
 //! never sent again by itself. The approval covers work on files in this project and nothing else.
-use crate::{copies, settings, terminal_board::{self as board, clean, error, files, owner, title, Owner}, terminal_bridge::{self as bridge, Config}, terminal_talk::now};
+use crate::{agent_cli, agent_process, copies, settings, terminal_board::{self as board, clean, error, files, owner, title, Owner}, terminal_bridge::{self as bridge, Config}, terminal_talk::now};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::{fs, path::Path};
+use std::{fs, path::Path, sync::{atomic::{AtomicBool, Ordering}, Arc}};
 
 pub const TOOLS: [&str; 3] = ["propose_plan", "finish_step", "review_step"];
 const STEPS: usize = 12;
@@ -26,8 +26,12 @@ struct Sent { token: u64, at: u64, arrived: bool }
 struct Outcome { tree: String, summary: String, checks: String, at: u64 }
 #[derive(Clone, Serialize, Deserialize)]
 struct Verdict { ok: bool, findings: String, name: String, tree: String }
+#[derive(Clone, Serialize, Deserialize)]
+struct TxCheck { #[serde(default)] job: String, ok: bool, ran: bool, text: String, #[serde(default)] running: bool }
+/// A check that takes longer has not passed.
+const CHECK_SECONDS: u64 = 300;
 #[derive(Clone, Default, Serialize, Deserialize)]
-struct Step { title: String, detail: String, files: Vec<String>, check: String, /** Places in the crew. */ who: usize, reviewer: Option<usize>, #[serde(default)] state: State, #[serde(default)] since: u64, #[serde(default)] sent: Option<Sent>, /** The files before the first try. */ #[serde(default)] before: Option<String>, #[serde(default)] result: Option<Outcome>, #[serde(default)] verdict: Option<Verdict>, #[serde(default)] tries: u32, /** What the user wrote when they sent it back. */ #[serde(default)] back: String }
+struct Step { title: String, detail: String, files: Vec<String>, check: String, /** Places in the crew. */ who: usize, reviewer: Option<usize>, #[serde(default)] state: State, #[serde(default)] since: u64, #[serde(default)] sent: Option<Sent>, /** The files before the first try. */ #[serde(default)] before: Option<String>, #[serde(default)] result: Option<Outcome>, #[serde(default)] verdict: Option<Verdict>, #[serde(default)] tx_check: Option<TxCheck>, #[serde(default)] tries: u32, /** What the user wrote when they sent it back. */ #[serde(default)] back: String }
 #[derive(Default, Serialize, Deserialize)]
 struct Plan { goal: String, lead: usize, crew: Vec<Owner>, stage: Stage, rev: u64, steps: Vec<Step>, /** The revision that the user approved. */ #[serde(default)] approved: Option<u64>, #[serde(default)] sends: u64, #[serde(default)] token: u64, #[serde(default)] asked: Option<Sent>, /** The lead may propose again until the user approves. */ #[serde(default)] lead_ticket: u64 }
 
@@ -64,6 +68,17 @@ fn with<T>(base: &Path, workspace: &Path, change: impl FnOnce(&mut Plan) -> Resu
     let damaged = |e: String| format!("The plan of this project could not be read, so nothing was changed. Its file is in {}. {e}", directory.display());
     let before = settings::read_recovery(&directory).map_err(damaged)?.text;
     let mut plan: Plan = if before.is_empty() { Plan::default() } else { serde_json::from_str(&before).map_err(|e| damaged(e.to_string()))? };
+    // A CLI tool process can disappear before its background worker replies.
+    // Never leave an old check running forever or infer success from that silence.
+    for step in &mut plan.steps {
+        if step.result.as_ref().is_some_and(|r|now().saturating_sub(r.at)>CHECK_SECONDS+30) {
+            if let Some(check)=step.tx_check.as_mut().filter(|c|c.running) {
+                check.running=false; check.ok=false;
+                check.text="TX did not receive a result before the time limit. This check has not passed.".into();
+                plan.rev+=1;
+            }
+        }
+    }
     let result = change(&mut plan)?;
     let after = serde_json::to_string(&plan).map_err(error)?;
     if after != before && !(before.is_empty() && plan.crew.is_empty()) { settings::write_recovery(&directory, &after)?; }
@@ -80,11 +95,75 @@ pub fn brief(base: &Path, workspace: &Path) -> Option<Value> {
     with(base, workspace, |plan| Ok(plan.active().filter(|_| matches!(plan.stage, Stage::Running | Stage::Paused)).map(|n| { let s = &plan.steps[n]; json!({"goal": plan.goal, "step": n + 1, "of": plan.steps.len(), "title": s.title, "with": plan.crew.get(s.who).map(|o| &o.name), "files": s.files, "note": "The user approved this plan. TX hands out one step at a time. Do not start a later step." }) }))).ok().flatten()
 }
 
+/// Trusted task scope from an actually approved plan, never from transcript claims of approval.
+pub(crate) fn task_assignments(base:&Path,workspace:&Path)->Result<Vec<Value>,String>{
+    if !board::place(base,workspace).join("plan").is_dir(){return Ok(vec![]);}
+    with(base,workspace,|plan|{
+        if plan.approved.is_none() || plan.crew.get(plan.lead).is_none(){return Ok(vec![]);}
+        Ok(plan.steps.iter().enumerate().filter_map(|(n,s)|{
+            let to=plan.crew.get(s.who)?;
+            Some(json!({"sourceId":format!("plan:{}:{}",plan.lead_ticket,n+1),"text":format!("The step: {}\n{}",s.title,s.detail),"fromSessionId":plan.crew[plan.lead].session,"toSessionId":to.session,"at":s.sent.as_ref().map_or(0,|v|v.at),"delivered":s.sent.as_ref().is_some_and(|v|v.arrived),"userGoal":plan.goal,"parentSourceId":format!("plan:{}",plan.lead_ticket),"files":s.files,"stage":plan.stage,"active":matches!(plan.stage,Stage::Running|Stage::Finished)}))
+        }).collect())
+    })
+}
+
 pub fn tools() -> Vec<Value> { vec![
     json!({"name":"propose_plan","description":"Propose the steps for the goal that TX gave you as the lead of a plan. The user changes and approves them, then TX hands out one step at a time. Call it only when TX asked you to. Calling it again before the approval replaces your proposal.","inputSchema":{"type":"object","properties":{"ticket":{"type":"integer","description":"The number that TX gave you with this work."},"steps":{"type":"array","minItems":1,"maxItems":STEPS,"items":{"type":"object","properties":{"title":{"type":"string"},"detail":{"type":"string","description":"What to do, so that an AI without this chat can do it."},"files":{"type":"array","items":{"type":"string"}},"check":{"type":"string","description":"How anybody can see that it works."},"who":{"type":"string","description":"The letter of the AI that does it."},"reviewer":{"type":"string","description":"The letter of another AI that reviews it. Leave it out for none."}},"required":["title","detail","who","check"],"additionalProperties":false}}},"required":["ticket","steps"],"additionalProperties":false}}),
     json!({"name":"finish_step","description":"Hand in the step of the plan that TX gave you, with its ticket. TX keeps the files as they are now, and another AI or the user looks at exactly that. Say honestly what you checked and what not.","inputSchema":{"type":"object","properties":{"step":{"type":"integer"},"ticket":{"type":"integer","description":"The number that TX gave you with this work."},"summary":{"type":"string"},"checks":{"type":"string","description":"The commands you ran and their results, and what you did not check."}},"required":["step","ticket","summary","checks"],"additionalProperties":false}}),
     json!({"name":"review_step","description":"Give your verdict on the step of the plan that TX asked you to review. The user sees it and decides.","inputSchema":{"type":"object","properties":{"step":{"type":"integer"},"ticket":{"type":"integer","description":"The number that TX gave you with this work."},"ok":{"type":"boolean"},"findings":{"type":"string","description":"What is wrong with file and line, or what you checked if nothing is."}},"required":["step","ticket","ok","findings"],"additionalProperties":false}}),
 ] }
+
+/// The user approves the plan with these commands in it, and the window says which ones TX runs. The same rule is in plan.ts.
+fn runnable(check: &str) -> bool {
+    let check = check.trim();
+    if check.is_empty() || check.chars().any(|c| c.is_control() || matches!(c, ';' | '|' | '&' | '$' | '`' | '>' | '<' | '"' | '%' | '^')) { return false; }
+    if check == "true" || check == "false" || check == "pytest" || check == "go test" || ["pytest ", "go test ", "python -m pytest", "python -m unittest"].iter().any(|p| check.starts_with(p)) { return true; }
+    let mut words = check.split_whitespace();
+    if words.next() == Some("cargo") {
+        match words.next() { Some("test" | "check" | "clippy" | "build" | "nextest" | "fmt" | "doc" | "bench") => return true, Some("run") => {} _ => return false }
+    } else if !["npm test", "npm run ", "npx --no-install ", "python ", "node ", "pnpm test", "pnpm run ", "yarn test", "yarn run "].iter().any(|p| check.starts_with(p)) { return false; } // Plain npx may download a program first.
+    // The approval of a plan never covers putting something online.
+    let named = check.to_lowercase().replace("--release", "");
+    !["publish", "deploy", "upload", "push", "release", "twine", "vercel", "netlify", "wrangler"].iter().any(|w| named.contains(w))
+}
+
+fn run_tx_check(root: &Path, check: &str, seconds: u64, cancel: Arc<AtomicBool>) -> TxCheck {
+    let check = check.trim();
+    let done = |ok, ran, text: String| TxCheck { job: String::new(), ok, ran, text, running: false };
+    if check == "true" || check == "false" { return done(check == "true", true, format!("TX ran: {check}")); }
+    let (program, args) = if cfg!(windows) {
+        let system = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
+        (Path::new(&system).join("System32").join("cmd.exe"), vec!["/d".into(), "/c".into(), check.to_owned()])
+    } else { (Path::new("/bin/sh").to_path_buf(), vec!["-c".into(), check.to_owned()]) };
+    let mut env = agent_cli::runtime_environment();
+    env.insert("CI".into(), "1".into());
+    env.insert("NO_COLOR".into(), "1".into());
+    let began = std::time::Instant::now();
+    match agent_process::run_with_lines(agent_process::Request { program, args, cwd: dunce::simplified(root).to_path_buf(), env, remove_env: vec![], stdin: String::new(), timeout_seconds: seconds }, cancel.clone(), Arc::new(|_, _| {})) {
+        _ if cancel.load(Ordering::Acquire) => done(false, true, format!("TX ran: {check}\nIt was stopped before the end, so it has not passed.")),
+        Ok(out) => {
+            // The end says how it went.
+            let body = format!("{}\n{}", out.stdout.trim(), out.stderr.trim());
+            let from = body.char_indices().rev().nth(1999).map_or(0, |(n, _)| n);
+            done(out.exit_code == 0 && !out.cancelled, true, format!("TX ran: {check}\n{}", &body[from..]).trim().to_owned())
+        }
+        Err(_) if began.elapsed().as_secs() >= seconds => done(false, true, format!("TX ran: {check}\nIt did not finish in time, so TX stopped it.")),
+        Err(e) => done(false, true, format!("TX could not run {check}: {e}")),
+    }
+}
+
+/// Stop, skip, send back and accept anyway all end the wish for this check.
+fn check_wanted(plan: &Plan, step: usize, at: u64, job: &str) -> bool {
+    matches!(plan.stage, Stage::Running | Stage::Paused) && plan.steps.get(step).is_some_and(|s| matches!(s.state, State::Review | State::Yours) && s.result.as_ref().is_some_and(|r| r.at == at) && s.tx_check.as_ref().is_some_and(|c| c.running && c.job == job))
+}
+
+fn complete_check(plan: &mut Plan, step: usize, at: u64, job: &str, tx: TxCheck) {
+    let Some(s)=plan.steps.get_mut(step) else{return};
+    if s.result.as_ref().is_some_and(|r|r.at==at) && s.tx_check.as_ref().is_some_and(|c|c.running && c.job==job) {
+        s.tx_check=Some(tx);plan.touch();
+    }
+}
+
 /// Runs in the tool process of one terminal, which is therefore the one who speaks.
 pub fn call(base: &Path, config: &Config, name: &str, args: &Value) -> Result<String, String> {
     let me = config.session;
@@ -96,17 +175,50 @@ pub fn call(base: &Path, config: &Config, name: &str, args: &Value) -> Result<St
         let (summary, checks) = (clean(args["summary"].as_str().unwrap_or(""), 4000, "summary")?, clean(args["checks"].as_str().unwrap_or(""), 4000, "checks")?);
         if summary.is_empty() || checks.is_empty() { return Err("Say what you did, and what you checked.".into()); }
         let tree = copies::tree(config.at())?;
-        return with(base, &config.workspace, |plan| {
+        let check = with(base, &config.workspace, |plan| {
+            mine(plan)?;
+            Ok(plan.steps[plan.active().unwrap_or(0)].check.clone())
+        })?;
+        let held = if runnable(&check) { crate::file_guard::holds_own(base, config, &check) } else { None };
+        let runs = held.is_none() && runnable(&check);
+        let tx = if let Some(why) = held { TxCheck { job: String::new(), ok: false, ran: false, text: format!("TX did not run {check}. {why}"), running: false } } else if runs { TxCheck { job: bridge::new_uuid()?, ok: false, ran: false, text: format!("TX is running: {check}"), running: true } } else { TxCheck { job: String::new(), ok: true, ran: false, text: "TX did not run this check, because it is not a command TX runs.".into(), running: false } };
+        let job = tx.job.clone();
+        let at = now();
+        let handed = with(base, &config.workspace, |plan| {
             mine(plan)?;
             let n = plan.active().unwrap_or(0);
             let s = &mut plan.steps[n];
             let same = s.before.as_ref() == Some(&tree);
-            s.result = Some(Outcome { tree, summary, checks, at: now() });
-            s.verdict = None; s.sent = None; s.since = now();
+            s.result = Some(Outcome { tree, summary, checks, at });
+            s.verdict = None; s.tx_check = Some(tx); s.sent = None; s.since = now();
             s.state = if s.reviewer.is_some() && !same { State::Review } else { State::Yours };
             plan.touch();
             Ok("Handed in. TX kept the files as they are now. Change nothing more for this step, and end your turn.".into())
         });
+        // A long check must not hold up the AI, whose tools have a time limit of their own.
+        if runs && handed.is_ok() {
+            let (base, config, step) = (base.to_path_buf(), config.clone(), args["step"].as_u64().unwrap_or(1).max(1) as usize - 1);
+            std::thread::spawn(move || {
+                let (cancel, over) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+                let wanted = move |base: &Path, config: &Config, job: &str| with(base, &config.workspace, |plan| Ok(check_wanted(plan, step, at, job))).unwrap_or(true);
+                if !wanted(&base, &config, &job) { cancel.store(true, Ordering::Release); }
+                let watch = {
+                    let (base, config, job, cancel, over) = (base.clone(), config.clone(), job.clone(), cancel.clone(), over.clone());
+                    std::thread::spawn(move || while !over.load(Ordering::Acquire) {
+                        std::thread::sleep(std::time::Duration::from_millis(250));
+                        if !over.load(Ordering::Acquire) && !wanted(&base, &config, &job) { cancel.store(true, Ordering::Release); return; }
+                    })
+                };
+                let tx = run_tx_check(config.at(), &check, CHECK_SECONDS, cancel);
+                over.store(true, Ordering::Release);
+                let _ = watch.join();
+                let _ = with(&base, &config.workspace, |plan| {
+                    complete_check(plan, step, at, &job, tx.clone());
+                    Ok(())
+                });
+            });
+        }
+        return handed;
     }
     with(base, &config.workspace, |plan| match name {
         "propose_plan" => {
@@ -252,6 +364,8 @@ pub fn user(base: &Path, workspace: &Path, action: &str, given: &Value) -> Resul
                     "accept" => {
                         let result = s.result.as_ref().filter(|_| s.state == State::Yours).ok_or("There is no result to accept yet.")?;
                         if given["anyway"] != true && current.as_ref() != Some(&result.tree) { return Err("CHANGED: Files changed after this result was handed in, so nobody has reviewed what is there now.".into()); }
+                        if given["anyway"] != true && s.tx_check.as_ref().is_some_and(|c| c.running) { return Err("TX is still running the check. Wait for it, or accept anyway.".into()); }
+                        if given["anyway"] != true && s.tx_check.as_ref().is_some_and(|c| !c.ok) { return Err("TX's check did not pass. Look at what TX ran, or accept anyway.".into()); }
                         s.state = State::Done;
                     }
                     "skip" => s.state = State::Skipped,
@@ -278,7 +392,7 @@ fn view(base: &Path, plan: &Plan, more: Value) -> Value {
     json!({"goal": plan.goal, "stage": if plan.crew.is_empty() { json!("none") } else { json!(plan.stage) }, "rev": plan.rev, "lead": plan.lead, "asked": sent(&plan.asked), "sends": plan.sends, "most": plan.most(), "active": plan.active().map(|n| n + 1), "send": more,
         "crew": plan.crew.iter().enumerate().map(|(n, o)| json!({"key": key(n), "session": o.session, "name": o.name, "provider": o.provider, "open": bridge::running(base, o.session)})).collect::<Vec<_>>(),
         "steps": plan.steps.iter().enumerate().map(|(n, s)| json!({"n": n + 1, "title": s.title, "detail": s.detail, "files": s.files, "check": s.check, "who": key(s.who), "reviewer": s.reviewer.map(key), "state": s.state, "since": s.since, "sent": sent(&s.sent), "tries": s.tries, "back": s.back,
-            "result": s.result.as_ref().map(|r| json!({"summary": r.summary, "checks": r.checks, "at": r.at, "nothing": s.before.as_ref() == Some(&r.tree)})), "verdict": s.verdict.as_ref().map(|v| json!({"ok": v.ok, "findings": v.findings, "name": v.name, "current": s.result.as_ref().is_some_and(|r| r.tree == v.tree)}))})).collect::<Vec<_>>()})
+            "result": s.result.as_ref().map(|r| json!({"summary": r.summary, "checks": r.checks, "at": r.at, "nothing": s.before.as_ref() == Some(&r.tree)})), "txCheck": s.tx_check.as_ref().map(|c| json!({"ok": c.ok, "ran": c.ran, "running": c.running, "text": c.text})), "verdict": s.verdict.as_ref().map(|v| json!({"ok": v.ok, "findings": v.findings, "name": v.name, "current": s.result.as_ref().is_some_and(|r| r.tree == v.tree)}))})).collect::<Vec<_>>()})
 }
 
 #[cfg(test)]
@@ -316,6 +430,131 @@ mod tests {
             r
         }
         fn send(&self) -> Value { let v = self.act("take", json!({})).unwrap(); self.ticket.set(v["send"]["token"].as_u64().unwrap()); assert!(v["send"]["text"].as_str().unwrap().contains(&format!("ticket {}", self.ticket.get()))); self.user("sent", json!({"token": v["send"]["token"], "ok": true})).unwrap(); v["send"].clone() }
+    }
+
+    // Release review probes: temporary files only; never publish or contact a service.
+    fn review_room(id:u64, check:&str, script:&str)->Room {
+        let r=Room::new(id);
+        fs::write(r.ws().join("check_probe.py"),script).unwrap();
+        let asked=r.user("ask",json!({"goal":"Check the local change","lead":id,"ais":[id]})).unwrap();
+        r.ticket.set(asked["send"]["token"].as_u64().unwrap());
+        r.user("sent",json!({"token":r.ticket.get(),"ok":true})).unwrap();
+        r.ai(0,"propose_plan",json!({"steps":[{"title":"Local change","detail":"Edit a.ts","files":["a.ts"],"check":check,"who":"A"}]})).unwrap();
+        r.act("approve",json!({})).unwrap();r.send();fs::write(r.ws().join("a.ts"),"changed").unwrap();r
+    }
+    #[test]
+    fn release_review_stop_cancels_the_running_check() {
+        let r=review_room(78401,"python check_probe.py","from pathlib import Path\nimport time\nPath('started').write_text('yes')\ntime.sleep(2)\nPath('after_stop').write_text('changed after Stop')\n");
+        r.ai(0,"finish_step",json!({"step":1,"summary":"Changed a.ts","checks":"TX checks it"})).unwrap();
+        let until=std::time::Instant::now()+std::time::Duration::from_secs(5);
+        while !r.ws().join("started").exists()&&std::time::Instant::now()<until {std::thread::sleep(std::time::Duration::from_millis(10));}
+        assert!(r.ws().join("started").exists(),"control: the check actually started");
+        r.act("stop",json!({})).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(2400));
+        assert!(!r.ws().join("after_stop").exists(),"The TX-owned check kept changing files after Stop");
+    }
+    #[test]
+    fn release_review_check_does_not_ignore_a_saved_command_rule() {
+        let r=review_room(78411,"python check_probe.py","from pathlib import Path\nPath('forbidden_ran').write_text('yes')\n");
+        fs::create_dir_all(r.base().join("locks")).unwrap();
+        let lock=fs::OpenOptions::new().create(true).truncate(false).write(true).open(r.base().join("locks/terminal-78411")).unwrap();
+        fs2::FileExt::try_lock_exclusive(&lock).unwrap();
+        crate::file_guard::run(&r.base(),&r.ws(),&json!({"action":"rule","kind":"command","text":"python check_probe.py"})).unwrap();
+        let denied=crate::file_guard::hook(&bridge::session_dir(&r.base(),78411).join("session.json"),&json!({"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"python check_probe.py"}}));
+        assert!(denied.is_some(),"control: the saved rule blocks the same command through the normal hook");
+        r.ai(0,"finish_step",json!({"step":1,"summary":"Changed a.ts","checks":"TX checks it"})).unwrap();
+        r.checked();
+        assert!(!r.ws().join("forbidden_ran").exists(),"TX ran a command the user expressly prohibited");
+    }
+    #[test]
+    fn a_check_runs_when_the_saved_rules_are_about_something_else() {
+        let r=review_room(78421,"python check_probe.py","from pathlib import Path\nPath('allowed_ran').write_text('yes')\n");
+        for text in ["git push","npm publish"] { crate::file_guard::run(&r.base(),&r.ws(),&json!({"action":"rule","kind":"command","text":text})).unwrap(); }
+        r.ai(0,"finish_step",json!({"step":1,"summary":"Changed a.ts","checks":"TX checks it"})).unwrap();
+        let seen=r.checked();
+        assert!(r.ws().join("allowed_ran").exists(),"{seen}");
+        assert_eq!(seen["steps"][0]["txCheck"]["ok"],true,"{seen}");
+    }
+    #[test]
+    fn release_review_publishing_is_not_an_automatic_check() {
+        assert!(LIMITS.contains("does not cover pushing, publishing"));
+        assert!(!runnable("cargo publish"),"Generic plan approval expressly excludes publishing");
+    }
+    impl Room { fn checked(&self) -> Value { for _ in 0..250 { let v = self.user("view", json!({})).unwrap(); if v["steps"][0]["txCheck"]["running"] != true { return v; } std::thread::sleep(std::time::Duration::from_millis(20)); } panic!("the check never ended") } }
+    #[test]
+    fn an_abandoned_check_does_not_stay_running_after_its_deadline() {
+        let r=Room::running(7411);
+        with(&r.base(),&r.ws(),|p| {
+            p.steps[0].result=Some(Outcome{tree:"fixture".into(),summary:"done".into(),checks:"waiting".into(),at:now()-CHECK_SECONDS-60});
+            p.steps[0].tx_check=Some(TxCheck{job:"new".into(),ok:false,ran:false,running:true,text:"TX is running".into()});
+            Ok(())
+        }).unwrap();
+        let v=r.user("view",json!({})).unwrap();
+        assert_eq!(v["steps"][0]["txCheck"]["running"],false);
+        assert_eq!(v["steps"][0]["txCheck"]["ok"],false);
+    }
+    #[test]
+    fn an_older_check_cannot_finish_a_new_attempt_in_the_same_second() {
+        let mut p=Plan::default();
+        p.steps.push(Step{result:Some(Outcome{tree:"same".into(),summary:"same".into(),checks:"same".into(),at:100}),tx_check:Some(TxCheck{job:"new".into(),ok:false,ran:false,running:true,text:"Waiting".into()}),..Default::default()});
+        complete_check(&mut p,0,100,"old",TxCheck{job:String::new(),ok:true,ran:true,running:false,text:"old passed".into()});
+        assert!(p.steps[0].tx_check.as_ref().unwrap().running);
+        complete_check(&mut p,0,100,"new",TxCheck{job:String::new(),ok:true,ran:true,running:false,text:"new passed".into()});
+        assert!(!p.steps[0].tx_check.as_ref().unwrap().running);
+        assert!(p.steps[0].tx_check.as_ref().unwrap().ok);
+    }
+    #[test]
+    fn tx_runs_only_plain_checks_that_download_nothing() {
+        for good in ["npm test", "npm run test:unit", "cargo test --lib cart", "npx --no-install vitest run", "pytest tests/cart.py", "go test ./...", "cargo build --release", "pytest tests/test_upload.py"] { assert!(runnable(good), "{good}"); }
+        for bad in ["", "look at the page", "npx vitest", "npm install x", "npm publish", "npm test && rm -rf x", "npm test | tee x", "node $(x)", "python %X%", "pytest\nrm x", "cargotest", "cargo publish", "cargo install x", "npm run deploy", "npm run release:prod", "npx --no-install wrangler deploy", "node scripts/Publish.js", "python -m twine upload dist/x"] { assert!(!runnable(bad), "{bad}"); }
+    }
+    #[test]
+    fn a_check_that_hangs_is_stopped_and_has_not_passed() {
+        let r = Room::new(7409);
+        fs::write(r.ws().join("slow.py"), "import time\nprint('begun', flush=True)\ntime.sleep(60)\n").unwrap();
+        let began = std::time::Instant::now();
+        let c = run_tx_check(&r.ws(), "python slow.py", 2, Arc::new(AtomicBool::new(false)));
+        assert!(!c.ok && !c.running, "{}", c.text);
+        assert!(began.elapsed().as_secs() < 20);
+    }
+
+    #[test]
+    fn one_ai_alone_proposes_works_and_tx_checks_the_step() {
+        let r = Room::new(7401);
+        let asked = r.user("ask", json!({"goal": "Faster cart", "lead": 7401, "ais": [7401]})).unwrap();
+        assert_eq!(asked["crew"].as_array().unwrap().len(), 1);
+        r.ticket.set(asked["send"]["token"].as_u64().unwrap());
+        r.user("sent", json!({"token": asked["send"]["token"], "ok": true})).unwrap();
+        r.ai(0, "propose_plan", json!({"steps": [{"title": "Fix", "detail": "Do it", "files": ["a.ts"], "check": "true", "who": "A"}]})).unwrap();
+        r.act("approve", json!({})).unwrap();
+        let first = r.send();
+        assert_eq!(first["session"], 7401);
+        fs::write(r.ws().join("a.ts"), "two\n").unwrap();
+        r.ai(0, "finish_step", json!({"step": 1, "summary": "Changed a.ts", "checks": "I looked"})).unwrap();
+        let seen = r.checked();
+        assert_eq!(seen["steps"][0]["state"], "yours");
+        assert_eq!(seen["steps"][0]["txCheck"]["ok"], true, "{seen}");
+        assert!(seen["steps"][0]["txCheck"]["text"].as_str().unwrap_or("").contains("true") || seen["steps"][0]["txCheck"]["ran"] == true, "{seen}");
+        r.act("accept", json!({"step": 1})).unwrap();
+        assert_eq!(r.user("view", json!({})).unwrap()["stage"], "finished");
+    }
+
+    #[test]
+    fn a_failed_tx_check_keeps_the_step_from_being_accepted() {
+        let r = Room::new(7403);
+        let asked = r.user("ask", json!({"goal": "Faster cart", "lead": 7403, "ais": [7403]})).unwrap();
+        r.ticket.set(asked["send"]["token"].as_u64().unwrap());
+        r.user("sent", json!({"token": asked["send"]["token"], "ok": true})).unwrap();
+        r.ai(0, "propose_plan", json!({"steps": [{"title": "Fix", "detail": "Do it", "files": ["a.ts"], "check": "false", "who": "A"}]})).unwrap();
+        r.act("approve", json!({})).unwrap();
+        r.send();
+        fs::write(r.ws().join("a.ts"), "two\n").unwrap();
+        r.ai(0, "finish_step", json!({"step": 1, "summary": "Changed a.ts", "checks": "I looked"})).unwrap();
+        let seen = r.checked();
+        assert_eq!(seen["steps"][0]["txCheck"]["ok"], false, "{seen}");
+        assert!(r.act("accept", json!({"step": 1})).unwrap_err().contains("check"), "{seen}");
+        r.act("accept", json!({"step": 1, "anyway": true})).unwrap();
+        assert_eq!(r.user("view", json!({})).unwrap()["stage"], "finished");
     }
 
     #[test]

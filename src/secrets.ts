@@ -3,7 +3,7 @@ import {createDialog,labelledInput} from './ui';
 import type {Item} from './terminals';
 type Hooks={project:()=>string;sessions:()=>Item[];active:()=>number|undefined;send:(id:number,text:string,then:string)=>Promise<boolean>;notice:(message:unknown,error?:boolean)=>void};
 /** Quoted for the AI to read, not for a shell. */
-export const words=(name:string,path:string)=>`The secret ${name} is in the file ${path}. Let commands read it from that file when they need it. Do not print it, and do not write it into code, commits or messages. `;
+export const words=(name:string,path:string)=>`The secret ${name} is in the file "${path}". Let commands read it from that file when they need it. Do not print it, and do not write it into code, commits or messages. `;
 /** Hands an AI a key by the path of a private file, so that the value does not stand in the prompt. */
 export function createSecrets(hooks:Hooks){
  const call=<T>(given:object)=>invoke<T>('secret',{project:hooks.project(),given});

@@ -73,8 +73,10 @@ pub fn hook(path: &Path, input: impl Read) -> Option<Value> {
     let directory = path.parent()?;
     let base = directory.parent()?;
     let chosen = choice(base);
-    if chosen.mode == Mode::Off || config.provider != "claude" { return None; }
+    if config.provider != "claude" { return None; }
     let event: Value = serde_json::from_reader(input.take(EVENT)).ok()?;
+    let _ = crate::task_capture::hook(path, &event);
+    if chosen.mode == Mode::Off { return None; }
     if !event["agent_id"].is_null() { return None; }
     let conversation = event["session_id"].as_str().filter(|c| bridge::conversation_ok(c))?;
     let store = directory.join("fresh");

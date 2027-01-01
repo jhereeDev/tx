@@ -2,10 +2,12 @@
 const KEY='ax.projects.v1',LIMIT=12;
 export type Project={path:string;opened:number};
 export const projectName=(path:string)=>path.replace(/[\\/]+$/,'').split(/[\\/]/).pop()||path;
+/** Windows puts `\\?\` in front of a path it has checked. People and AIs get the path without it. */
+export const plainPath=(path:string)=>path.replace(/^\\\\\?\\UNC\\/i,'\\\\').replace(/^\\\\\?\\/,'');
 /** A readable location: `~/dev/app · archlinux` for WSL, the plain path on Windows. */
 export function projectPlace(path:string){
  const wsl=/^wsl:\/\/([^/]+)(\/.*)$/.exec(path);
- return wsl?`${wsl[2].replace(/^\/home\/[^/]+/,'~')} · ${wsl[1]}`:path.replace(/^\\\\\?\\/,'');
+ return wsl?`${wsl[2].replace(/^\/home\/[^/]+/,'~')} · ${wsl[1]}`:plainPath(path);
 }
 export function recentProjects():Project[]{
  try{

@@ -1,6 +1,7 @@
 import {vim, Vim, getCM} from '@replit/codemirror-vim';
-import { EditorState, Compartment, RangeSetBuilder, type Extension, type Text } from '@codemirror/state';
-import { Decoration, ViewPlugin, type DecorationSet, type ViewUpdate, EditorView, lineNumbers, highlightActiveLine, highlightActiveLineGutter, drawSelection, keymap } from '@codemirror/view';
+import type { Note } from './line-notes';
+import { EditorState, Compartment, StateEffect, StateField, RangeSetBuilder, type Extension, type Text } from '@codemirror/state';
+import { Decoration, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate, EditorView, lineNumbers, highlightActiveLine, highlightActiveLineGutter, drawSelection, keymap } from '@codemirror/view';
 import { syntaxHighlighting, HighlightStyle, bracketMatching, indentOnInput, foldGutter } from '@codemirror/language';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { searchKeymap, highlightSelectionMatches } from '@codemirror/search';
@@ -16,6 +17,46 @@ import { python } from '@codemirror/lang-python';
 import { rust } from '@codemirror/lang-rust';
 import { markdown } from '@codemirror/lang-markdown';
 
+export type NoteHooks = { add(line: number, code: string): void; write(id: string, words: string): void; close(id: string): void; edit(id: string): void; remove(id: string): void };
+type Shown = Pick<Note, 'id' | 'line' | 'words' | 'sent' | 'gone' | 'open'>;
+/** A note of the user below its line. While it is open its words live in the store, so scrolling away loses nothing. */
+class NoteBox extends WidgetType {
+  constructor(readonly note: Shown, readonly hooks: NoteHooks) { super(); }
+  eq(other: NoteBox) { const a = this.note, b = other.note; return a.id === b.id && !!a.open === !!b.open && a.sent === b.sent && !!a.gone === !!b.gone && (!!a.open || a.words === b.words); }
+  ignoreEvent() { return true; }
+  toDOM(view: EditorView) {
+    const { note, hooks } = this, box = document.createElement('div'); box.className = 'line-note'; box.dataset.state = note.sent ? 'sent' : note.open ? 'open' : 'ready';
+    const button = (text: string, run: () => void) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = text; b.onclick = run; return b; };
+    const label = document.createElement('span'); label.className = 'line-note-label'; label.textContent = note.sent ? `Sent to ${note.sent}${note.gone ? ' · line changed since' : ''}` : note.gone ? 'Your note · line changed since' : 'Your note';
+    if (note.open) {
+      const area = document.createElement('textarea'); area.rows = 2; area.maxLength = 2000; area.value = note.words; area.placeholder = 'What is wrong here?'; area.setAttribute('aria-label', `Note for line ${note.line}`);
+      const done = () => { hooks.close(note.id); view.focus(); };
+      area.oninput = () => { hooks.write(note.id, area.value); view.requestMeasure(); };
+      area.onkeydown = e => { e.stopPropagation(); if (e.key === 'Escape' || e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); done(); } };
+      const row = document.createElement('div'); row.className = 'line-note-row'; row.append(button('Done', done), button('Remove', () => { hooks.remove(note.id); view.focus(); }));
+      box.append(area, row); requestAnimationFrame(() => { if (area.isConnected) area.focus({ preventScroll: true }); });
+    } else {
+      const words = document.createElement('p'); words.textContent = note.words;
+      const row = document.createElement('div'); row.className = 'line-note-row'; row.append(label); if (!note.sent) row.append(button('Edit', () => hooks.edit(note.id))); row.append(button('Remove', () => hooks.remove(note.id)));
+      box.append(words, row);
+    }
+    // CodeMirror does not measure outer margins, so the space around the box is padding of a wrapper.
+    const holder = document.createElement('div'); holder.className = 'line-note-holder'; holder.append(box); return holder;
+  }
+}
+const setNotes = StateEffect.define<{ notes: Shown[]; hooks: NoteHooks }>();
+const notesField = StateField.define<{ key: string; marks: DecorationSet }>({
+  create: () => ({ key: '', marks: Decoration.none }),
+  update(value, tr) {
+    for (const e of tr.effects) if (e.is(setNotes)) {
+      const marks = e.value.notes.filter(n => n.line <= tr.state.doc.lines).map(n => Decoration.widget({ widget: new NoteBox({ ...n }, e.value.hooks), block: true, side: 1 }).range(tr.state.doc.line(n.line).to));
+      return { key: notesKey(e.value.notes), marks: Decoration.set(marks, true) };
+    }
+    return tr.docChanged ? { key: '', marks: value.marks.map(tr.changes) } : value;
+  },
+  provide: field => EditorView.decorations.from(field, v => v.marks),
+});
+const notesKey = (notes: Shown[]) => JSON.stringify(notes.map(n => [n.id, n.line, n.open ? '' : n.words, n.sent, !!n.gone, !!n.open]));
 const vimSaves = new WeakMap<object, (unsupported?:boolean) => void>();
 Vim.defineEx('write', 'w', (cm, params) => { vimSaves.get(cm)?.(!!params.argString?.trim() || !!params.args?.length); });
 
@@ -64,7 +105,7 @@ export function createEditor(parent: HTMLElement, changed: () => void, cursor: (
   let languageProvider: ((path: string) => Extension) | undefined;
   const buffers = new Map<string, Buffer>();
   let active = '';
-  let view: EditorView | undefined;
+  let view: EditorView | undefined;let noteHooks: NoteHooks | undefined;
   const encoded = (b: Buffer) => (b.bom ? '\uFEFF' : '') + b.state.doc.toString().replace(/\n/g, b.eol);
   const dirty = (b: Buffer) => !b.reason && !b.state.doc.eq(b.savedDoc);
   const reportCursor = () => {
@@ -81,7 +122,7 @@ export function createEditor(parent: HTMLElement, changed: () => void, cursor: (
     b.reason = b.diff ? 'Read-only diff' : mixed ? 'Read-only: mixed or CR-only line endings' : '';
     const review = b.diff && b.original !== undefined, rich = !b.diff || review;
     const language: Extension[] = [];
-    if (review) language.push(unifiedMergeView({ original: b.original!.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n'), mergeControls: false, gutter: true, highlightChanges: true, syntaxHighlightDeletions: true, collapseUnchanged: { margin: 4, minSize: 8 } }));
+    if (review) language.push(unifiedMergeView({ original: b.original!.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n'), mergeControls: false, gutter: true, highlightChanges: true, syntaxHighlightDeletions: true, collapseUnchanged: { margin: 4, minSize: 8 } }), notesField);
     else if (b.diff) language.push(patchLines);
     if (rich && /\.[cm]?[jt]sx?$/.test(b.path)) language.push(javascript({ typescript: /\.[cm]?tsx?$/.test(b.path), jsx: /x$/.test(b.path) }));
     if (!b.diff && b.path.endsWith('.json')) language.push(json());
@@ -94,7 +135,7 @@ export function createEditor(parent: HTMLElement, changed: () => void, cursor: (
       vimSlot.of(vimEnabled ? vim() : []),
       languageSlot.of(!b.reason && languageProvider ? languageProvider(b.path) : []),
       EditorState.readOnly.of(!!b.reason), EditorView.editable.of(!b.reason), EditorView.contentAttributes.of({ tabindex: '0' }),
-      lineNumbers(), foldGutter(), drawSelection(), highlightActiveLine(), highlightActiveLineGutter(),
+      review ? lineNumbers({ domEventHandlers: { click(v, block) { const line = v.state.doc.lineAt(block.from); noteHooks?.add(line.number, line.text); return !!noteHooks; } } }) : lineNumbers(), foldGutter(), drawSelection(), highlightActiveLine(), highlightActiveLineGutter(),
       indentOnInput(), bracketMatching(), history(), highlightSelectionMatches(),
       ...(!b.reason ? [autocompletion({activateOnTyping:!(/\.(md|markdown|txt)$/i.test(b.path)),defaultKeymap:false,maxRenderedOptions:30}),EditorState.languageData.of(() => [{autocomplete:completeAnyWord}])] : []),
       keymap.of([{key:"Tab",run:acceptCompletion},...completionKeymap.filter(binding=>binding.key!=="Enter"), ...defaultKeymap, ...historyKeymap, ...searchKeymap, indentWithTab]),
@@ -158,6 +199,16 @@ export function createEditor(parent: HTMLElement, changed: () => void, cursor: (
       const lines = (doc: Text, from: number, to: number) => to > from ? doc.lineAt(Math.min(to - 1, doc.length)).number - doc.lineAt(from).number + 1 : 0;
       for (const c of chunks) { if (after.length) added += lines(after, c.fromB, c.toB); if (before.length) removed += lines(before, c.fromA, c.toA); }
       return { added, removed, changes: chunks.length, original: b.original };
+    },
+    setNoteHooks(hooks: NoteHooks) { noteHooks = hooks; },
+    /** The lines of the change on screen, or nothing when it is only a patch. */
+    noteLines() { const b = buffers.get(active); return b?.diff && b.original !== undefined && view ? view.state.doc.toString().split('\n') : undefined; },
+    /** Shows the notes of the active change. */
+    showNotes(notes: Shown[]) { const have = view?.state.field(notesField, false); if (view && noteHooks && have && have.key !== notesKey(notes)) view.dispatch({ effects: setNotes.of({ notes, hooks: noteHooks }) }); },
+    /** The line to speak about: where the cursor stands, or the first change when the user has not clicked yet. */
+    noteLine() {
+      if (!view) return; const doc = view.state.doc, at = view.state.selection.main.head, chunk = at === 0 ? getChunks(view.state)?.chunks[0] : undefined;
+      const line = doc.lineAt(Math.min(chunk ? chunk.fromB : at, doc.length)); return { number: line.number, text: line.text };
     },
     stepChange(direction: 1 | -1) { if (view) { (direction > 0 ? goToNextChunk : goToPreviousChunk)(view); view.focus(); } },
     /** The selected text with its line range, for sharing with an AI. */

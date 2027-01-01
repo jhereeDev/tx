@@ -149,7 +149,7 @@ struct Log { path: PathBuf, seen: Option<(u64, std::time::SystemTime)>, reading:
 static LOGS: Mutex<Option<HashMap<(PathBuf, String), Log>>> = Mutex::new(None);
 /// The log of a known conversation. Its id starts with the time it began, and its folder is that day.
 pub(crate) fn log(home: &Path, id: &str) -> Option<PathBuf> {
-    let began = u64::from_str_radix(&id.replace('-', "")[..12], 16).ok()? / 86_400_000;
+    let began = u64::from_str_radix(id.replace('-', "").get(..12)?, 16).ok()? / 86_400_000;
     // Codex uses the local date, which can be one day off.
     [began, began + 1, began.checked_sub(1)?].iter().find_map(|day| {
         let (year, month, day) = date(*day);
@@ -158,7 +158,7 @@ pub(crate) fn log(home: &Path, id: &str) -> Option<PathBuf> {
     })
 }
 /// Seconds since 1970 of a time such as 2026-12-22T13:29:15.194Z.
-fn seconds(text: &str) -> Option<u64> {
+pub(crate) fn seconds(text: &str) -> Option<u64> {
     let n = |from: usize, to: usize| text.get(from..to)?.parse::<u64>().ok();
     if !text.ends_with('Z') { return None; }
     let (year, month, day) = (n(0, 4)?, n(5, 7)?, n(8, 10)?);
@@ -412,6 +412,12 @@ fn short(path: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn missing_or_short_conversation_has_no_log_and_never_panics() {
+        for id in ["", "short", "not-a-session", "ééééééé"] {
+            assert!(log(Path::new("unused"), id).is_none());
+        }
+    }
     #[test]
     fn tool_numbers_keep_separate_windows_and_drop_expired_ones() {
         let w = |minutes, used, resets| Window { minutes, used, resets, at: 100, extra: false };

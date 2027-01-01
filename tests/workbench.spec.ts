@@ -9,7 +9,7 @@ test('browser preview is honest and loads no terminal/editor before use', async 
   await expect(page.getByRole('heading', { name: 'TX' })).toBeVisible();
   await expect(page.locator('#notice')).toContainText('Browser preview');
   await expect(page.locator('#profile-menu')).toBeDisabled();
-  await page.getByRole('button', { name: 'Open a workspace' }).click();
+  await page.getByRole('button', { name: 'Open a project' }).click();
   await expect(page.locator('#notice')).toContainText('Run the Windows desktop app');
   expect(requests.some(url => /terminal-view|source-view/.test(url))).toBe(false);
   expect(errors).toEqual([]);
@@ -60,7 +60,7 @@ test('workspace, source, Git and terminal lifecycle with mocked IPC', async ({ p
   });
   const errors: string[] = []; page.on('pageerror', e => errors.push(e.message));
   await page.goto('/');
-  await page.getByRole('button', { name: 'Open a workspace' }).click();
+  await page.getByRole('button', { name: 'Open a project' }).click();
   await page.locator('#file-list').getByRole('treeitem', { name: 'hello.ts', exact:true }).click();
   await expect(page.locator('.cm-content')).toContainText('const greeting');
   await expect(page.locator('.cm-content')).toHaveAttribute('contenteditable', 'true');
@@ -134,7 +134,7 @@ test('Stop while the terminal module loads never launches a backend session', as
   const reached = new Promise<void>(resolve => { requested = resolve; });
   await page.route('**/terminal-view-*.js', async route => { requested(); await hold; await route.continue(); });
   await page.goto('/');
-  await page.getByRole('button', { name: 'Open a workspace' }).click();
+  await page.getByRole('button', { name: 'Open a project' }).click();
   await start(page); await reached;
   await action(page,'stop-terminal');
   await expect(page.locator('#session-state')).toHaveText('Stopped');
@@ -146,7 +146,7 @@ test('Stop while the terminal module loads never launches a backend session', as
 
 test('window remains usable at minimum desktop size', async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 640 }); await page.goto('/');
-  await expect(page.getByRole('button', { name: 'Open a workspace' })).toBeInViewport();
+  await expect(page.getByRole('button', { name: 'Open a project' })).toBeInViewport();
   await expect(page.locator('#profile-menu')).toBeInViewport();
   await expect(page.locator('#profile-menu')).toBeInViewport();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);

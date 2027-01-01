@@ -30,8 +30,8 @@ export function openAccountForm(options:Options){
  const fresh=choice(logins,'account-login','New sign-in','For another account. It stays separate from the others.',()=>{auth.value='cli-isolated';update();});
  const current=choice(logins,'account-login','Use my existing login','The login already on this computer.',()=>{auth.value='cli-current';update();});
  const bypassRow=document.createElement('label');bypassRow.className='account-bypass';const bypass=document.createElement('input');bypass.type='checkbox';bypass.setAttribute('aria-label','Work without asking for permission');
- // Existing accounts keep the mode they were saved with; only new ones start in bypass mode.
- bypass.checked=old?old.permissions==='bypass':true;const bypassText=document.createElement('span');bypassRow.append(bypass,bypassText);body.append(bypassRow);
+ // A saved account keeps its mode. A new one asks first, unless this person already lets another account work without asking.
+ bypass.checked=old?old.permissions==='bypass':accounts.some(a=>isCli(a.provider)&&a.permissions==='bypass');const bypassText=document.createElement('span');bypassRow.append(bypass,bypassText);body.append(bypassRow);
 
  const advanced=document.createElement('details');advanced.className='account-advanced';const summary=document.createElement('summary');summary.textContent='Advanced';advanced.append(summary);body.append(advanced);
  const provider=select(advanced,'Provider',Object.keys(providerName),old?.provider??'claude');

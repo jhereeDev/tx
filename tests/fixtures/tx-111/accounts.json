@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "revision": 4,
+  "accounts": [
+    {"id": "c1", "name": "Claude One", "provider": "claude", "model": "", "authMode": "cli-current", "runtime": "native"},
+    {"id": "x1", "name": "Codex Two", "provider": "codex", "model": "gpt-5", "authMode": "cli-isolated", "configDir": "/home/me/codex-work", "runtime": "native", "permissions": "bypass"}
+  ],
+  "generations": {"c1": 1}
+}

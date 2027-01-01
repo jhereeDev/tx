@@ -1,0 +1,9 @@
+{
+  "next": 2,
+  "runs": [
+    {"id": 1, "plan": 1, "rev": 1, "title": "Morning note", "prompt": "What changed?", "at": 1798434000, "slot": "2026-12-30 09:00", "answers": [{"account": "c1", "name": "Claude One", "provider": "claude", "state": "done", "text": "The cart keeps its items.", "note": "", "ended": 1798434060}], "seen": true}
+  ],
+  "plans": [
+    {"at_start": false, "start_slot": 0, "last_start": 0, "kind": "", "people": "", "id": 1, "rev": 1, "title": "Morning note", "prompt": "What changed?", "account": "c1", "name": "Claude One", "time": "09:00", "days": [1, 2, 3, 4, 5], "date": "", "on": true, "last": "2026-12-30 09:00", "fails": 0, "note": ""}
+  ]
+}

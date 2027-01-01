@@ -13,6 +13,8 @@ npm run test:ui
 cargo test --manifest-path src-tauri/Cargo.toml --no-default-features --locked
 ```
 
+`package.json` has `"private": true`. That only stops an npm publish.
+
 On Linux, Playwright may need its documented browser system dependencies. Some browser tests inspect fetched Tauri plugin sources in Cargo's registry, so fetch Cargo dependencies before running them.
 
 ## Linux helper
@@ -21,7 +23,7 @@ The desktop bundle embeds a Linux helper for WSL. It is generated, not checked i
 
 ```sh
 rustup target add x86_64-unknown-linux-musl
-# Install musl development tools in your Linux environment (musl-gcc must be available).
+# On Ubuntu, install the musl-tools package. On Arch, install the musl package. musl-gcc must be available.
 bash scripts/build-wsl-helper.sh
 ```
 

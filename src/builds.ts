@@ -2,7 +2,7 @@ import {invoke} from '@tauri-apps/api/core';
 import {createDialog} from './ui';
 import type {Item} from './terminals';
 type Run={id:number;attempt:number;name:string;url:string;done:boolean;failed:boolean};
-type Hooks={project:()=>string;sessions:()=>Item[];active:()=>number|undefined;send:(id:number,text:string,then:string)=>Promise<boolean>;notice:(message:unknown,error?:boolean)=>void;tell:(text:string,open:()=>void)=>void};
+type Hooks={project:()=>string;sessions:()=>Item[];active:()=>number|undefined;send:(id:number,text:string,then:string)=>Promise<boolean>;notice:(message:unknown,error?:boolean)=>void;tell:(text:string,open:()=>void)=>void;/** A scheduled task waits for a failed build. */waited:()=>boolean;/** With the end of the log, for that task. */failed:(key:string,facts:string)=>void};
 const KEY='ax.builds.v1',EVERY=60_000,REST=10*60_000;
 const list=():string[]=>{try{const v=JSON.parse(localStorage.getItem(KEY)??'[]');return Array.isArray(v)?v:[];}catch{return[];}};
 export function request(name:string,branch:string,url:string,log:string){
@@ -14,16 +14,17 @@ export function createBuilds(hooks:Hooks){
  const told=new Set<string>();let next=0,busy=false,failures=0;
  const on=()=>list().includes(hooks.project());
  async function check(){
-  const own=hooks.project();if(!own||busy||!on()||Date.now()<next)return;busy=true;next=Date.now()+EVERY;
+  const own=hooks.project();const wanted=()=>on()||hooks.waited();if(!own||busy||!wanted()||Date.now()<next)return;busy=true;next=Date.now()+EVERY;
   try{
-   const found=await invoke<{branch:string;runs:Run[]}>('builds',{given:{}});if(own!==hooks.project()||!on()||!Array.isArray(found?.runs))return;failures=0;
+   const found=await invoke<{branch:string;runs:Run[]}>('builds',{given:{}});if(own!==hooks.project()||!wanted()||!Array.isArray(found?.runs))return;failures=0;
    const fresh:Run[]=[];
    for(const run of found.runs){
     // A repeated run has the same number.
     const key=`${own}|${run.id}|${run.attempt}`;if(!run.done||!run.failed||told.has(key))continue;told.add(key);fresh.push(run);
    }
    // One message for all of them, so that they do not push each other away.
-   if(fresh.length)hooks.tell(fresh.length===1?`The build “${fresh[0].name}” failed on ${found.branch}.`:`${fresh.length} builds failed on ${found.branch}: ${fresh.map(r=>r.name).join(', ').slice(0,160)}.`,()=>{if(own===hooks.project())show(fresh,found.branch);else hooks.notice('Those builds belong to another project.',true);});
+   for(const run of hooks.waited()?fresh.slice(0,1):[]){const log=await invoke<{text:string}>('builds',{given:{log:run.id,attempt:run.attempt}}).then(r=>r.text,()=>'');if(own!==hooks.project())return;hooks.failed(`${run.id}|${run.attempt}`,`The GitHub build “${run.name}” failed on the branch ${found.branch}: ${run.url}\nThe end of its log:\n${log.slice(-7000)||'(no log)'}`);}
+   if(fresh.length&&on())hooks.tell(fresh.length===1?`The build “${fresh[0].name}” failed on ${found.branch}.`:`${fresh.length} builds failed on ${found.branch}: ${fresh.map(r=>r.name).join(', ').slice(0,160)}.`,()=>{if(own===hooks.project())show(fresh,found.branch);else hooks.notice('Those builds belong to another project.',true);});
   }catch(e){if(own!==hooks.project())return;next=Date.now()+REST;if(!failures++)hooks.notice(e,true);}finally{busy=false;}
  }
  function show(runs:Run[],branch:string){

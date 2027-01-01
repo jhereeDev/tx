@@ -90,7 +90,7 @@ mod tests {
     use super::*;use std::cell::RefCell;
     #[derive(Default)]struct Fake(RefCell<Option<String>>);
     impl Store for Fake {fn read(&self)->Result<Option<String>,String>{Ok(self.0.borrow().clone())}fn write(&self,v:Option<&str>)->Result<(),String>{*self.0.borrow_mut()=v.map(str::to_owned);Ok(())}}
-    #[test]fn off_by_default_and_exact_quoted_command(){let s=Fake::default();let path=r"C:\Users\Jhere Name\TX\lean-ide.exe";assert!(!state(&s,path).unwrap().enabled);assert!(change(&s,path,true,None).unwrap().enabled);assert_eq!(s.read().unwrap().unwrap(),format!("\"{path}\" --at-start"));let old=s.read().unwrap();assert!(!change(&s,path,false,old.as_deref()).unwrap().enabled);assert!(s.read().unwrap().is_none());}
+    #[test]fn off_by_default_and_exact_quoted_command(){let s=Fake::default();let path=r"C:\Users\Example User\TX\lean-ide.exe";assert!(!state(&s,path).unwrap().enabled);assert!(change(&s,path,true,None).unwrap().enabled);assert_eq!(s.read().unwrap().unwrap(),format!("\"{path}\" --at-start"));let old=s.read().unwrap();assert!(!change(&s,path,false,old.as_deref()).unwrap().enabled);assert!(s.read().unwrap().is_none());}
     #[test]fn another_path_is_preserved_until_explicit_change(){let s=Fake(RefCell::new(Some("\"D:\\old\\lean-ide.exe\" --at-start".into())));let p=r"C:\TX\lean-ide.exe";assert!(state(&s,p).unwrap().other.is_some());assert!(change(&s,p,true,None).is_err());let seen=s.read().unwrap();assert!(change(&s,p,true,seen.as_deref()).unwrap().enabled);}
     #[test]fn bad_paths_are_refused(){for p in ["", "C:\\x\".exe", "a\n.exe", "C:\\folder\\"]{assert!(command(p).is_err());}assert_eq!(command(r"C:\日本\TX.exe").unwrap(),"\"C:\\日本\\TX.exe\" --at-start");}
 }

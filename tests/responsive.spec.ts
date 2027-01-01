@@ -207,10 +207,12 @@ test('small window fixes have a failing base and terminals refit after wrapping'
  await overrides(page,true);await checkGeometry(page,'fixed top bar');
  await page.screenshot({path:info.outputPath('700-updated.png')});
  await page.keyboard.press('F10');await expect(page.locator('.pane-status').last()).toHaveText('Ready');
+ await command(page,'Arrange terminals in a grid');
  await page.setViewportSize({width:466,height:333});
  await overrides(page,false);
- expect(await page.locator('#terminal').evaluate(e=>e.scrollWidth>e.clientWidth+2),'base grid overflows').toBe(true);
- await overrides(page,true);
+ // The shipped grid never overflows, but without the overrides its panes are too narrow to read.
+ const narrowest=()=>page.evaluate(()=>Math.min(...[...document.querySelectorAll('.terminal-pane')].map(e=>e.getBoundingClientRect().width))),narrow=await narrowest();
+ await overrides(page,true);expect(await narrowest(),'panes get wider').toBeGreaterThan(narrow+10);
  expect(await page.locator('#terminal').evaluate(e=>e.scrollWidth<=e.clientWidth+2),'fixed grid fits').toBe(true);
  await page.screenshot({path:info.outputPath('scaled-grid.png')});
  await command(page,'Arrange terminals in a grid');

@@ -1,0 +1,15 @@
+.shared-setup{display:grid;gap:22px;min-width:0}
+.shared-setup section{display:grid;gap:2px;min-width:0}
+.shared-setup h3{margin:0 0 6px;font-size:14px;font-weight:600}
+.shared-row{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:7px 0;min-width:0}
+.shared-setup .shared-name{display:flex;flex-direction:row;margin:0;align-items:flex-start;gap:10px;min-width:0;flex:1}
+.shared-name>input{flex-shrink:0;margin:3px 0 0}
+.shared-name>span{display:grid;gap:2px;min-width:0}
+.shared-name strong{font-weight:500;font-size:13px;overflow-wrap:anywhere}
+.shared-name small{color:var(--muted);font-size:12px;line-height:1.45;overflow-wrap:anywhere}
+.shared-row>button{flex-shrink:0;white-space:nowrap}
+.shared-add{display:flex;gap:8px;margin-top:8px}
+.shared-add input{flex:1;min-width:0}
+.shared-hint,.shared-foot{margin:8px 0 0;color:var(--muted);font-size:12px;line-height:1.5}
+.shared-foot{margin:0}
+.shared-link{justify-self:start;margin-top:8px}

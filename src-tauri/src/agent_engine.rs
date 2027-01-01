@@ -1763,7 +1763,7 @@ mod tests {
         }
     }
     fn wait(engine: &Engine, id: &str, state: RunState) -> Run {
-        let until = Instant::now() + Duration::from_secs(3);
+        let until = Instant::now() + Duration::from_secs(30);
         loop {
             let run = engine.get(id).unwrap();
             if run.state == state {

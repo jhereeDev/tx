@@ -43,7 +43,7 @@ test('a copy that is ready only after the project changed opens nothing there an
  await opened(page);await page.evaluate(()=>{const w=window as any,t=w.__TAURI_INTERNALS__,real=t.invoke.bind(t);t.invoke=async(c:string,a:any)=>{if(c==='copies'&&a.given.action==='create')await new Promise(r=>{w.finish=r;});return real(c,a);};});
  await start(page);await expect.poll(()=>page.evaluate(()=>!!(window as any).finish)).toBe(true);
  // As if another project had been opened behind the dialog.
- await page.evaluate(()=>{(window as any).pick='C:\\other';document.querySelector<HTMLDialogElement>('#race-dialog')!.close();document.getElementById('close-project')!.click();});await expect(page.locator('#workspace-name')).toContainText('No folder');
+ await page.evaluate(()=>{(window as any).pick='C:\\other';document.querySelector<HTMLDialogElement>('#race-dialog')!.close();document.getElementById('close-project')!.click();});await expect(page.locator('#workspace-name')).toContainText('No project open');
  await page.evaluate(()=>(window as any).finish());await page.waitForTimeout(1500);expect(await calls(page,'start_terminal')).toEqual([]);expect((await calls(page,'copies')).filter((a:any)=>a.given.action==='create').map((a:any)=>a.given.workspaceRoot)).toEqual(['C:\\fixture']);
  expect(await page.evaluate(()=>Object.keys(JSON.parse(localStorage.getItem('ax.races.v1')??'{}')))).toEqual(['C:\\fixture']);
 });

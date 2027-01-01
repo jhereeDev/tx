@@ -1,6 +1,7 @@
 import {test,expect,type Page} from '@playwright/test';
 import {action} from './actions';
 import {boot,calls,say,opened} from './shell-fixture';
+import {plainPath,projectPlace} from '../src/projects';
 
 test('F10 opens every AI account once, side by side, and skips those already open',async({page})=>{
  await opened(page);await page.keyboard.press('F10');
@@ -26,7 +27,7 @@ test('close project stops terminals, clears the window and forgets its snapshot'
  await opened(page,{accounts:1});await page.keyboard.press('F10');await expect(page.locator('.pane-status')).toHaveText('Ready');
  await action(page,'close-project');await page.locator('#leave-cancel').click();await expect(page.locator('.terminal-pane')).toHaveCount(1);
  await action(page,'close-project');await page.locator('#leave-here').click();
- await expect(page.locator('#workspace-name')).toContainText('No folder open');await expect(page.locator('.terminal-pane')).toHaveCount(0);await expect(page.locator('.tree-row')).toHaveCount(0);await expect(page.locator('#directory-path')).toBeEmpty();
+ await expect(page.locator('#workspace-name')).toContainText('No project open');await expect(page.locator('.terminal-pane')).toHaveCount(0);await expect(page.locator('.tree-row')).toHaveCount(0);await expect(page.locator('#directory-path')).toBeEmpty();
  expect(await calls(page,'close_workspace')).toHaveLength(1);await page.waitForTimeout(700);expect(await page.evaluate(()=>(window as any).recovery)).toBe('');
  await expect(page.locator('.recent-project').first()).toContainText('fixture');
 });
@@ -93,7 +94,7 @@ test('drafts left by a window that crashed are offered on the next start',async(
 async function edit(page:Page,text:string){await page.getByRole('treeitem',{name:'a.ts',exact:true}).click();await page.locator('.cm-line').first().click();await page.keyboard.press('Control+Home');await page.keyboard.type(text);await expect(page.locator('.source-tab,[role=tab]').filter({hasText:'a.ts'}).first()).toBeVisible();}
 test('save all and close really saves before closing',async({page})=>{
  await opened(page);await edit(page,'// mine ');await action(page,'close-project');await expect(page.locator('#leave-dialog')).toContainText('a.ts has unsaved changes');await page.locator('#leave-here').click();
- await expect(page.locator('#workspace-name')).toContainText('No folder open');expect(await page.evaluate(()=>(window as any).disk['a.ts'])).toBe('// mine const a = 1;\nconst b = 2;\n');
+ await expect(page.locator('#workspace-name')).toContainText('No project open');expect(await page.evaluate(()=>(window as any).disk['a.ts'])).toBe('// mine const a = 1;\nconst b = 2;\n');
 });
 test('discard and open here drops the edit and never writes it',async({page})=>{
  await opened(page);await edit(page,'// mine ');await page.evaluate(()=>{(window as any).pick='C:\\other';});await action(page,'open-workspace');await page.locator('#leave-discard').click();
@@ -105,7 +106,7 @@ test('a slow draft snapshot cannot come back after the project is closed',async(
 });
 test('nothing can be typed while a project is closing',async({page})=>{
  await opened(page);await edit(page,'');await page.evaluate(()=>{(window as any).slowClose=true;});await action(page,'close-project');await expect(page.locator('#source')).toHaveJSProperty('inert',true);
- await expect(page.locator('#workspace-name')).toContainText('No folder open');await expect(page.locator('#source')).toHaveJSProperty('inert',false);
+ await expect(page.locator('#workspace-name')).toContainText('No project open');await expect(page.locator('#source')).toHaveJSProperty('inert',false);
 });
 test('a project cannot be switched halfway through launching AIs',async({page})=>{
  await opened(page);await page.evaluate(()=>{(window as any).slowStart=true;});await page.keyboard.press('F10');await expect(page.locator('.terminal-pane')).toHaveCount(1);await action(page,'close-project');
@@ -135,4 +136,16 @@ test('the project page counts the AIs also when the accounts arrive late or are 
  await boot(page,{accounts:1});
  await page.evaluate(()=>{const t=(window as any).__TAURI_INTERNALS__,real=t.invoke.bind(t);t.invoke=async(c:string,a:any)=>{if(c==='agent_accounts_list')await new Promise(r=>setTimeout(r,600));return real(c,a);};});
  await page.locator('#welcome-open').click();const ais=page.locator('.setup-row',{hasText:'AIs'}).first();await expect(ais).toContainText('1 ready for F10');
+});
+test('a path is shown without the marks Windows puts in front of it',()=>{
+ expect(plainPath('\\\\?\\D:\\shop')).toBe('D:\\shop');expect(plainPath('\\\\?\\UNC\\server\\share\\shop')).toBe('\\\\server\\share\\shop');
+ expect(plainPath('wsl://Arch/home/me/shop')).toBe('wsl://Arch/home/me/shop');expect(plainPath('/home/me/shop')).toBe('/home/me/shop');
+ expect(projectPlace('\\\\?\\D:\\shop')).toBe('D:\\shop');
+});
+
+test('the recent projects stay in view when the terminals take most of the window',async({page})=>{
+ await boot(page);await expect(page.locator('#welcome-text')).toContainText('Open a project to begin');
+ for(const height of [390,300,250]){await page.locator('.source-panel').evaluate((e,h)=>{(e as HTMLElement).style.flex='none';(e as HTMLElement).style.height=h+'px';},height);
+  await expect(page.locator('.recent-project').first()).toBeVisible();
+  expect(await page.locator('#welcome').evaluate(e=>e.scrollHeight-e.clientHeight),`${height} px`).toBeLessThanOrEqual(0);}
 });

@@ -1,0 +1,52 @@
+{
+  "version": 1,
+  "sequence": 0,
+  "project": "fixture-project",
+  "policy": null,
+  "proposal": {
+    "accounts": [
+      {
+        "id": "builder-1",
+        "name": "Builder",
+        "provider": "codex",
+        "role": "builder",
+        "configurationRevision": "config-1"
+      },
+      {
+        "id": "challenger-1",
+        "name": "Challenger",
+        "provider": "claude",
+        "role": "challenger",
+        "configurationRevision": "config-2"
+      }
+    ],
+    "command": "node --test {test}",
+    "check": "node --test",
+    "maxAttempts": 3,
+    "maxRepairRounds": 3,
+    "maxSeconds": 1800,
+    "maxTasksPerDay": 10,
+    "id": "policy-1",
+    "reasons": [
+      "These checks use your AI subscriptions and run tests on this PC.",
+      "To fix problems automatically, keep the AI open and turn on AIs can talk."
+    ]
+  },
+  "capabilities": [
+    {
+      "sessionId": 101,
+      "accountId": "builder-1",
+      "provider": "codex",
+      "runtime": "native",
+      "mode": "automatic",
+      "reason": {
+        "code": "automatic",
+        "text": "TX can tell when this AI has finished."
+      },
+      "evidence": "fixture/task_complete"
+    }
+  ],
+  "tasks": [],
+  "running": false,
+  "events": []
+}

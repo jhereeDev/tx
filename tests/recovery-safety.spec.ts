@@ -1,6 +1,6 @@
 import {test,expect,type Page} from '@playwright/test';
-async function boot(page:Page, recovery='', failOpen=false){
- await page.addInitScript(({recovery,failOpen})=>{
+async function boot(page:Page, recovery='', failOpen=false, displayRestarted=false){
+ await page.addInitScript(({recovery,failOpen,displayRestarted})=>{
  const w=window as any;w.isTauri=true;w.calls=[];w.recovery=recovery;w.failOpen=failOpen;w.disk={'a.ts':'const a=1;','b.ts':'const b=2;'};
  w.settings=JSON.stringify({version:1,terminal:{scrollback:3000,maxSessions:8,profiles:[{id:'cmd',label:'Command Prompt',command:'cmd',args:[]}]},language:{enabled:false,command:'tsc',args:['--lsp','--stdio']}});
  w.__TAURI_INTERNALS__={metadata:{currentWindow:{label:'main'}},callbacks:new Map(),next:0,transformCallback(fn:any){let id=++this.next;this.callbacks.set(id,fn);return id;},unregisterCallback(){},async invoke(c:string,a:any){w.calls.push({c,a});switch(c){
@@ -8,6 +8,7 @@ async function boot(page:Page, recovery='', failOpen=false){
  case 'plugin:window|destroy':w.destroyed=true;return;
  case 'read_settings':return {path:'settings.json',text:w.settings};
  case 'write_settings':if(w.settings!==a.expected)throw Error('Settings changed on disk');w.settings=a.text;return {path:'settings.json',text:a.text};
+ case 'display_restarted':return displayRestarted;
  case 'read_recovery':return {text:w.recovery};case 'write_recovery':w.recovery=a.text;return;
  case 'archive_user_file':if(w.failArchive)throw Error('Archive denied');w.backup=w.recovery;w.recovery='';return 'recovery.json.bak';
  case 'plugin:dialog|open':return 'C:\\fixture';case 'open_workspace':if(w.failOpen)throw Error('Folder missing');return 'C:\\fixture';
@@ -18,7 +19,7 @@ async function boot(page:Page, recovery='', failOpen=false){
  case 'secret':return {};
  default:throw Error('Unexpected '+c);
  }}};
- },{recovery,failOpen});await page.goto('/');
+ },{recovery,failOpen,displayRestarted});await page.goto('/');
 }
 async function open(page:Page,path='a.ts'){await page.locator(`#file-list button[title="${path}"]`).click();await expect(page.locator('#source-title')).toHaveText(path);}
 async function workspace(page:Page){await boot(page);await page.locator('#welcome-open').click();}
@@ -38,4 +39,23 @@ test('settings compare the exact loaded text and reject external edits',async({p
 });
 for(const kind of ['rename','trash'])test(`delayed ${kind} locks editing and retains unrelated tabs`,async({page})=>{
  await workspace(page);await open(page,'a.ts');await open(page,'b.ts');await page.evaluate(()=>{(window as any).delayOperation=true;});await page.locator('#file-list button[title="a.ts"]').click({button:'right'});await page.locator(kind==='rename'?'[data-command=entry-rename]':'[data-command=entry-delete]').click();if(kind==='rename'){await page.locator('#file-path-input').fill('renamed.ts');await page.locator('#file-dialog-submit').click();}else await page.locator('#discard-yes').click();await expect.poll(()=>page.evaluate(()=>!!(window as any).releaseOperation)).toBe(true);await expect(page.locator('#source')).toHaveAttribute('inert','');await page.keyboard.press('Escape');if(kind==='rename')await expect(page.locator('#file-dialog')).toBeVisible();await page.evaluate(()=>(window as any).releaseOperation());await expect(page.locator('#source')).not.toHaveAttribute('inert','');await expect(page.locator('#source-title')).toHaveText('b.ts');await expect(page.locator('#source .cm-content')).toContainText('const b=2');
+});
+test('Escape pressed again and again never leaves the restore question without an answer',async({page})=>{
+ const saved=JSON.stringify({version:1,root:'\\\\?\\C:\\shop',active:'file:a.ts',tabs:[{path:'a.ts',baseline:'old',text:'draft',dirty:true}]});
+ await boot(page,saved);const question=page.locator('#restore-dialog');await expect(question).toBeVisible();
+ await expect(page.locator('#restore-info')).toContainText('C:\\shop');await expect(page.locator('#restore-info')).not.toContainText('\\\\?\\');
+ for(let i=0;i<4;i++){await page.keyboard.press('Escape');await expect(question).toBeVisible();}
+ // Closed in any other way, it comes back too: TX waits for the answer and cannot open a project without it.
+ await page.evaluate(()=>(document.getElementById('restore-dialog') as HTMLDialogElement).close());await expect(question).toBeVisible();
+ await page.locator('#restore-no').click();await expect(question).not.toBeVisible();await page.waitForTimeout(100);await expect(question).not.toBeVisible();
+ await page.locator('#welcome-open').click();await expect(page.locator('#file-list button[title="a.ts"]')).toBeVisible();
+});
+
+test('display restart restores saved drafts without another restore question',async({page})=>{
+ const saved=JSON.stringify({version:1,root:'C:\\fixture',active:'file:a.ts',tabs:[{path:'a.ts',baseline:'old',text:'saved draft',dirty:true}]});
+ await boot(page,saved,false,true);
+ await expect(page.locator('#source .cm-content')).toContainText('saved draft');
+ await expect(page.locator('#restore-dialog')).not.toBeVisible();
+ await expect(page.getByText('TX restarted because its display stopped.',{exact:true})).toBeVisible();
+ expect(await page.evaluate(()=>(window as any).calls.filter((x:any)=>x.c==='display_restarted').length)).toBe(1);
 });
